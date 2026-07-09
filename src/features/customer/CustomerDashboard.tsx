@@ -1,0 +1,1001 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
+import React, { useState, useEffect } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
+import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/lib/supabase';
+import { toast } from '@/components/ui/Toast';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Badge } from '@/components/ui/Badge';
+import { StatusBadge } from '@/components/ui/StatusBadge';
+import { Timeline } from '@/components/ui/Timeline';
+import { Dialog } from '@/components/ui/Dialog';
+import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
+import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { Textarea } from '@/components/ui/Textarea';
+import { TableSkeleton } from '@/components/ui/Loaders';
+import { NoRepairs } from '@/components/ui/EmptyStates';
+import { Map } from '@/components/ui/Map';
+import { repairEngine } from '@/services/engines/repairEngine';
+import { pricingEngine } from '@/services/engines/pricingEngine';
+import { paymentEngine } from '@/services/engines/paymentEngine';
+import { videoEngine } from '@/services/engines/videoEngine';
+import { auditEngine } from '@/utils/auditEngine';
+import { DashboardLayout } from '@/layouts/DashboardLayout';
+
+export const CustomerDashboard: React.FC = () => {
+  const { user, profile } = useAuth();
+  const navigate = useNavigate();
+
+  const renderTrackingTimelineSteps = (status: string) => {
+    const steps = [
+      { key: 'Submitted', label: 'Booked' },
+      { key: 'Pickup Assigned', label: 'Pickup' },
+      { key: 'Diagnosis', label: 'Diagnosis' },
+      { key: 'Repairing', label: 'Repairing' },
+      { key: 'Returning', label: 'Return' },
+      { key: 'Completed', label: 'Delivered' }
+    ];
+
+    const statusMapping: Record<string, number> = {
+      'Submitted': 0,
+      'Accepted': 0,
+      'Pickup Assigned': 1,
+      'Laptop Picked': 1,
+      'Diagnosis': 2,
+      'Repairing': 3,
+      'Testing': 3,
+      'Returning': 4,
+      'Delivered': 4,
+      'Completed': 5,
+      'Cancelled': -1
+    };
+
+    const currentIdx = statusMapping[status] ?? 0;
+
+    return (
+      <div className="flex items-center justify-between mt-4 mb-4 text-[10px] font-bold text-slate-400">
+        {steps.map((step, idx) => {
+          const isDone = idx <= currentIdx;
+          const isCurrent = idx === currentIdx;
+          return (
+            <div key={step.key} className="flex flex-col items-center flex-1 relative">
+              <span className={`h-5 w-5 rounded-full flex items-center justify-center border-2 transition-all text-[9px] ${
+                isDone 
+                  ? 'bg-primary border-primary text-white' 
+                  : 'bg-white border-slate-200 text-slate-300'
+              } ${isCurrent ? 'ring-4 ring-primary/20 animate-pulse' : ''}`}>
+                {idx + 1}
+              </span>
+              <span className={`mt-1.5 ${isDone ? 'text-primary' : ''}`}>{step.label}</span>
+              {idx < steps.length - 1 && (
+                <div className={`absolute top-2.5 -right-1/2 w-full h-[2px] -z-10 ${
+                  idx < currentIdx ? 'bg-primary' : 'bg-slate-100'
+                }`} />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  };
+  
+  // State variables
+  const [activeTab, setActiveTab] = useState('active-repairs');
+  const [repairs, setRepairs] = useState<any[]>([]);
+  const [payments, setPayments] = useState<any[]>([]);
+  const [consultations, setConsultations] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+  
+  // Selected repair for actions
+  const [selectedRepair, setSelectedRepair] = useState<any | null>(null);
+  const [repairHistory, setRepairHistory] = useState<any[]>([]);
+  const [showTimelineModal, setShowTimelineModal] = useState(false);
+  const [showApprovalModal, setShowApprovalModal] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [showReviewModal, setShowReviewModal] = useState(false);
+  const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+
+  // Form states
+  const [addressLine, setAddressLine] = useState('');
+  const [phoneNum, setPhoneNum] = useState(profile?.phone_number || '');
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  
+  // Review form states
+  const [rating, setRating] = useState(5);
+  const [comment, setComment] = useState('');
+  const [isSubmittingReview, setIsSubmittingReview] = useState(false);
+
+  // Payment mock states
+  const [cardHolder, setCardHolder] = useState('');
+  const [cardNumber, setCardNumber] = useState('');
+  const [cardExpiry, setCardExpiry] = useState('');
+  const [cardCvv, setCardCvv] = useState('');
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
+
+  async function fetchDefaultAddress() {
+    try {
+      const { data, error } = await (supabase
+        .from('customer_addresses') as any)
+        .select('*')
+        .eq('customer_id', user?.id)
+        .eq('is_default', true)
+        .maybeSingle();
+
+      if (error) throw error;
+      if (data) {
+        setAddressLine(data.address_line);
+      }
+    } catch (err: any) {
+      console.error('Failed to load default address:', err);
+    }
+  }
+
+  async function fetchCustomerData() {
+    setLoading(true);
+    try {
+      // 1. Fetch repairs
+      const { data: repairsData, error: repError } = await (supabase
+        .from('repair_requests') as any)
+        .select(`
+          *,
+          technician:technician_id(id, shop_name),
+          delivery:delivery_partner_id(id, full_name, phone_number)
+        `)
+        .eq('customer_id', user?.id)
+        .order('created_at', { ascending: false });
+
+      if (repError) throw repError;
+      setRepairs(repairsData || []);
+
+      // 2. Fetch payments
+      const { data: paymentsData, error: payError } = await (supabase
+        .from('payments') as any)
+        .select('*')
+        .eq('customer_id', user?.id);
+
+      if (payError) throw payError;
+      setPayments(paymentsData || []);
+
+      // 3. Fetch consultations
+      const { data: consultData, error: conError } = await (supabase
+        .from('consultation_bookings') as any)
+        .select(`
+          *,
+          repair:repair_request_id(brand, model)
+        `)
+        .eq('customer_id', user?.id)
+        .order('scheduled_date', { ascending: false });
+
+      if (conError) throw conError;
+      setConsultations(consultData || []);
+
+    } catch (err: any) {
+      console.error(err);
+      toast.error('Failed to load dashboard data.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const fetchRepairHistory = async (repairId: string) => {
+    try {
+      const { data, error } = await (supabase
+        .from('repair_status_history') as any)
+        .select('*')
+        .eq('repair_request_id', repairId)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setRepairHistory(data || []);
+    } catch {
+      toast.error('Failed to fetch repair history timeline.');
+    }
+  };
+
+  const handleOpenTimeline = async (repair: any) => {
+    setSelectedRepair(repair);
+    await fetchRepairHistory(repair.id);
+    setShowTimelineModal(true);
+  };
+
+  const handleCancelRequest = async () => {
+    if (!selectedRepair) return;
+    try {
+      const res = await repairEngine.transitionStatus(
+        selectedRepair.id,
+        selectedRepair.repair_status,
+        'Cancelled',
+        user!.id,
+        'Cancelled by customer from dashboard.'
+      );
+
+      if (!res.success) {
+        throw new Error(res.error);
+      }
+
+      await auditEngine.logRepairStatus(selectedRepair.id, selectedRepair.repair_status, 'Cancelled', {
+        userId: user!.id,
+        role: 'customer',
+      });
+
+      toast.success('Repair request cancelled successfully.');
+      fetchCustomerData();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to cancel request.');
+    } finally {
+      setShowCancelConfirm(false);
+    }
+  };
+
+  const handleApproveDiagnostics = async () => {
+    if (!selectedRepair) return;
+    try {
+      const res = await repairEngine.transitionStatus(
+        selectedRepair.id,
+        selectedRepair.repair_status,
+        'Repairing',
+        user!.id,
+        'Diagnostics and pricing approved by customer.'
+      );
+
+      if (!res.success) throw new Error(res.error);
+
+      await auditEngine.logRepairStatus(selectedRepair.id, selectedRepair.repair_status, 'Repairing', {
+        userId: user!.id,
+        role: 'customer',
+      });
+
+      toast.success('Inspection quote approved! Repair starting.');
+      fetchCustomerData();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to approve diagnostics.');
+    } finally {
+      setShowApprovalModal(false);
+    }
+  };
+
+  const handleProcessPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRepair) return;
+
+    // Find payment record for this repair
+    const repairPayment = payments.find(
+      (p) => p.repair_request_id === selectedRepair.id && p.payment_status === 'Pending'
+    );
+
+    if (!repairPayment) {
+      toast.error('A pending payment was not found for this repair.');
+      return;
+    }
+
+    setIsProcessingPayment(true);
+    try {
+      // Simulate gateway latency
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+
+      const mockTxId = `txn_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+
+      // Update payment to paid
+      const payRes = await paymentEngine.updatePaymentStatus(repairPayment.id, 'Paid', mockTxId);
+      if (!payRes.success) throw new Error(payRes.error);
+
+      // Transition repair status to paid
+      const { error: reqUpdateError } = await (supabase
+        .from('repair_requests') as any)
+        .update({ payment_status: 'Paid' })
+        .eq('id', selectedRepair.id);
+
+      if (reqUpdateError) throw reqUpdateError;
+
+      // Log payment audit event
+      await auditEngine.logPayment(repairPayment.id, {
+        userId: user!.id,
+        role: 'customer',
+        metadata: { tx_id: mockTxId, amount: repairPayment.amount },
+      });
+
+      toast.success('Payment completed successfully!');
+      fetchCustomerData();
+    } catch (err: any) {
+      toast.error(err.message || 'Payment simulation failed.');
+    } finally {
+      setIsProcessingPayment(false);
+      setShowPaymentModal(false);
+    }
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setIsSavingProfile(true);
+    try {
+      if (!user) return;
+      const { error } = await (supabase.from('profiles') as any)
+        .update({
+          phone_number: phoneNum,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', user.id);
+
+      if (error) throw error;
+
+      // Check if default address exists
+      const { data: existingAddr, error: addrError } = await (supabase
+        .from('customer_addresses') as any)
+        .select('id')
+        .eq('customer_id', user?.id)
+        .eq('is_default', true)
+        .maybeSingle();
+
+      if (addrError) throw addrError;
+
+      if (existingAddr) {
+        const { error: updError } = await (supabase
+          .from('customer_addresses') as any)
+          .update({
+            address_line: addressLine,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', existingAddr.id);
+
+        if (updError) throw updError;
+      } else {
+        const { error: insError } = await (supabase
+          .from('customer_addresses') as any)
+          .insert({
+            customer_id: user?.id,
+            address_line: addressLine,
+            city: 'Bengaluru',
+            state: 'Karnataka',
+            postal_code: '560001',
+            is_default: true,
+          });
+
+        if (insError) throw insError;
+      }
+
+      await auditEngine.logAdminAction('profile_update', user!.id, {
+        userId: user!.id,
+        role: 'customer',
+      });
+
+      toast.success('Profile and address details saved.');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update settings.');
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
+
+  const handleSubmitReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRepair) return;
+
+    setIsSubmittingReview(true);
+    try {
+      const { error } = await (supabase.from('ratings') as any).insert({
+        repair_request_id: selectedRepair.id,
+        customer_id: user?.id,
+        overall_rating: rating,
+        comment,
+      });
+
+      if (error) throw error;
+
+      await auditEngine.logAdminAction('review_submitted', selectedRepair.id, {
+        userId: user!.id,
+        role: 'customer',
+        metadata: { rating },
+      });
+
+      toast.success('Thank you for your feedback rating!');
+      fetchCustomerData();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to submit review.');
+    } finally {
+      setIsSubmittingReview(false);
+      setShowReviewModal(false);
+      setComment('');
+    }
+  };
+
+
+  useEffect(() => {
+    if (!user) return;
+
+    fetchCustomerData();
+    fetchDefaultAddress();
+
+    // Subscribe to real-time updates on repair requests for this customer
+    const repairChannel = supabase
+      .channel(`customer-repairs-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'repair_requests',
+          filter: `customer_id=eq.${user.id}`,
+        },
+        () => {
+          fetchCustomerData();
+        }
+      )
+      .subscribe();
+
+    // Subscribe to notifications updates
+    const notificationChannel = supabase
+      .channel(`customer-notifications-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${user.id}`,
+        },
+        () => {
+          fetchCustomerData();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(repairChannel);
+      supabase.removeChannel(notificationChannel);
+    };
+  }, [user]);
+
+  const activeRepairsList = repairs.filter(
+    (r) => !['Completed', 'Cancelled'].includes(r.repair_status)
+  );
+  const pastRepairsList = repairs.filter((r) =>
+    ['Completed', 'Cancelled'].includes(r.repair_status)
+  );
+
+  return (
+    <DashboardLayout>
+      <div className="space-y-6">
+        {/* Header Panel */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-5">
+          <div>
+            <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Customer Dashboard</h1>
+            <p className="text-sm text-neutral mt-1">
+              Welcome back, <strong>{profile?.full_name || user?.email}</strong>. Track your device repair lifecycle details here.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <Link to="/customer/consultation">
+              <Button variant="outline" size="sm">
+                Schedule Consultation
+              </Button>
+            </Link>
+            <Link to="/customer/book">
+              <Button size="sm">
+                Book a New Repair
+              </Button>
+            </Link>
+          </div>
+        </div>
+
+        {/* Main Tabs */}
+        <div className="flex border-b border-slate-200">
+          <button
+            onClick={() => setActiveTab('active-repairs')}
+            className={`px-4 py-2.5 font-bold text-sm border-b-2 transition-all ${
+              activeTab === 'active-repairs'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-neutral hover:text-slate-700'
+            }`}
+          >
+            Active Repairs ({activeRepairsList.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('history')}
+            className={`px-4 py-2.5 font-bold text-sm border-b-2 transition-all ${
+              activeTab === 'history'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-neutral hover:text-slate-700'
+            }`}
+          >
+            Repair History ({pastRepairsList.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('consultations')}
+            className={`px-4 py-2.5 font-bold text-sm border-b-2 transition-all ${
+              activeTab === 'consultations'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-neutral hover:text-slate-700'
+            }`}
+          >
+            Consultations ({consultations.length})
+          </button>
+          <button
+            onClick={() => setActiveTab('settings')}
+            className={`px-4 py-2.5 font-bold text-sm border-b-2 transition-all ${
+              activeTab === 'settings'
+                ? 'border-primary text-primary'
+                : 'border-transparent text-neutral hover:text-slate-700'
+            }`}
+          >
+            Profile & Address Settings
+          </button>
+        </div>
+
+        {/* Loading Skeletons */}
+        {loading ? (
+          <TableSkeleton rows={4} cols={5} />
+        ) : (
+          <div className="mt-4">
+            {/* 1. Active Repairs List */}
+            {activeTab === 'active-repairs' && (
+              activeRepairsList.length === 0 ? (
+                <NoRepairs onActionClick={() => navigate('/customer/book')} />
+              ) : (
+                <div className="grid gap-6 md:grid-cols-2">
+                  {activeRepairsList.map((repair) => {
+                    const matchingPayment = payments.find(
+                      (p) => p.repair_request_id === repair.id && p.payment_status === 'Pending'
+                    );
+                    
+                    return (
+                      <Card key={repair.id} className="p-6 flex flex-col justify-between border-slate-200 shadow-md">
+                        <div>
+                          <div className="flex items-center justify-between mb-3">
+                            <h3 className="font-bold text-slate-800 text-lg">
+                              {repair.brand} {repair.model}
+                            </h3>
+                            <StatusBadge status={repair.repair_status} type="repair" />
+                          </div>
+                          <p className="text-xs text-slate-500 mb-2">
+                            Request ID: <span className="font-mono">{repair.id.slice(0, 8)}</span>
+                          </p>
+                          <p className="text-sm text-slate-600 mb-4 line-clamp-2">
+                            <strong>Issue:</strong> {repair.problem_description}
+                          </p>
+
+                          {renderTrackingTimelineSteps(repair.repair_status)}
+
+                          {/* Timeline snippet */}
+                          <div className="bg-slate-50 p-3 rounded-lg border text-xs text-slate-600 mb-4">
+                            <p className="font-bold mb-1 border-b pb-1 text-slate-700">Latest Event</p>
+                            <p>Status: <span className="font-semibold text-primary capitalize">{repair.repair_status.replace(/_/g, ' ')}</span></p>
+                            <p>Updated: {new Date(repair.updated_at).toLocaleString()}</p>
+                          </div>
+
+                          {/* Staff Assignment details */}
+                          <div className="grid grid-cols-2 gap-4 border-t pt-4 mb-4 text-xs">
+                            <div>
+                              <p className="text-slate-400 font-semibold mb-1">Technician Shop</p>
+                              {repair.technician ? (
+                                <div>
+                                  <p className="font-bold text-slate-700">{repair.technician.shop_name || 'Assigned Tech'}</p>
+                                </div>
+                              ) : (
+                                <p className="text-slate-400 italic">Assigning staff...</p>
+                              )}
+                            </div>
+                            <div>
+                              <p className="text-slate-400 font-semibold mb-1">Delivery Dispatch</p>
+                              {repair.delivery ? (
+                                <div>
+                                  <p className="font-bold text-slate-700">{repair.delivery.full_name}</p>
+                                  <p className="text-slate-500">{repair.delivery.phone_number}</p>
+                                </div>
+                              ) : (
+                                <p className="text-slate-400 italic">Assigning partner...</p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Live Tracking Map Component */}
+                          {repair.repair_status !== 'Submitted' && (
+                            <div className="mb-4">
+                              <Map
+                                customerLocation={{ lat: 12.9716, lng: 77.5946 }} // mock Bengaluru coordinates
+                                technicianLocation={repair.technician ? { lat: 12.9279, lng: 77.6271 } : undefined}
+                                deliveryLocation={repair.delivery ? { lat: 12.9562, lng: 77.6012 } : undefined}
+                                routeDrawing={['Pickup Assigned', 'Laptop Picked'].includes(repair.repair_status)}
+                                className="h-[140px]"
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Interactive Actions Grid */}
+                        <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+                          <Button variant="outline" size="sm" onClick={() => handleOpenTimeline(repair)}>
+                            Timeline Log
+                          </Button>
+
+                          {/* Diagnostic quote review approval action */}
+                          {repair.repair_status === 'Diagnosis' && (
+                            <Button size="sm" onClick={() => {
+                              setSelectedRepair(repair);
+                              setShowApprovalModal(true);
+                            }}>
+                              Review & Approve Quote
+                            </Button>
+                          )}
+
+                          {/* Payment action */}
+                          {repair.repair_status === 'Testing' && matchingPayment && (
+                            <Button size="sm" onClick={() => {
+                              setSelectedRepair(repair);
+                              setShowPaymentModal(true);
+                            }}>
+                              Pay Invoice (${matchingPayment.amount})
+                            </Button>
+                          )}
+
+                          {/* Cancellation action */}
+                          {['Submitted', 'Accepted'].includes(repair.repair_status) && (
+                            <Button variant="danger" size="sm" onClick={() => {
+                              setSelectedRepair(repair);
+                              setShowCancelConfirm(true);
+                            }}>
+                              Cancel Order
+                            </Button>
+                          )}
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
+              )
+            )}
+
+            {/* 2. Repair History Tab */}
+            {activeTab === 'history' && (
+              pastRepairsList.length === 0 ? (
+                <NoRepairs actionLabel="Create Repair" onActionClick={() => navigate('/customer/book')} />
+              ) : (
+                <div className="border border-slate-200 bg-white rounded-lg overflow-hidden shadow-sm">
+                  <table className="min-w-full divide-y divide-slate-200 text-left text-sm text-slate-700">
+                    <thead className="bg-slate-50 font-semibold text-slate-500">
+                      <tr>
+                        <th className="px-6 py-3">Repair ID</th>
+                        <th className="px-6 py-3">Device</th>
+                        <th className="px-6 py-3">Completed Date</th>
+                        <th className="px-6 py-3">Final Status</th>
+                        <th className="px-6 py-3 text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {pastRepairsList.map((repair) => (
+                        <tr key={repair.id} className="hover:bg-slate-50">
+                          <td className="px-6 py-4 font-mono text-xs">{repair.id.slice(0, 8)}</td>
+                          <td className="px-6 py-4 font-bold">{repair.brand} {repair.model}</td>
+                          <td className="px-6 py-4 text-slate-500">
+                            {new Date(repair.updated_at).toLocaleDateString()}
+                          </td>
+                          <td className="px-6 py-4">
+                            <StatusBadge status={repair.repair_status} type="repair" />
+                          </td>
+                          <td className="px-6 py-4 text-right space-x-1">
+                            <Button variant="outline" size="sm" onClick={() => handleOpenTimeline(repair)}>
+                              Timeline
+                            </Button>
+                            {repair.repair_status === 'Completed' && (
+                              <Button size="sm" onClick={() => {
+                                setSelectedRepair(repair);
+                                setShowReviewModal(true);
+                              }}>
+                                Leave Feedback
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )
+            )}
+
+            {/* 3. Consultations Tab */}
+            {activeTab === 'consultations' && (
+              consultations.length === 0 ? (
+                <div className="text-center py-10 bg-white border rounded-lg">
+                  <p className="text-slate-500 font-semibold mb-3">No consultations booked.</p>
+                  <Link to="/customer/consultation">
+                    <Button size="sm">Book a consultation slot</Button>
+                  </Link>
+                </div>
+              ) : (
+                <div className="grid gap-6 md:grid-cols-2">
+                  {consultations.map((booking) => {
+                    const countdown = videoEngine.getCountdownText(booking.scheduled_date + 'T' + booking.scheduled_time + ':00.000Z', 30);
+                    
+                    return (
+                      <Card key={booking.id} className="p-5 border-slate-200 shadow-md">
+                        <div className="flex items-center justify-between mb-2">
+                          <span className="text-xs font-mono font-semibold text-slate-400">
+                            Booking ID: #{booking.id.slice(0, 8)}
+                          </span>
+                          <Badge
+                            variant={
+                              booking.consultation_status === 'Completed'
+                                ? 'success'
+                                : booking.consultation_status === 'Cancelled'
+                                ? 'danger'
+                                : 'primary'
+                            }
+                          >
+                            {booking.consultation_status}
+                          </Badge>
+                        </div>
+                        <h4 className="font-bold text-slate-800 text-base mb-1">
+                          Video Diagnostic Review Call
+                        </h4>
+                        <p className="text-xs text-slate-500 mb-3">
+                          Scheduled: {booking.scheduled_date} at {booking.scheduled_time} (30 Mins)
+                        </p>
+
+                        <div className="bg-slate-50 rounded border p-3 mb-4 text-xs font-semibold">
+                          <p className="text-slate-400">Live Status</p>
+                          <p className="text-slate-800 mt-0.5">{countdown.text}</p>
+                        </div>
+
+                        {/* Video actions */}
+                        <div className="flex items-center justify-end space-x-2 pt-2 border-t">
+                          {booking.consultation_status === 'Booked' && countdown.status === 'active' && (
+                            <Button size="sm" variant="success">
+                              Join Meeting
+                            </Button>
+                          )}
+                        </div>
+                      </Card>
+                    );
+                  })}
+                </div>
+              )
+            )}
+
+            {/* 4. Profile & Address Settings */}
+            {activeTab === 'settings' && (
+              <Card className="p-6 max-w-md border-slate-200 shadow-md">
+                <h3 className="font-bold text-lg mb-4 text-slate-800">Account Details</h3>
+                <form onSubmit={handleSaveProfile} className="space-y-4">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Account Email</label>
+                    <Input value={user?.email || ''} disabled className="bg-slate-100 cursor-not-allowed" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Full Name</label>
+                    <Input value={profile?.full_name || ''} disabled className="bg-slate-100 cursor-not-allowed" />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Phone Contact</label>
+                    <Input
+                      placeholder="Enter phone number"
+                      value={phoneNum}
+                      onChange={(e) => setPhoneNum(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Delivery Address</label>
+                    <Textarea
+                      placeholder="Enter full shipping/billing address details"
+                      value={addressLine}
+                      onChange={(e) => setAddressLine(e.target.value)}
+                    />
+                  </div>
+                  <Button type="submit" loading={isSavingProfile} className="w-full">
+                    Save Settings
+                  </Button>
+                </form>
+              </Card>
+            )}
+          </div>
+        )}
+
+        {/* MODAL 1: Timeline Log Overlay */}
+        <Dialog
+          isOpen={showTimelineModal}
+          onClose={() => setShowTimelineModal(false)}
+          title="Repair Lifecycle Tracker"
+        >
+          {selectedRepair && (
+            <div className="space-y-4">
+              <div className="border-b pb-3 mb-2">
+                <h4 className="font-bold text-slate-800">{selectedRepair.brand} {selectedRepair.model}</h4>
+                <p className="text-xs text-neutral">Request ID: {selectedRepair.id}</p>
+              </div>
+              <Timeline items={repairEngine.generateTimeline(repairHistory)} />
+            </div>
+          )}
+        </Dialog>
+
+        {/* MODAL 2: Diagnosis Review & Approval */}
+        <Dialog
+          isOpen={showApprovalModal}
+          onClose={() => setShowApprovalModal(false)}
+          title="Inspection Quote Approval"
+        >
+          {selectedRepair && (
+            <div className="space-y-4">
+              <h4 className="font-bold text-slate-800 text-sm border-b pb-2">Diagnostic Summary</h4>
+              <div className="bg-slate-50 border rounded-lg p-3 text-xs text-slate-700 space-y-2">
+                <p><strong>Findings:</strong> {selectedRepair.diagnostic_notes || 'No issues found.'}</p>
+                <div className="border-t pt-2 space-y-1 font-semibold">
+                  <div className="flex justify-between">
+                    <span>Part Cost:</span>
+                    <span>${selectedRepair.part_cost || 0}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span>Labor Cost:</span>
+                    <span>${selectedRepair.labor_cost || 0}</span>
+                  </div>
+                  <div className="flex justify-between text-slate-900 border-t pt-1 font-bold">
+                    <span>Subtotal Quote:</span>
+                    <span>${(selectedRepair.part_cost || 0) + (selectedRepair.labor_cost || 0)}</span>
+                  </div>
+                </div>
+              </div>
+              <p className="text-xs text-neutral leading-normal">
+                By clicking approve, you authorize the technician to order components and initiate diagnostics repair work.
+              </p>
+              <div className="flex space-x-3 pt-2">
+                <Button className="flex-1" onClick={handleApproveDiagnostics}>
+                  Approve & Start Repairs
+                </Button>
+                <Button
+                  variant="outline"
+                  className="flex-1"
+                  onClick={() => {
+                    setShowApprovalModal(false);
+                    setShowCancelConfirm(true);
+                  }}
+                >
+                  Reject & Cancel Request
+                </Button>
+              </div>
+            </div>
+          )}
+        </Dialog>
+
+        {/* MODAL 3: Payment Checkout simulation */}
+        <Dialog
+          isOpen={showPaymentModal}
+          onClose={() => setShowPaymentModal(false)}
+          title="Secure Invoice Checkout"
+        >
+          {selectedRepair && (
+            <form onSubmit={handleProcessPayment} className="space-y-4">
+              <div className="bg-slate-50 border rounded-lg p-4 text-xs space-y-1.5 font-bold text-slate-700">
+                <div className="flex justify-between border-b pb-1.5 text-slate-800 text-sm">
+                  <span>Device Invoice:</span>
+                  <span>{selectedRepair.brand} {selectedRepair.model}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Base Quote Charge:</span>
+                  <span>${(selectedRepair.part_cost || 0) + (selectedRepair.labor_cost || 0)}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span>Platform Service Charge:</span>
+                  <span>$5.00</span>
+                </div>
+                <div className="flex justify-between text-slate-900 border-t pt-2 text-sm font-extrabold">
+                  <span>Total Due Payment (Inc. GST):</span>
+                  <span>
+                    ${
+                      pricingEngine.calculatePrice({
+                        issueCategory: selectedRepair.problem_category,
+                        priority: selectedRepair.priority_type === 'Emergency' ? 'urgent' : selectedRepair.priority_type === 'Express' ? 'express' : 'standard',
+                      }).totalPrice + (selectedRepair.part_cost || 0) + (selectedRepair.labor_cost || 0)
+                    }
+                  </span>
+                </div>
+              </div>
+
+              <h4 className="text-xs font-bold text-slate-800 border-b pb-1">Payment Method (Mock Gateway)</h4>
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-700 uppercase">Cardholder Name</label>
+                  <Input
+                    required
+                    placeholder="John Doe"
+                    value={cardHolder}
+                    onChange={(e) => setCardHolder(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-700 uppercase">Card Number</label>
+                  <Input
+                    required
+                    placeholder="4111 2222 3333 4444"
+                    maxLength={19}
+                    value={cardNumber}
+                    onChange={(e) => setCardNumber(e.target.value)}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-700 uppercase">Expiration</label>
+                    <Input
+                      required
+                      placeholder="MM/YY"
+                      maxLength={5}
+                      value={cardExpiry}
+                      onChange={(e) => setCardExpiry(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[10px] font-bold text-slate-700 uppercase">CVV</label>
+                    <Input
+                      required
+                      type="password"
+                      placeholder="***"
+                      maxLength={3}
+                      value={cardCvv}
+                      onChange={(e) => setCardCvv(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <Button type="submit" loading={isProcessingPayment} className="w-full mt-4">
+                Authorize Mock Transaction
+              </Button>
+            </form>
+          )}
+        </Dialog>
+
+        {/* MODAL 4: Review submission */}
+        <Dialog
+          isOpen={showReviewModal}
+          onClose={() => setShowReviewModal(false)}
+          title="Share Your Feedback"
+        >
+          {selectedRepair && (
+            <form onSubmit={handleSubmitReview} className="space-y-4">
+              <p className="text-xs text-neutral leading-relaxed">
+                We value your experience! Rate the technician repair services and leave feedback.
+              </p>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">Rating Stars</label>
+                <Select
+                  options={[
+                    { value: '5', label: '★★★★★ (5 Stars)' },
+                    { value: '4', label: '★★★★☆ (4 Stars)' },
+                    { value: '3', label: '★★★☆☆ (3 Stars)' },
+                    { value: '2', label: '★★☆☆☆ (2 Stars)' },
+                    { value: '1', label: '★☆☆☆☆ (1 Star)' },
+                  ]}
+                  value={String(rating)}
+                  onChange={(e) => setRating(Number(e.target.value))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">Your Comments</label>
+                <Textarea
+                  required
+                  rows={3}
+                  placeholder="Write your repair experience review here..."
+                  value={comment}
+                  onChange={(e) => setComment(e.target.value)}
+                />
+              </div>
+              <Button type="submit" loading={isSubmittingReview} className="w-full mt-4">
+                Submit Review
+              </Button>
+            </form>
+          )}
+        </Dialog>
+
+        {/* MODAL 5: Cancel confirmation */}
+        <ConfirmDialog
+          isOpen={showCancelConfirm}
+          onClose={() => setShowCancelConfirm(false)}
+          onConfirm={handleCancelRequest}
+          action="Cancel"
+          title="Cancel Repair Order"
+          description="Are you sure you want to cancel this repair request order? This cannot be undone once processing starts."
+        />
+      </div>
+    </DashboardLayout>
+  );
+};
+export default CustomerDashboard;

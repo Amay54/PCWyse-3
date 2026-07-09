@@ -1,0 +1,671 @@
+/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
+import React, { useState, useEffect } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '@/hooks/useAuth';
+import { supabase } from '@/lib/supabase';
+import { toast } from '@/components/ui/Toast';
+import { Button } from '@/components/ui/Button';
+import { Card } from '@/components/ui/Card';
+import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { Textarea } from '@/components/ui/Textarea';
+import { FileUpload } from '@/components/ui/FileUpload';
+import { pricingEngine } from '@/services/engines/pricingEngine';
+import type { IssueCategory, PriorityLevel } from '@/services/engines/pricingEngine';
+import { fileEngine } from '@/services/engines/fileEngine';
+import { auditEngine } from '@/utils/auditEngine';
+import { notificationEngine } from '@/services/engines/notificationEngine';
+import { assignmentEngine } from '@/services/engines/assignmentEngine';
+const TOMORROW_DATE_STRING = new Date(Date.now() + 86400000).toISOString().split('T')[0];
+
+export const RepairBookingWizard: React.FC = () => {
+  const { user } = useAuth();
+  const navigate = useNavigate();
+
+  // Wizard Steps: 1 to 7
+  const [currentStep, setCurrentStep] = useState(1);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Form Fields State
+  const [brand, setBrand] = useState('');
+  const [model, setModel] = useState('');
+  const [serialNumber, setSerialNumber] = useState('');
+  const [category, setCategory] = useState<IssueCategory>('other');
+  const [description, setDescription] = useState('');
+  const [uploadedImage, setUploadedImage] = useState<File | null>(null);
+  const [uploadedVideo, setUploadedVideo] = useState<File | null>(null);
+  const [priority, setPriority] = useState<PriorityLevel>('standard');
+  const [promoCode, setPromoCode] = useState('');
+
+  // Date and Time selection
+  const [preferredDate, setPreferredDate] = useState(() => {
+    const tomorrow = new Date();
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    return tomorrow.toISOString().split('T')[0];
+  });
+  const [preferredTime, setPreferredTime] = useState('10:00 AM - 01:00 PM');
+
+  // Address states
+  const [savedAddresses, setSavedAddresses] = useState<any[]>([]);
+  const [selectedAddressId, setSelectedAddressId] = useState('');
+  
+  // New address states
+  const [addressLine, setAddressLine] = useState('');
+  const [landmark, setLandmark] = useState('');
+  const [city, setCity] = useState('');
+  const [stateName, setStateName] = useState('');
+  const [postalCode, setPostalCode] = useState('');
+  const [useNewAddress, setUseNewAddress] = useState(false);
+
+  // File paths returned by FileEngine upload
+  const [isUploadingFiles, setIsUploadingFiles] = useState(false);
+
+
+  async function fetchSavedAddresses() {
+    try {
+      const { data, error } = await (supabase
+        .from('customer_addresses') as any)
+        .select('*')
+        .eq('customer_id', user?.id);
+
+      if (error) throw error;
+      setSavedAddresses(data || []);
+      
+      const def = data?.find((a: any) => a.is_default);
+      if (def) {
+        setSelectedAddressId(def.id);
+      } else if (data && data.length > 0) {
+        setSelectedAddressId(data[0].id);
+      } else {
+        setUseNewAddress(true);
+      }
+    } catch (err: any) {
+      console.error(err);
+    }
+  }
+
+  useEffect(() => {
+    if (user) {
+      fetchSavedAddresses();
+    }
+  }, [user]);
+
+  // Pricing breakdown computed by pricingEngine
+  const pricingBreakdown = pricingEngine.calculatePrice({
+    issueCategory: category,
+    priority: priority,
+    distanceKm: 5, // Mock customer-to-hub distance
+    discountCode: promoCode,
+  });
+
+  const handleNextStep = () => {
+    // Basic step validation
+    if (currentStep === 1 && (!brand || !model)) {
+      toast.warning('Please enter your laptop brand and model name.');
+      return;
+    }
+    if (currentStep === 2 && useNewAddress && (!addressLine || !city || !stateName || !postalCode)) {
+      toast.warning('Please fill in all address details.');
+      return;
+    }
+    if (currentStep === 2 && !useNewAddress && !selectedAddressId) {
+      toast.warning('Please select a saved pickup address.');
+      return;
+    }
+    if (currentStep === 4 && !description) {
+      toast.warning('Please enter a detailed description of the laptop issue.');
+      return;
+    }
+    setCurrentStep((prev) => Math.min(prev + 1, 7));
+  };
+
+  const handlePrevStep = () => {
+    setCurrentStep((prev) => Math.max(prev - 1, 1));
+  };
+
+  const handleImageSelect = async (file: File) => {
+    const check = fileEngine.validateFile(file, ['image/*'], 5);
+    if (!check.isValid) {
+      toast.error(check.error || 'Invalid image file.');
+      return;
+    }
+    setUploadedImage(file);
+    toast.success('Image selected.');
+  };
+
+  const handleVideoSelect = async (file: File) => {
+    const check = fileEngine.validateFile(file, ['video/*'], 20);
+    if (!check.isValid) {
+      toast.error(check.error || 'Invalid video file.');
+      return;
+    }
+    setUploadedVideo(file);
+    toast.success('Video selected.');
+  };
+
+  const handleUploadFilesToStorage = async (): Promise<{ imagePath: string | null; videoPath: string | null } | null> => {
+    setIsUploadingFiles(true);
+    try {
+      let imgPath: string | null = null;
+      let vidPath: string | null = null;
+
+      // 1. Upload Image if exists
+      if (uploadedImage) {
+        const path = `${user?.id}/${Date.now()}_${uploadedImage.name}`;
+        const uploadRes = await fileEngine.uploadFile('repair-images', path, uploadedImage);
+        if (!uploadRes.success) throw new Error(uploadRes.error);
+        imgPath = uploadRes.filePath || null;
+      }
+
+      // 2. Upload Video if exists
+      if (uploadedVideo) {
+        const path = `${user?.id}/${Date.now()}_${uploadedVideo.name}`;
+        const uploadRes = await fileEngine.uploadFile('repair-videos', path, uploadedVideo);
+        if (!uploadRes.success) throw new Error(uploadRes.error);
+        vidPath = uploadRes.filePath || null;
+      }
+
+      return { imagePath: imgPath, videoPath: vidPath };
+    } catch (err: any) {
+      toast.error(err.message || 'File upload failed.');
+      return null;
+    } finally {
+      setIsUploadingFiles(false);
+    }
+  };
+
+  const handleSubmitBooking = async () => {
+    setIsSubmitting(true);
+
+    // 1. Upload files first if selected
+    const uploadedPaths = await handleUploadFilesToStorage();
+    if (!uploadedPaths) {
+      setIsSubmitting(false);
+      return;
+    }
+
+    try {
+      let finalAddressId = selectedAddressId;
+
+      // 2. Insert new address if chosen
+      if (useNewAddress) {
+        const { data: addrData, error: addrError } = await (supabase
+          .from('customer_addresses') as any)
+          .insert({
+            customer_id: user?.id,
+            address_line: addressLine,
+            landmark: landmark || null,
+            city,
+            state: stateName,
+            postal_code: postalCode,
+            is_default: savedAddresses.length === 0,
+          })
+          .select()
+          .single();
+
+        if (addrError) throw addrError;
+        finalAddressId = addrData.id;
+      }
+
+      // 3. Map priority string
+      const dbPriorityType = 
+        priority === 'urgent' 
+          ? 'Emergency' 
+          : priority === 'express' 
+          ? 'Express' 
+          : 'Normal';
+
+      // 4. Insert repair request record to Supabase
+      const { data: repairData, error: repError } = await (supabase.from('repair_requests') as any)
+        .insert({
+          customer_id: user?.id,
+          brand: brand,
+          model: model,
+          serial_number: serialNumber || null,
+          problem_category: category,
+          problem_description: description,
+          estimated_price: pricingBreakdown.totalPrice,
+          priority_type: dbPriorityType,
+          pickup_address_id: finalAddressId,
+          preferred_date: preferredDate,
+          preferred_time: preferredTime,
+          repair_status: 'Submitted',
+          image_url: uploadedPaths.imagePath,
+          video_url: uploadedPaths.videoPath,
+        })
+        .select()
+        .single();
+
+      if (repError) throw repError;
+
+      const repairId = repairData.id;
+
+      // 5. Create initial status history milestone log
+      const { error: histError } = await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: repairId,
+          status: 'Submitted',
+          remarks: 'Repair booking submitted via customer wizard.',
+          changed_by: user?.id,
+        });
+
+      if (histError) throw histError;
+
+      // 6. Create payment invoice entry in payments table
+      const { error: payError } = await (supabase
+        .from('payments') as any)
+        .insert({
+          repair_request_id: repairId,
+          customer_id: user?.id,
+          amount: pricingBreakdown.totalPrice,
+          payment_type: 'Repair',
+          payment_status: 'Pending',
+        });
+
+      if (payError) throw payError;
+
+      // 7. Trigger notifications and audit logs
+      await auditEngine.logRepairCreated(repairId, {
+        userId: user!.id,
+        role: 'customer',
+        metadata: { brand, model },
+      });
+
+      await notificationEngine.triggerExtended({
+        userId: user!.id,
+        role: 'customer',
+        templateName: 'repairSubmitted',
+        entityId: repairId,
+      });
+
+      // 8. Auto-dispatch: find nearby eligible technicians and notify them
+      await assignmentEngine.autoDispatchTechnicians(repairData, finalAddressId);
+
+      toast.success('Laptop repair request booked successfully!');
+      navigate('/customer/dashboard');
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err.message || 'Booking submission failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="max-w-2xl mx-auto space-y-6">
+      {/* Wizard Progress Stepper */}
+      <div className="flex items-center justify-between border-b pb-4 text-xs font-bold text-slate-500">
+        <span>Step {currentStep} of 7</span>
+        <div className="flex space-x-1.5">
+          {Array(7)
+            .fill(0)
+            .map((_, i) => (
+              <span
+                key={i}
+                className={`h-2.5 w-8 rounded transition-colors ${
+                  i + 1 <= currentStep ? 'bg-primary' : 'bg-slate-200'
+                }`}
+              />
+            ))}
+        </div>
+      </div>
+
+      <Card className="p-6 border-slate-200 shadow-md">
+        {/* STEP 1: Brand & Model Selection */}
+        {currentStep === 1 && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-xl font-bold text-slate-800">Device Selection</h2>
+            <p className="text-xs text-neutral leading-relaxed">
+              Identify the manufacturer brand and model specifications of your laptop.
+            </p>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-700">Laptop Brand</label>
+              <Input
+                required
+                placeholder="e.g. Apple, Dell, HP, Lenovo"
+                value={brand}
+                onChange={(e) => setBrand(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-700">Model Name</label>
+              <Input
+                required
+                placeholder="e.g. MacBook Pro M2, XPS 15, Pavilion"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-700">Serial Number (Optional)</label>
+              <Input
+                placeholder="e.g. S/N 123456789"
+                value={serialNumber}
+                onChange={(e) => setSerialNumber(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* STEP 2: Address Details */}
+        {currentStep === 2 && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-xl font-bold text-slate-800">Pickup Address</h2>
+            <p className="text-xs text-neutral">
+              Specify where our delivery partner should pick up your laptop.
+            </p>
+
+            {savedAddresses.length > 0 && (
+              <div className="flex items-center space-x-2 mb-4">
+                <input
+                  type="checkbox"
+                  id="useNewAddress"
+                  checked={useNewAddress}
+                  onChange={(e) => setUseNewAddress(e.target.checked)}
+                  className="rounded border-slate-300 text-primary focus:ring-primary"
+                />
+                <label htmlFor="useNewAddress" className="text-xs font-bold text-slate-700">
+                  Use a new pickup address
+                </label>
+              </div>
+            )}
+
+            {!useNewAddress && savedAddresses.length > 0 ? (
+              <div className="space-y-2">
+                <label className="text-xs font-bold text-slate-700">Select Saved Address</label>
+                <Select
+                  options={savedAddresses.map((a) => ({
+                    value: a.id,
+                    label: `${a.address_line}, ${a.city}`,
+                  }))}
+                  value={selectedAddressId}
+                  onChange={(e) => setSelectedAddressId(e.target.value)}
+                />
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700">Address Line</label>
+                  <Input
+                    required
+                    placeholder="Flat No, Building, Street Name"
+                    value={addressLine}
+                    onChange={(e) => setAddressLine(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700">Landmark (Optional)</label>
+                  <Input
+                    placeholder="e.g. near Metro Station"
+                    value={landmark}
+                    onChange={(e) => setLandmark(e.target.value)}
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">City</label>
+                    <Input
+                      required
+                      placeholder="e.g. Bengaluru"
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">State</label>
+                    <Input
+                      required
+                      placeholder="e.g. Karnataka"
+                      value={stateName}
+                      onChange={(e) => setStateName(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-bold text-slate-700">Postal Code</label>
+                  <Input
+                    required
+                    placeholder="6-digit ZIP code"
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* STEP 3: Issue Component Category & Preferred Times */}
+        {currentStep === 3 && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-xl font-bold text-slate-800">Problem Category & Pickup Schedule</h2>
+            <p className="text-xs text-neutral">
+              Select the primary component group and choose a convenient pickup date/time.
+            </p>
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Category</label>
+              <Select
+                options={[
+                  { value: 'screen', label: 'Screen Damage / Display Flickers' },
+                  { value: 'battery', label: 'Battery Issues / No Charging' },
+                  { value: 'keyboard', label: 'Keyboard / Touchpad Malfunctions' },
+                  { value: 'motherboard', label: 'Motherboard Failure / Boot loops' },
+                  { value: 'liquid_damage', label: 'Spills / Liquid Intrusion' },
+                  { value: 'software', label: 'OS Corruptions / Virus Removal' },
+                  { value: 'other', label: 'Other hardware issues' },
+                ]}
+                value={category}
+                onChange={(e) => setCategory(e.target.value as IssueCategory)}
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-3 pt-2">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Preferred Pickup Date</label>
+                <Input
+                  type="date"
+                  min={TOMORROW_DATE_STRING} // tomorrow onwards
+                  value={preferredDate}
+                  onChange={(e) => setPreferredDate(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Time Slot</label>
+                <Select
+                  options={[
+                    { value: '10:00 AM - 01:00 PM', label: 'Morning (10 AM - 1 PM)' },
+                    { value: '01:00 PM - 04:00 PM', label: 'Afternoon (1 PM - 4 PM)' },
+                    { value: '04:00 PM - 07:00 PM', label: 'Evening (4 PM - 7 PM)' },
+                  ]}
+                  value={preferredTime}
+                  onChange={(e) => setPreferredTime(e.target.value)}
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 4: Issue Description */}
+        {currentStep === 4 && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-xl font-bold text-slate-800">Detailed Issue Description</h2>
+            <p className="text-xs text-neutral leading-relaxed">
+              Describe the events leading to the failure and all visible laptop error symptoms.
+            </p>
+            <div className="space-y-1">
+              <label className="text-xs font-bold text-slate-700">Problem Details</label>
+              <Textarea
+                required
+                rows={5}
+                placeholder="Describe how the issue occurred..."
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* STEP 5: Media Uploads */}
+        {currentStep === 5 && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-xl font-bold text-slate-800">Image & Video Evidence</h2>
+            <p className="text-xs text-neutral leading-relaxed">
+              Upload clear images of hardware damage or a quick video explaining the malfunction.
+            </p>
+            
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Upload Image</label>
+                <FileUpload accept="image/*" onFileSelect={handleImageSelect} />
+                {uploadedImage && (
+                  <p className="text-xs text-success font-semibold mt-1">✓ Selected: {uploadedImage.name}</p>
+                )}
+              </div>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Upload Video</label>
+                <FileUpload accept="video/*" onFileSelect={handleVideoSelect} />
+                {uploadedVideo && (
+                  <p className="text-xs text-success font-semibold mt-1">✓ Selected: {uploadedVideo.name}</p>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 6: Service Priority */}
+        {currentStep === 6 && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-xl font-bold text-slate-800">Service Priority Level</h2>
+            <p className="text-xs text-neutral leading-relaxed">
+              Express and Urgent priorities speed up scheduling and diagnostic queues.
+            </p>
+            
+            <div className="grid gap-3">
+              {[
+                { value: 'standard', label: 'Standard Service (3-5 business days)', desc: 'Regular queue handling.' },
+                { value: 'express', label: 'Express Queue (+30% surcharge)', desc: 'Prioritized diagnostic assignment.' },
+                { value: 'urgent', label: 'Urgent Dispatch (+60% surcharge)', desc: 'Immediate technician allocation.' },
+              ].map((p) => (
+                <label
+                  key={p.value}
+                  className={`flex flex-col p-4 border rounded-lg cursor-pointer transition-all hover:bg-slate-50 ${
+                    priority === p.value ? 'border-primary bg-primary/5' : 'border-slate-200'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-1">
+                    <span className="font-bold text-slate-800 text-sm">{p.label}</span>
+                    <input
+                      type="radio"
+                      name="priority"
+                      checked={priority === p.value}
+                      onChange={() => setPriority(p.value as PriorityLevel)}
+                    />
+                  </div>
+                  <span className="text-xs text-neutral leading-relaxed">{p.desc}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* STEP 7: Cost Estimation breakdown */}
+        {currentStep === 7 && (
+          <div className="space-y-4 animate-fadeIn">
+            <h2 className="text-xl font-bold text-slate-800">Initial Price Breakdown & Confirmation</h2>
+            <p className="text-xs text-neutral leading-relaxed">
+              Calculated estimations based on diagnostic logistics, dispatch, and priority service levels.
+            </p>
+            
+            {/* Promo code entry */}
+            <div className="flex gap-2">
+              <Input
+                placeholder="Enter discount code (e.g. WELCOME10)"
+                value={promoCode}
+                onChange={(e) => setPromoCode(e.target.value)}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  const check = pricingEngine.validatePromo(promoCode);
+                  if (check.isValid) {
+                    toast.success(`Coupon applied! ${check.discountPercentage}% off!`);
+                  } else {
+                    toast.error('Invalid promotion code.');
+                  }
+                }}
+              >
+                Apply
+              </Button>
+            </div>
+
+            {/* Price items */}
+            <div className="border border-slate-200 bg-slate-50 p-4 rounded-lg text-sm space-y-2 text-slate-600 font-bold">
+              <div className="flex justify-between">
+                <span>Base Service Rate:</span>
+                <span>${pricingBreakdown.basePrice}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Priority Surcharge:</span>
+                <span>${pricingBreakdown.prioritySurcharge}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Delivery Logistics Fee:</span>
+                <span>${pricingBreakdown.deliveryFee}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Platform Commission Fee:</span>
+                <span>${pricingBreakdown.platformFee}</span>
+              </div>
+              {pricingBreakdown.discountAmount > 0 && (
+                <div className="flex justify-between text-success">
+                  <span>Coupon Discount:</span>
+                  <span>-${pricingBreakdown.discountAmount}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-slate-900 border-t pt-2 font-extrabold">
+                <span>Estimations Subtotal (Inc. 18% GST):</span>
+                <span>${pricingBreakdown.totalPrice}</span>
+              </div>
+            </div>
+
+            <div className="border border-slate-200 bg-white rounded-lg p-4 text-xs space-y-2 text-slate-600">
+              <p><strong>Device:</strong> {brand} {model}</p>
+              {serialNumber && <p><strong>Serial Number:</strong> {serialNumber}</p>}
+              <p className="capitalize"><strong>Priority:</strong> {priority}</p>
+              <p><strong>Problem Details:</strong> {description}</p>
+              <p><strong>Pickup Schedule:</strong> {preferredDate} at {preferredTime}</p>
+              {uploadedImage && <p className="text-success font-semibold">✓ Attachments: Image uploaded</p>}
+              {uploadedVideo && <p className="text-success font-semibold">✓ Attachments: Video uploaded</p>}
+            </div>
+          </div>
+        )}
+
+        {/* Footer Navigation Buttons */}
+        <div className="flex items-center justify-between border-t pt-5 mt-6">
+          <Button
+            variant="outline"
+            onClick={handlePrevStep}
+            disabled={currentStep === 1 || isSubmitting || isUploadingFiles}
+          >
+            Back
+          </Button>
+          
+          {currentStep < 7 ? (
+            <Button onClick={handleNextStep}>
+              Next Step
+            </Button>
+          ) : (
+            <Button
+              onClick={handleSubmitBooking}
+              loading={isSubmitting || isUploadingFiles}
+            >
+              Confirm & Book Order
+            </Button>
+          )}
+        </div>
+      </Card>
+    </div>
+  );
+};
+export default RepairBookingWizard;

@@ -1,0 +1,142 @@
+/* eslint-disable react-refresh/only-export-components */
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import type { User, Session } from '@supabase/supabase-js';
+import { supabase } from '@/lib/supabase';
+import { authService } from '@/services/api/auth';
+import type { Profile } from '@/services/api/auth';
+
+interface AuthContextType {
+  user: User | null;
+  session: Session | null;
+  profile: Profile | null;
+  loading: boolean;
+  isAuthenticated: boolean;
+  role: Profile['role'] | null;
+  isVerified: boolean;
+  accountStatus: Profile['account_status'] | null;
+  isProfileComplete: boolean;
+  refreshProfile: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<User | null>(null);
+  const [session, setSession] = useState<Session | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const fetchAndSetProfile = async (userId: string, currentUser?: User | null) => {
+    setLoading(true);
+    try {
+      let userProfile = await authService.getProfile(userId);
+      if (userProfile && currentUser) {
+        const isEmailConfirmed = !!currentUser.email_confirmed_at;
+        const isOauth = currentUser.app_metadata?.provider && currentUser.app_metadata.provider !== 'email';
+        
+        if (isEmailConfirmed || isOauth) {
+          const updates: Partial<Profile> = {
+            last_login: new Date().toISOString(),
+          };
+          // Set active and verified when email confirmed or OAuth succeeded
+          if (userProfile.account_status === 'Pending' || !userProfile.is_verified) {
+            updates.is_verified = true;
+            updates.account_status = 'Active';
+          }
+          userProfile = await authService.updateProfile(userId, updates);
+        }
+      }
+      setProfile(userProfile);
+    } catch (err) {
+      console.error("Error fetching user profile:", err);
+      setProfile(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const refreshProfile = async () => {
+    if (user) {
+      await fetchAndSetProfile(user.id, user);
+    }
+  };
+
+  useEffect(() => {
+    // 1. Get initial session
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setUser(session?.user ?? null);
+      if (session?.user) {
+        fetchAndSetProfile(session.user.id, session.user);
+      } else {
+        setLoading(false);
+      }
+    });
+
+    // 2. Subscribe to auth state changes
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      async (_event, currentSession) => {
+        setSession(currentSession);
+        setUser(currentSession?.user ?? null);
+
+        if (currentSession?.user) {
+          await fetchAndSetProfile(currentSession.user.id, currentSession.user);
+        } else {
+          setProfile(null);
+          setLoading(false);
+        }
+      }
+    );
+
+    // 3. Background dispatch queue processor loop (Local dev fallback trigger)
+    const queueInterval = setInterval(async () => {
+      try {
+        await supabase.rpc('process_dispatch_queue');
+      } catch {
+        // Silent catch for local environments
+      }
+    }, 10000);
+
+    return () => {
+      subscription.unsubscribe();
+      clearInterval(queueInterval);
+    };
+  }, []);
+
+  // Compute profile completion status based on Role requirements
+  const checkProfileCompleteness = (): boolean => {
+    if (!profile) return false;
+    
+    // Customer requires phone number and full name
+    if (profile.role === 'customer') {
+      return !!profile.phone_number && !!profile.full_name;
+    }
+    
+    // Technician and Delivery Partner require basic details
+    // We will do deeper feature completeness validation during profile onboarding
+    return !!profile.phone_number && !!profile.full_name;
+  };
+
+  const value: AuthContextType = {
+    user,
+    session,
+    profile,
+    loading,
+    isAuthenticated: !!user,
+    role: profile?.role ?? null,
+    isVerified: profile?.is_verified ?? false,
+    accountStatus: profile?.account_status ?? null,
+    isProfileComplete: checkProfileCompleteness(),
+    refreshProfile,
+  };
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+};
+
+export const useAuth = () => {
+  const context = useContext(AuthContext);
+  if (context === undefined) {
+    throw new Error('useAuth must be used within an AuthProvider');
+  }
+  return context;
+};
