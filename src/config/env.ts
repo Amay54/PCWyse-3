@@ -8,13 +8,26 @@ const envSchema = z.object({
   VITE_VIDEO_PROVIDER: z.enum(['mock', 'daily', 'agora']).default('mock'),
 });
 
+const sanitizeEnvVal = (val: any): string => {
+  if (typeof val !== 'string') return '';
+  return val.trim().replace(/^['"]|['"]$/g, '');
+};
+
+const sanitizeUrl = (val: any): string => {
+  if (typeof val !== 'string') return '';
+  let cleaned = sanitizeEnvVal(val);
+  cleaned = cleaned.replace(/\/rest\/v1\/?$/, '');
+  cleaned = cleaned.replace(/\/+$/, '');
+  return cleaned;
+};
+
 // Parse custom import.meta.env properties
 const parsed = envSchema.safeParse({
-  VITE_SUPABASE_URL: import.meta.env.VITE_SUPABASE_URL,
-  VITE_SUPABASE_ANON_KEY: import.meta.env.VITE_SUPABASE_ANON_KEY,
-  VITE_RAZORPAY_KEY_ID: import.meta.env.VITE_RAZORPAY_KEY_ID,
-  VITE_GOOGLE_MAPS_API_KEY: import.meta.env.VITE_GOOGLE_MAPS_API_KEY,
-  VITE_VIDEO_PROVIDER: import.meta.env.VITE_VIDEO_PROVIDER || 'mock',
+  VITE_SUPABASE_URL: sanitizeUrl(import.meta.env.VITE_SUPABASE_URL),
+  VITE_SUPABASE_ANON_KEY: sanitizeEnvVal(import.meta.env.VITE_SUPABASE_ANON_KEY),
+  VITE_RAZORPAY_KEY_ID: sanitizeEnvVal(import.meta.env.VITE_RAZORPAY_KEY_ID),
+  VITE_GOOGLE_MAPS_API_KEY: sanitizeEnvVal(import.meta.env.VITE_GOOGLE_MAPS_API_KEY),
+  VITE_VIDEO_PROVIDER: sanitizeEnvVal(import.meta.env.VITE_VIDEO_PROVIDER) || 'mock',
 });
 
 if (!parsed.success) {
