@@ -19,9 +19,26 @@ import { assignmentEngine } from '@/services/engines/assignmentEngine';
 import { Map } from '@/components/ui/Map';
 const TOMORROW_DATE_STRING = new Date(Date.now() + 86400000).toISOString().split('T')[0];
 
+const dataURLtoFile = (dataurl: string, filename: string): File => {
+  const arr = dataurl.split(',');
+  const mime = arr[0].match(/:(.*?);/)?.[1] || '';
+  const bstr = atob(arr[1]);
+  let n = bstr.length;
+  const u8arr = new Uint8Array(n);
+  while (n--) {
+    u8arr[n] = bstr.charCodeAt(n);
+  }
+  return new File([u8arr], filename, { type: mime });
+};
+
 export const RepairBookingWizard: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
+
+  // Draft Recovery states
+  const [showRestoreModal, setShowRestoreModal] = useState(false);
+  const [draftToRestore, setDraftToRestore] = useState<any>(null);
+  const [isRestored, setIsRestored] = useState(false);
 
   // Wizard Steps: 1 to 7
   const [currentStep, setCurrentStep] = useState(1);
@@ -171,6 +188,197 @@ export const RepairBookingWizard: React.FC = () => {
       fetchSavedAddresses();
     }
   }, [user]);
+
+  // Load draft check on mount
+  useEffect(() => {
+    try {
+      const draftJson = localStorage.getItem('booking_draft_v1');
+      if (draftJson) {
+        const parsed = JSON.parse(draftJson);
+        // Expiry check: 24 hours
+        if (parsed && parsed.timestamp && Date.now() - parsed.timestamp < 24 * 60 * 60 * 1000) {
+          setDraftToRestore(parsed);
+          setShowRestoreModal(true);
+          return;
+        } else {
+          localStorage.removeItem('booking_draft_v1');
+        }
+      }
+    } catch (err) {
+      console.error('Failed to parse draft from localStorage:', err);
+    }
+    setIsRestored(true);
+  }, []);
+
+  const handleRestoreDraft = () => {
+    if (!draftToRestore) {
+      setIsRestored(true);
+      setShowRestoreModal(false);
+      return;
+    }
+
+    const d = draftToRestore;
+    if (d.currentStep) setCurrentStep(d.currentStep);
+    if (d.brand) setBrand(d.brand);
+    if (d.model) setModel(d.model);
+    if (d.serialNumber) setSerialNumber(d.serialNumber);
+    if (d.category) setCategory(d.category);
+    if (d.description) setDescription(d.description);
+    if (d.priority) setPriority(d.priority);
+    if (d.promoCode) setPromoCode(d.promoCode);
+    if (d.preferredDate) setPreferredDate(d.preferredDate);
+    if (d.preferredTime) setPreferredTime(d.preferredTime);
+    if (d.selectedAddressId) setSelectedAddressId(d.selectedAddressId);
+    if (d.addressLine) setAddressLine(d.addressLine);
+    if (d.landmark) setLandmark(d.landmark);
+    if (d.city) setCity(d.city);
+    if (d.stateName) setStateName(d.stateName);
+    if (d.postalCode) setPostalCode(d.postalCode);
+    if (d.useNewAddress !== undefined) setUseNewAddress(d.useNewAddress);
+    if (d.latitude) setLatitude(d.latitude);
+    if (d.longitude) setLongitude(d.longitude);
+
+    // Recreate files if available
+    try {
+      if (d.imageDraft && d.imageDraft.dataUrl) {
+        const file = dataURLtoFile(d.imageDraft.dataUrl, d.imageDraft.name);
+        setUploadedImage(file);
+      }
+      if (d.videoDraft && d.videoDraft.dataUrl) {
+        const file = dataURLtoFile(d.videoDraft.dataUrl, d.videoDraft.name);
+        setUploadedVideo(file);
+      }
+    } catch (err) {
+      console.error('Failed to restore draft files:', err);
+      toast.warning('Draft restored, but files could not be loaded. Please re-select them.');
+    }
+
+    toast.success('Previous booking draft restored!');
+    setIsRestored(true);
+    setShowRestoreModal(false);
+  };
+
+  const handleStartFresh = () => {
+    localStorage.removeItem('booking_draft_v1');
+    setIsRestored(true);
+    setShowRestoreModal(false);
+    toast.success('Started a new fresh booking.');
+  };
+
+  // Save draft automatically when any input changes
+  useEffect(() => {
+    if (!isRestored) return;
+
+    const saveTimeout = setTimeout(async () => {
+      try {
+        const draft: any = {
+          currentStep,
+          brand,
+          model,
+          serialNumber,
+          category,
+          description,
+          priority,
+          promoCode,
+          preferredDate,
+          preferredTime,
+          selectedAddressId,
+          addressLine,
+          landmark,
+          city,
+          stateName,
+          postalCode,
+          useNewAddress,
+          latitude,
+          longitude,
+          timestamp: Date.now(),
+        };
+
+        // Asynchronously serialize files if present
+        if (uploadedImage) {
+          draft.imageDraft = {
+            name: uploadedImage.name,
+            type: uploadedImage.type,
+          };
+          try {
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result as string);
+              reader.onerror = reject;
+              reader.readAsDataURL(uploadedImage);
+            });
+            draft.imageDraft.dataUrl = dataUrl;
+          } catch (err) {
+            console.error('Failed to serialize image file:', err);
+            draft.imageDraft.isLost = true;
+          }
+        }
+
+        if (uploadedVideo) {
+          draft.videoDraft = {
+            name: uploadedVideo.name,
+            type: uploadedVideo.type,
+          };
+          try {
+            const dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader();
+              reader.onload = () => resolve(reader.result as string);
+              reader.onerror = reject;
+              reader.readAsDataURL(uploadedVideo);
+            });
+            draft.videoDraft.dataUrl = dataUrl;
+          } catch (err) {
+            console.error('Failed to serialize video file:', err);
+            draft.videoDraft.isLost = true;
+          }
+        }
+
+        localStorage.setItem('booking_draft_v1', JSON.stringify(draft));
+      } catch (err: any) {
+        if (err.name === 'QuotaExceededError' || err.code === 22) {
+          console.warn('LocalStorage quota exceeded. Saving draft metadata only.');
+          try {
+            const cleanDraftJson = localStorage.getItem('booking_draft_v1');
+            if (cleanDraftJson) {
+              const cleanDraft = JSON.parse(cleanDraftJson);
+              if (cleanDraft.imageDraft) delete cleanDraft.imageDraft.dataUrl;
+              if (cleanDraft.videoDraft) delete cleanDraft.videoDraft.dataUrl;
+              localStorage.setItem('booking_draft_v1', JSON.stringify(cleanDraft));
+            }
+          } catch (e) {
+            console.error('Failed to salvage draft metadata:', e);
+          }
+        } else {
+          console.error('Failed to save booking draft:', err);
+        }
+      }
+    }, 1000); // 1-second debounce
+
+    return () => clearTimeout(saveTimeout);
+  }, [
+    isRestored,
+    currentStep,
+    brand,
+    model,
+    serialNumber,
+    category,
+    description,
+    priority,
+    promoCode,
+    preferredDate,
+    preferredTime,
+    selectedAddressId,
+    addressLine,
+    landmark,
+    city,
+    stateName,
+    postalCode,
+    useNewAddress,
+    latitude,
+    longitude,
+    uploadedImage,
+    uploadedVideo,
+  ]);
 
   // Pricing breakdown computed by pricingEngine
   const pricingBreakdown = pricingEngine.calculatePrice({
@@ -366,6 +574,7 @@ export const RepairBookingWizard: React.FC = () => {
       // 8. Auto-dispatch: find nearby eligible technicians and notify them
       await assignmentEngine.autoDispatchTechnicians(repairData, finalAddressId);
 
+      localStorage.removeItem('booking_draft_v1');
       toast.success('Laptop repair request booked successfully!');
       navigate('/customer/dashboard');
     } catch (err: any) {
@@ -378,6 +587,33 @@ export const RepairBookingWizard: React.FC = () => {
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
+      {showRestoreModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50 p-4 animate-fadeIn">
+          <div className="bg-white rounded-lg p-6 max-w-md w-full shadow-2xl space-y-4 border border-slate-100">
+            <h3 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+              📂 Continue Previous Booking?
+            </h3>
+            <p className="text-xs text-neutral leading-relaxed">
+              We found an incomplete laptop repair booking draft from a previous session. Would you like to resume where you left off or start a fresh one?
+            </p>
+            {draftToRestore && (
+              <div className="bg-slate-50 rounded p-3 text-xs text-slate-600 space-y-1 border border-slate-100">
+                <p><strong>Device:</strong> {draftToRestore.brand} {draftToRestore.model || 'Unknown Model'}</p>
+                <p><strong>Step:</strong> {draftToRestore.currentStep || 1} / 7</p>
+                <p><strong>Saved on:</strong> {new Date(draftToRestore.timestamp).toLocaleString()}</p>
+              </div>
+            )}
+            <div className="flex gap-3 justify-end pt-2">
+              <Button variant="outline" size="sm" onClick={handleStartFresh}>
+                Start Fresh
+              </Button>
+              <Button variant="primary" size="sm" onClick={handleRestoreDraft}>
+                Continue Draft
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Wizard Progress Stepper */}
       <div className="flex items-center justify-between border-b pb-4 text-xs font-bold text-slate-500">
         <span>Step {currentStep} of 7</span>
