@@ -8,12 +8,12 @@ const envSchema = z.object({
   VITE_VIDEO_PROVIDER: z.enum(['mock', 'daily', 'agora']).default('mock'),
 });
 
-const sanitizeEnvVal = (val: any): string => {
+const sanitizeEnvVal = (val: unknown): string => {
   if (typeof val !== 'string') return '';
   return val.trim().replace(/^['"]|['"]$/g, '');
 };
 
-const sanitizeUrl = (val: any): string => {
+const sanitizeUrl = (val: unknown): string => {
   if (typeof val !== 'string') return '';
   let cleaned = sanitizeEnvVal(val);
   cleaned = cleaned.replace(/\/rest\/v1\/?$/, '');

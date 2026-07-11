@@ -45,6 +45,187 @@ export const DeliveryDashboard: React.FC = () => {
   const [isSimulatingGps, setIsSimulatingGps] = useState(false);
   const [courierLocation, setCourierLocation] = useState({ lat: 12.9716, lng: 77.5946 }); // Bangalore center default
 
+  // Geolocation tracking & offline queue sync states
+  const [isLiveTracking, setIsLiveTracking] = useState(false);
+  const watchIdRef = React.useRef<number | null>(null);
+  const isSyncingRef = React.useRef(false);
+
+  // Synchronize offline coordinates queued in localStorage
+  const syncOfflineCoordinates = async () => {
+    if (!navigator.onLine || isSyncingRef.current) return;
+    isSyncingRef.current = true;
+    try {
+      const queueJson = localStorage.getItem('pcwyse_offline_coordinates');
+      if (!queueJson) return;
+      const queue: any[] = JSON.parse(queueJson);
+      if (queue.length === 0) return;
+
+      console.log(`[Offline Sync] Syncing ${queue.length} coordinates...`);
+      let successCount = 0;
+      for (const item of queue) {
+        const res = await trackingEngine.logCoordinate(
+          item.assignmentId,
+          item.lat,
+          item.lng,
+          item.deliveryPartnerId,
+          item.repairRequestId,
+          item.speed,
+          item.heading
+        );
+        if (res.success) successCount++;
+      }
+      
+      const remaining = queue.slice(successCount);
+      if (remaining.length === 0) {
+        localStorage.removeItem('pcwyse_offline_coordinates');
+        console.log('[Offline Sync] All coordinates synchronized successfully.');
+      } else {
+        localStorage.setItem('pcwyse_offline_coordinates', JSON.stringify(remaining));
+      }
+    } catch (err) {
+      console.error('[Offline Sync] Synchronization error:', err);
+    } finally {
+      isSyncingRef.current = false;
+    }
+  };
+
+  // Add coordinate update (logs directly or queues if offline)
+  const logLocationUpdate = async (assignmentId: string, lat: number, lng: number, speed?: number, heading?: number) => {
+    const payload = {
+      assignmentId,
+      lat,
+      lng,
+      deliveryPartnerId: user?.id,
+      repairRequestId: selectedJob?.repair_request_id,
+      speed,
+      heading,
+      timestamp: new Date().toISOString()
+    };
+
+    if (!navigator.onLine) {
+      console.log('[Offline Tracking] Network offline. Queueing location updates...');
+      const queueJson = localStorage.getItem('pcwyse_offline_coordinates') || '[]';
+      const queue = JSON.parse(queueJson);
+      queue.push(payload);
+      localStorage.setItem('pcwyse_offline_coordinates', JSON.stringify(queue));
+      return;
+    }
+
+    // Network is online, log directly
+    const res = await trackingEngine.logCoordinate(
+      assignmentId,
+      lat,
+      lng,
+      user?.id,
+      selectedJob?.repair_request_id,
+      speed,
+      heading
+    );
+
+    if (!res.success) {
+      // Write failed, queue it
+      const queueJson = localStorage.getItem('pcwyse_offline_coordinates') || '[]';
+      const queue = JSON.parse(queueJson);
+      queue.push(payload);
+      localStorage.setItem('pcwyse_offline_coordinates', JSON.stringify(queue));
+    }
+  };
+
+  // Start/Stop Geolocation Watch Hook
+  const toggleLiveTracking = () => {
+    if (!selectedJob) return;
+
+    if (isLiveTracking) {
+      // Stop tracking
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      setIsLiveTracking(false);
+      localStorage.removeItem(`pcwyse_courier_tracking_active_${selectedJob.id}`);
+      toast.info('Hardware GPS tracking disabled.');
+      return;
+    }
+
+    // Start tracking
+    if (!navigator.geolocation) {
+      toast.warning('Geolocation API not supported. Falling back to simulation mode...');
+      handleSimulateGPS();
+      return;
+    }
+
+    setIsLiveTracking(true);
+    localStorage.setItem(`pcwyse_courier_tracking_active_${selectedJob.id}`, 'true');
+
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        const speed = position.coords.speed !== null ? position.coords.speed * 3.6 : 0; // m/s to km/h
+        const heading = position.coords.heading !== null ? position.coords.heading : 0;
+
+        setCourierLocation({ lat, lng });
+        logLocationUpdate(selectedJob.id, lat, lng, speed, heading);
+      },
+      (error) => {
+        console.error('watchPosition failed:', error);
+        toast.warning('GPS hardware signal failed. Switching to Route Simulation mode...');
+        if (watchIdRef.current !== null) {
+          navigator.geolocation.clearWatch(watchIdRef.current);
+          watchIdRef.current = null;
+        }
+        setIsLiveTracking(false);
+        localStorage.removeItem(`pcwyse_courier_tracking_active_${selectedJob.id}`);
+        handleSimulateGPS();
+      },
+      {
+        enableHighAccuracy: true,
+        timeout: 10000,
+        maximumAge: 0
+      }
+    );
+    toast.success('Live GPS hardware tracking initialized!');
+  };
+
+  // Sync loop effects
+  useEffect(() => {
+    window.addEventListener('online', syncOfflineCoordinates);
+    const syncInterval = setInterval(syncOfflineCoordinates, 30000);
+    return () => {
+      window.removeEventListener('online', syncOfflineCoordinates);
+      clearInterval(syncInterval);
+    };
+  }, []);
+
+  // Stop any active tracking watch and reset state when the selectedJob changes
+  useEffect(() => {
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setIsLiveTracking(false);
+  }, [selectedJob?.id]);
+
+  // Restore active GPS tracking state on reloads/renders
+  useEffect(() => {
+    if (!selectedJob) return;
+    const isTrackingPersisted = localStorage.getItem(`pcwyse_courier_tracking_active_${selectedJob.id}`) === 'true';
+    if (isTrackingPersisted && !isLiveTracking && !isSimulatingGps) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      toggleLiveTracking();
+    }
+  }, [selectedJob, isLiveTracking, isSimulatingGps]);
+
+  // Clean up tracking on unmount
+  useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+      }
+    };
+  }, []);
+
   useEffect(() => {
     if (user) {
       fetchDeliveryAssignments();
@@ -109,7 +290,7 @@ export const DeliveryDashboard: React.FC = () => {
             priority_type,
             pickup_address:pickup_address_id(*),
             customer:customer_id(full_name, phone_number),
-            technician:technician_id(shop_name, shop_address, latitude, longitude)
+            technician:technician_id(shop_name, shop_address, latitude, longitude, profile:profile_id(phone_number))
           )
         `)
         .eq('delivery_partner_id', user?.id)
@@ -130,7 +311,7 @@ export const DeliveryDashboard: React.FC = () => {
           *,
           pickup_address:pickup_address_id(*),
           customer:customer_id(full_name, phone_number),
-          technician:technician_id(shop_name, shop_address, latitude, longitude)
+          technician:technician_id(shop_name, shop_address, latitude, longitude, profile:profile_id(phone_number))
         `)
         .is('delivery_partner_id', null)
         .not('technician_id', 'is', null)
@@ -501,8 +682,8 @@ export const DeliveryDashboard: React.FC = () => {
         const step = trackingEngine.simulateStep(waypoints, prevIndex);
         setCourierLocation(step.current);
 
-        // Log GPS ping to delivery_tracking db using trackingEngine
-        trackingEngine.logCoordinate(selectedJob.id, step.current.lat, step.current.lng);
+        // Log GPS ping to delivery_tracking db using local robust handler
+        logLocationUpdate(selectedJob.id, step.current.lat, step.current.lng, 30, 0);
 
         if (step.finished) {
           clearInterval(interval);
@@ -609,7 +790,7 @@ export const DeliveryDashboard: React.FC = () => {
                           </p>
 
                           <div className="text-[11px] text-slate-500 space-y-1 mt-3 border-t pt-2 font-semibold">
-                            <p className="truncate"><strong>Pickup:</strong> {pickup?.address_line || 'Customer Address'}, {pickup?.city || ''}</p>
+                            <p className="truncate"><strong>Pickup:</strong> [Masked - Claim job to view], {pickup?.city || ''}</p>
                             {job.technician && (
                               <p className="truncate"><strong>Lab:</strong> {job.technician.shop_address}</p>
                             )}
@@ -756,7 +937,7 @@ export const DeliveryDashboard: React.FC = () => {
                   {/* Dynamic tracking HUD overlay */}
                   <div className="absolute bottom-4 left-4 right-4 bg-white/95 backdrop-blur p-3 rounded-lg border shadow flex justify-between items-center text-xs">
                     <div>
-                      <p className="font-bold text-slate-800">Simulated Courier Location</p>
+                      <p className="font-bold text-slate-800">{isLiveTracking ? '📡 Live Hardware GPS Active' : 'Simulated Courier Location'}</p>
                       <p className="text-[10px] text-slate-500">Lat: {courierLocation.lat.toFixed(5)}, Lng: {courierLocation.lng.toFixed(5)}</p>
                     </div>
                     <div className="text-right">
@@ -764,6 +945,79 @@ export const DeliveryDashboard: React.FC = () => {
                       <p className="text-[10px] text-slate-500">ETA: {deliveryRouteEngine.calculateETA(calculateRemainingDistance())} mins</p>
                     </div>
                   </div>
+                </div>
+
+                {/* Control Action Buttons */}
+                <div className="bg-slate-50 border rounded-xl p-4 grid grid-cols-2 md:grid-cols-4 gap-3 shadow-sm">
+                  {/* Start / Stop Tracking Button */}
+                  <Button
+                    type="button"
+                    onClick={toggleLiveTracking}
+                    variant={isLiveTracking ? 'danger' : 'primary'}
+                    className="w-full text-xs font-bold"
+                  >
+                    {isLiveTracking ? '🔴 Stop Tracking' : '📡 Start Tracking'}
+                  </Button>
+
+                  {/* Navigate Deep Links Menu */}
+                  <div className="relative group">
+                    <Button type="button" variant="outline" className="w-full text-xs font-bold flex items-center justify-center gap-1">
+                      🗺️ Navigate ▾
+                    </Button>
+                    <div className="absolute left-0 bottom-full mb-1 w-full bg-white border rounded-lg shadow-lg hidden group-hover:block z-50 text-xs py-1">
+                      <a
+                        href={`https://www.google.com/maps/dir/?api=1&destination=${selectedJob.repair.pickup_address?.latitude || 12.9716},${selectedJob.repair.pickup_address?.longitude || 77.5946}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block px-3 py-2 hover:bg-slate-100 font-semibold text-slate-700 no-underline"
+                      >
+                        Google Maps (Android)
+                      </a>
+                      <a
+                        href={`maps://?daddr=${selectedJob.repair.pickup_address?.latitude || 12.9716},${selectedJob.repair.pickup_address?.longitude || 77.5946}`}
+                        className="block px-3 py-2 hover:bg-slate-100 font-semibold text-slate-700 no-underline"
+                      >
+                        Apple Maps (iOS)
+                      </a>
+                      <a
+                        href={`https://www.openstreetmap.org/directions?route=;${selectedJob.repair.pickup_address?.latitude || 12.9716},${selectedJob.repair.pickup_address?.longitude || 77.5946}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="block px-3 py-2 hover:bg-slate-100 font-semibold text-slate-700 no-underline"
+                      >
+                        OpenStreetMap (Desktop)
+                      </a>
+                    </div>
+                  </div>
+
+                  {/* Call Customer Button */}
+                  <a
+                    href={`tel:${selectedJob.repair.customer?.phone_number || ''}`}
+                    className="no-underline w-full block"
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full text-xs font-bold"
+                      disabled={!selectedJob.repair.customer?.phone_number}
+                    >
+                      📞 Call Customer
+                    </Button>
+                  </a>
+
+                  {/* Call Technician Button */}
+                  <a
+                    href={`tel:${selectedJob.repair.technician?.profile?.phone_number || '9876543210'}`}
+                    className="no-underline w-full block"
+                  >
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full text-xs font-bold"
+                    >
+                      🛠️ Call Tech Lab
+                    </Button>
+                  </a>
                 </div>
               </div>
             ) : (

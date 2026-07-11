@@ -100,6 +100,19 @@ export const notificationEngine = {
 
       const { title, message } = template;
 
+      // Map template name to database notification_type check constraint ('Repair', 'Payment', 'Delivery', 'Video', 'System')
+      let notifType = 'System';
+      const templateLower = event.templateName.toLowerCase();
+      if (templateLower.includes('repair') || templateLower.includes('diagnos') || templateLower.includes('submitted')) {
+        notifType = 'Repair';
+      } else if (templateLower.includes('pay') || templateLower.includes('invoice') || templateLower.includes('payment')) {
+        notifType = 'Payment';
+      } else if (templateLower.includes('delivery') || templateLower.includes('courier') || templateLower.includes('started') || templateLower.includes('assign')) {
+        notifType = 'Delivery';
+      } else if (templateLower.includes('video') || templateLower.includes('consult') || templateLower.includes('meeting')) {
+        notifType = 'Video';
+      }
+
       // 1. Dispatch In-App alert
       const { error: dbError } = await (supabase
         .from('notifications') as any)
@@ -107,8 +120,8 @@ export const notificationEngine = {
           user_id: event.userId,
           title,
           message,
-          type: event.templateName,
-          read: false,
+          notification_type: notifType,
+          is_read: false,
         });
 
       if (dbError) throw dbError;

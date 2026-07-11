@@ -21,9 +21,103 @@ import { auditEngine } from '@/utils/auditEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
 import { Link } from 'react-router-dom';
 import { paymentEngine } from '@/services/engines/paymentEngine';
+import { Map } from '@/components/ui/Map';
+import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
 
 export const TechnicianDashboard: React.FC = () => {
   const { user } = useAuth();
+
+  const TechnicianLiveTrackingMap: React.FC<{ repair: any }> = ({ repair }) => {
+    const [courierLocation, setCourierLocation] = useState<{ lat: number; lng: number } | undefined>(undefined);
+    const [distanceRemaining, setDistanceRemaining] = useState<number | null>(null);
+
+    const customerLoc = {
+      lat: repair.pickup_address?.latitude || 12.9716,
+      lng: repair.pickup_address?.longitude || 77.5946,
+    };
+
+    const techLoc = techProfile ? {
+      lat: techProfile.latitude || 12.9279,
+      lng: techProfile.longitude || 77.6271,
+    } : undefined;
+
+    const assignment = Array.isArray(repair.delivery_assignment)
+      ? repair.delivery_assignment[0]
+      : repair.delivery_assignment;
+
+    useEffect(() => {
+      if (!assignment) return;
+
+      const fetchLatestCoords = async () => {
+        const { data } = await (supabase
+          .from('delivery_tracking') as any)
+          .select('latitude, longitude')
+          .eq('assignment_id', assignment.id)
+          .order('timestamp', { ascending: false })
+          .limit(1);
+
+        if (data && data.length > 0) {
+          setCourierLocation({ lat: data[0].latitude, lng: data[0].longitude });
+        }
+      };
+      fetchLatestCoords();
+
+      const channel = supabase
+        .channel(`tech-tracking-${assignment.id}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'delivery_tracking',
+            filter: `assignment_id=eq.${assignment.id}`,
+          },
+          (payload: any) => {
+            if (payload.new && payload.new.latitude && payload.new.longitude) {
+              setCourierLocation({ lat: payload.new.latitude, lng: payload.new.longitude });
+            }
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(channel);
+      };
+    }, [assignment?.id]);
+
+    useEffect(() => {
+      if (!courierLocation) return;
+      const dest = ['Out For Delivery', 'Returning'].includes(repair.repair_status) ? customerLoc : techLoc || customerLoc;
+      const dist = deliveryRouteEngine.calculateDistance(courierLocation, dest);
+      setDistanceRemaining(dist);
+    }, [courierLocation, repair.repair_status]);
+
+    const eta = distanceRemaining !== null ? deliveryRouteEngine.calculateETA(distanceRemaining) : null;
+
+    return (
+      <div className="space-y-2 mt-4">
+        <Map
+          customerLocation={customerLoc}
+          technicianLocation={techLoc}
+          deliveryLocation={courierLocation}
+          routeDrawing={!!courierLocation}
+          className="h-[180px]"
+        />
+        {courierLocation && distanceRemaining !== null && (
+          <div className="bg-slate-50 border rounded-lg p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 shadow-sm">
+            <div>
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Courier Dispatch</p>
+              <p className="text-primary font-black">Live Tracking Active</p>
+            </div>
+            <div className="text-right">
+              <p className="text-slate-800 font-black">{distanceRemaining.toFixed(2)} KM Remaining</p>
+              <p className="text-[10px] text-slate-500 font-semibold">ETA: {eta} Mins</p>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
   
   // Dashboard data lists
   const [techProfile, setTechProfile] = useState<any | null>(null);
@@ -125,7 +219,10 @@ export const TechnicianDashboard: React.FC = () => {
         .from('repair_requests') as any)
         .select(`
           *,
-          customer:customer_id(full_name, email, phone_number)
+          customer:customer_id(full_name, email, phone_number),
+          pickup_address:pickup_address_id(*),
+          delivery:delivery_partner_id(id, full_name, phone_number),
+          delivery_assignment:delivery_assignments(*)
         `)
         .eq('technician_id', techId)
         .not('repair_status', 'in', '("Completed","Cancelled")')
@@ -492,9 +589,22 @@ export const TechnicianDashboard: React.FC = () => {
                       <StatusBadge status={repair.repair_status} type="repair" />
                     </div>
                     <p className="text-xs text-slate-500 mb-2">Request ID: #{repair.id.slice(0, 8)}</p>
-                    <p className="text-xs text-slate-600 mb-4">
+                    <p className="text-xs text-slate-600 mb-2">
                       <strong>Client:</strong> {repair.customer?.full_name || 'PCWyse Customer'} ({repair.customer?.phone_number})
                     </p>
+
+                    {/* Geolocation Details & Address */}
+                    <div className="text-xs text-slate-500 space-y-1 mb-3 bg-slate-50 p-2.5 rounded border font-semibold">
+                      <p className="truncate">📍 <strong>Customer Address:</strong> {repair.pickup_address?.address_line || 'Customer Address'}, {repair.pickup_address?.city || ''}</p>
+                      {repair.delivery && (
+                        <p>🚚 <strong>Courier Partner:</strong> {repair.delivery.full_name} ({repair.delivery.phone_number})</p>
+                      )}
+                    </div>
+
+                    {/* Live Courier Tracking Map */}
+                    {repair.delivery_assignment && (
+                      <TechnicianLiveTrackingMap repair={repair} />
+                    )}
 
                     {/* Operational alerts */}
                     {repair.repair_status === 'Diagnosis' && !repair.diagnostic_notes && (

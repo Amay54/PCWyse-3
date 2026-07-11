@@ -16,6 +16,7 @@ import { fileEngine } from '@/services/engines/fileEngine';
 import { auditEngine } from '@/utils/auditEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
 import { assignmentEngine } from '@/services/engines/assignmentEngine';
+import { Map } from '@/components/ui/Map';
 const TOMORROW_DATE_STRING = new Date(Date.now() + 86400000).toISOString().split('T')[0];
 
 export const RepairBookingWizard: React.FC = () => {
@@ -56,6 +57,87 @@ export const RepairBookingWizard: React.FC = () => {
   const [stateName, setStateName] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [useNewAddress, setUseNewAddress] = useState(false);
+
+  // Geocoding & Geolocation states
+  const [latitude, setLatitude] = useState(12.9716);
+  const [longitude, setLongitude] = useState(77.5946);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [isSearching, setIsSearching] = useState(false);
+
+  const reverseGeocode = async (lat: number, lng: number) => {
+    try {
+      const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`, {
+        headers: {
+          'Accept-Language': 'en',
+          'User-Agent': 'PCWyseApp/1.0'
+        }
+      });
+      const data = await response.json();
+      if (data && data.address) {
+        const addr = data.address;
+        const street = addr.road || addr.suburb || addr.neighbourhood || '';
+        const house = addr.house_number || addr.building || '';
+        const line = [house, street, addr.amenity].filter(Boolean).join(', ') || data.display_name.split(',')[0];
+        
+        setAddressLine(line || '');
+        setCity(addr.city || addr.town || addr.village || 'Bengaluru');
+        setStateName(addr.state || 'Karnataka');
+        setPostalCode(addr.postcode || '');
+      }
+      setLatitude(lat);
+      setLongitude(lng);
+    } catch (err) {
+      console.error('Reverse geocoding failed:', err);
+    }
+  };
+
+  const handleSearchAddress = async () => {
+    if (!searchQuery.trim()) return;
+    setIsSearching(true);
+    try {
+      const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=1`, {
+        headers: {
+          'Accept-Language': 'en',
+          'User-Agent': 'PCWyseApp/1.0'
+        }
+      });
+      const data = await response.json();
+      if (data && data.length > 0) {
+        const result = data[0];
+        const lat = parseFloat(result.lat);
+        const lng = parseFloat(result.lon);
+        await reverseGeocode(lat, lng);
+        toast.success('Address located successfully!');
+      } else {
+        toast.warning('Location not found. Try entering coordinates or a broader search.');
+      }
+    } catch (err) {
+      console.error(err);
+      toast.error('Search failed. Please try again.');
+    } finally {
+      setIsSearching(false);
+    }
+  };
+
+  const handleDetectLocation = () => {
+    if (!navigator.geolocation) {
+      toast.warning('Geolocation is not supported by your browser.');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      async (position) => {
+        const lat = position.coords.latitude;
+        const lng = position.coords.longitude;
+        await reverseGeocode(lat, lng);
+        toast.success('Current location detected!');
+      },
+      (error) => {
+        console.error(error);
+        toast.error('Failed to detect location. Please check browser permissions.');
+      },
+      { enableHighAccuracy: true, timeout: 10000 }
+    );
+  };
 
   // File paths returned by FileEngine upload
   const [isUploadingFiles, setIsUploadingFiles] = useState(false);
@@ -198,6 +280,8 @@ export const RepairBookingWizard: React.FC = () => {
             city,
             state: stateName,
             postal_code: postalCode,
+            latitude,
+            longitude,
             is_default: savedAddresses.length === 0,
           })
           .select()
@@ -385,6 +469,38 @@ export const RepairBookingWizard: React.FC = () => {
               </div>
             ) : (
               <div className="space-y-3">
+                {/* Geocoding Controls */}
+                <div className="space-y-2 bg-slate-50 p-3 rounded-lg border">
+                  <span className="text-xs font-bold text-slate-700 block">Locate Pickup Point on Map</span>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex gap-2 flex-1">
+                      <Input
+                        placeholder="Search address or landmark..."
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleSearchAddress())}
+                      />
+                      <Button type="button" onClick={handleSearchAddress} disabled={isSearching} variant="outline" size="sm">
+                        {isSearching ? 'Searching...' : 'Search'}
+                      </Button>
+                    </div>
+                    <Button type="button" onClick={handleDetectLocation} variant="secondary" size="sm">
+                      Detect Location
+                    </Button>
+                  </div>
+
+                  <Map
+                    customerLocation={{ lat: latitude, lng: longitude }}
+                    onMarkerDragEnd={async (coords) => {
+                      await reverseGeocode(coords.lat, coords.lng);
+                    }}
+                    className="h-[200px]"
+                  />
+                  <p className="text-[10px] text-slate-500 font-semibold">
+                    📍 Lat: {latitude.toFixed(5)}, Lng: {longitude.toFixed(5)}. Drag the pin to adjust your precise pickup location.
+                  </p>
+                </div>
+
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700">Address Line</label>
                   <Input

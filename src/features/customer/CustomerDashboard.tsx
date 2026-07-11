@@ -17,6 +17,7 @@ import { Textarea } from '@/components/ui/Textarea';
 import { TableSkeleton } from '@/components/ui/Loaders';
 import { NoRepairs } from '@/components/ui/EmptyStates';
 import { Map } from '@/components/ui/Map';
+import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
 import { repairEngine } from '@/services/engines/repairEngine';
 import { pricingEngine } from '@/services/engines/pricingEngine';
 import { paymentEngine } from '@/services/engines/paymentEngine';
@@ -28,49 +29,173 @@ export const CustomerDashboard: React.FC = () => {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
 
-  const renderTrackingTimelineSteps = (status: string) => {
-    const steps = [
-      { key: 'Submitted', label: 'Booked' },
-      { key: 'Pickup Assigned', label: 'Pickup' },
-      { key: 'Diagnosis', label: 'Diagnosis' },
-      { key: 'Repairing', label: 'Repairing' },
-      { key: 'Returning', label: 'Return' },
-      { key: 'Completed', label: 'Delivered' }
-    ];
+  const CustomerLiveTrackingMap: React.FC<{ repair: any }> = ({ repair }) => {
+    const [courierLocation, setCourierLocation] = useState<{ lat: number; lng: number } | undefined>(undefined);
+    const [distanceRemaining, setDistanceRemaining] = useState<number | null>(null);
 
-    const statusMapping: Record<string, number> = {
-      'Submitted': 0,
-      'Accepted': 0,
-      'Pickup Assigned': 1,
-      'Laptop Picked': 1,
-      'Diagnosis': 2,
-      'Repairing': 3,
-      'Testing': 3,
-      'Returning': 4,
-      'Delivered': 4,
-      'Completed': 5,
-      'Cancelled': -1
+    const customerLoc = {
+      lat: repair.pickup_address?.latitude || 12.9716,
+      lng: repair.pickup_address?.longitude || 77.5946,
     };
 
-    const currentIdx = statusMapping[status] ?? 0;
+    const techLoc = repair.technician ? {
+      lat: repair.technician.latitude || 12.9279,
+      lng: repair.technician.longitude || 77.6271,
+    } : undefined;
+
+    const assignment = Array.isArray(repair.delivery_assignment) 
+      ? repair.delivery_assignment[0] 
+      : repair.delivery_assignment;
+
+    useEffect(() => {
+      if (!assignment) return;
+
+      // 1. Fetch latest coordinate to seed starting position
+      const fetchLatestCoords = async () => {
+        const { data } = await (supabase
+          .from('delivery_tracking') as any)
+          .select('latitude, longitude')
+          .eq('assignment_id', assignment.id)
+          .order('timestamp', { ascending: false })
+          .limit(1);
+
+        if (data && data.length > 0) {
+          setCourierLocation({ lat: data[0].latitude, lng: data[0].longitude });
+        }
+      };
+      fetchLatestCoords();
+
+      // 2. Subscribe to realtime tracking updates
+      const channel = supabase
+        .channel(`customer-tracking-${assignment.id}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'delivery_tracking',
+            filter: `assignment_id=eq.${assignment.id}`,
+          },
+          (payload: any) => {
+            if (payload.new && payload.new.latitude && payload.new.longitude) {
+              setCourierLocation({ lat: payload.new.latitude, lng: payload.new.longitude });
+            }
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(channel);
+      };
+    }, [assignment?.id]);
+
+    // Compute distance remaining dynamically when courierLocation updates
+    useEffect(() => {
+      if (!courierLocation) return;
+      // If delivery is returning back to customer, calculate distance to customer, else to lab
+      const dest = ['Out For Delivery', 'Returning'].includes(repair.repair_status) ? customerLoc : techLoc || customerLoc;
+      const dist = deliveryRouteEngine.calculateDistance(courierLocation, dest);
+      setDistanceRemaining(dist);
+    }, [courierLocation, repair.repair_status]);
+
+    const eta = distanceRemaining !== null ? deliveryRouteEngine.calculateETA(distanceRemaining) : null;
 
     return (
-      <div className="flex items-center justify-between mt-4 mb-4 text-[10px] font-bold text-slate-400">
+      <div className="space-y-2">
+        <Map
+          customerLocation={customerLoc}
+          technicianLocation={techLoc}
+          deliveryLocation={courierLocation}
+          routeDrawing={!!courierLocation}
+          className="h-[180px]"
+        />
+        {courierLocation && distanceRemaining !== null && (
+          <div className="bg-slate-50 border rounded-lg p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 shadow-sm animate-fade-in">
+            <div>
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Courier Status</p>
+              <p className="text-primary font-black">Live Tracking Active</p>
+            </div>
+            <div className="text-right">
+              <p className="text-slate-800 font-black">{distanceRemaining.toFixed(2)} KM Remaining</p>
+              <p className="text-[10px] text-slate-500 font-semibold">ETA: {eta} Mins</p>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderTrackingTimelineSteps = (repair: any) => {
+    const steps = [
+      { key: 'Booked', label: 'Booked' },
+      { key: 'Technician Assigned', label: 'Tech' },
+      { key: 'Courier Assigned', label: 'Courier' },
+      { key: 'Picked Up', label: 'Picked' },
+      { key: 'Reached Technician', label: 'Hub' },
+      { key: 'Diagnosis', label: 'Diagnose' },
+      { key: 'Repair Started', label: 'Repair' },
+      { key: 'Repair Completed', label: 'Done' },
+      { key: 'Out For Delivery', label: 'Out' },
+      { key: 'Delivered', label: 'Delivered' }
+    ];
+
+    let currentIdx = 0;
+    if (repair.repair_status === 'Submitted') {
+      currentIdx = 0;
+    } else if (repair.repair_status === 'Accepted') {
+      currentIdx = 1;
+    } else if (repair.repair_status === 'Pickup Assigned') {
+      currentIdx = 2;
+    } else if (repair.repair_status === 'Laptop Picked') {
+      currentIdx = 3;
+    } else if (repair.repair_status === 'Diagnosis') {
+      currentIdx = 5;
+    } else if (repair.repair_status === 'Repairing') {
+      currentIdx = 6;
+    } else if (repair.repair_status === 'Testing') {
+      currentIdx = 7;
+    } else if (repair.repair_status === 'Returning') {
+      currentIdx = 8;
+    } else if (repair.repair_status === 'Completed' || repair.repair_status === 'Delivered') {
+      currentIdx = 9;
+    }
+
+    const assignment = Array.isArray(repair.delivery_assignment) 
+      ? repair.delivery_assignment[0] 
+      : repair.delivery_assignment;
+
+    if (assignment) {
+      const dStatus = assignment.status;
+      if (dStatus === 'Assigned') {
+        currentIdx = Math.max(currentIdx, 2);
+      } else if (dStatus === 'Picked') {
+        currentIdx = Math.max(currentIdx, 3);
+      } else if (dStatus === 'Delivered to Technician') {
+        currentIdx = Math.max(currentIdx, 4);
+      } else if (dStatus === 'Picked from Technician') {
+        currentIdx = Math.max(currentIdx, 8);
+      } else if (dStatus === 'Delivered to Customer' || dStatus === 'Completed') {
+        currentIdx = Math.max(currentIdx, 9);
+      }
+    }
+
+    return (
+      <div className="flex items-center justify-between mt-4 mb-4 text-[9px] font-bold text-slate-400">
         {steps.map((step, idx) => {
           const isDone = idx <= currentIdx;
           const isCurrent = idx === currentIdx;
           return (
             <div key={step.key} className="flex flex-col items-center flex-1 relative">
-              <span className={`h-5 w-5 rounded-full flex items-center justify-center border-2 transition-all text-[9px] ${
+              <span className={`h-4.5 w-4.5 rounded-full flex items-center justify-center border-2 transition-all text-[8px] ${
                 isDone 
                   ? 'bg-primary border-primary text-white' 
                   : 'bg-white border-slate-200 text-slate-300'
-              } ${isCurrent ? 'ring-4 ring-primary/20 animate-pulse' : ''}`}>
+              } ${isCurrent ? 'ring-2 ring-primary/20 animate-pulse' : ''}`}>
                 {idx + 1}
               </span>
-              <span className={`mt-1.5 ${isDone ? 'text-primary' : ''}`}>{step.label}</span>
+              <span className={`mt-1 text-[8px] ${isDone ? 'text-primary font-black' : ''}`}>{step.label}</span>
               {idx < steps.length - 1 && (
-                <div className={`absolute top-2.5 -right-1/2 w-full h-[2px] -z-10 ${
+                <div className={`absolute top-2 -right-1/2 w-full h-[2px] -z-10 ${
                   idx < currentIdx ? 'bg-primary' : 'bg-slate-100'
                 }`} />
               )}
@@ -140,8 +265,10 @@ export const CustomerDashboard: React.FC = () => {
         .from('repair_requests') as any)
         .select(`
           *,
-          technician:technician_id(id, shop_name),
-          delivery:delivery_partner_id(id, full_name, phone_number)
+          technician:technician_id(id, shop_name, latitude, longitude),
+          delivery:delivery_partner_id(id, full_name, phone_number),
+          pickup_address:pickup_address_id(*),
+          delivery_assignment:delivery_assignments(*)
         `)
         .eq('customer_id', user?.id)
         .order('created_at', { ascending: false });
@@ -555,7 +682,7 @@ export const CustomerDashboard: React.FC = () => {
                             <strong>Issue:</strong> {repair.problem_description}
                           </p>
 
-                          {renderTrackingTimelineSteps(repair.repair_status)}
+                          {renderTrackingTimelineSteps(repair)}
 
                           {/* Timeline snippet */}
                           <div className="bg-slate-50 p-3 rounded-lg border text-xs text-slate-600 mb-4">
@@ -592,13 +719,7 @@ export const CustomerDashboard: React.FC = () => {
                           {/* Live Tracking Map Component */}
                           {repair.repair_status !== 'Submitted' && (
                             <div className="mb-4">
-                              <Map
-                                customerLocation={{ lat: 12.9716, lng: 77.5946 }} // mock Bengaluru coordinates
-                                technicianLocation={repair.technician ? { lat: 12.9279, lng: 77.6271 } : undefined}
-                                deliveryLocation={repair.delivery ? { lat: 12.9562, lng: 77.6012 } : undefined}
-                                routeDrawing={['Pickup Assigned', 'Laptop Picked'].includes(repair.repair_status)}
-                                className="h-[140px]"
-                              />
+                              <CustomerLiveTrackingMap repair={repair} />
                             </div>
                           )}
                         </div>

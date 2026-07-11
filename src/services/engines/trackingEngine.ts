@@ -30,17 +30,28 @@ export const trackingEngine = {
   async logCoordinate(
     assignmentId: string,
     lat: number,
-    lng: number
+    lng: number,
+    deliveryPartnerId?: string,
+    repairRequestId?: string,
+    speed?: number,
+    heading?: number
   ): Promise<{ success: boolean; error?: string }> {
     try {
+      const payload: any = {
+        assignment_id: assignmentId,
+        latitude: lat,
+        longitude: lng,
+        timestamp: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      if (deliveryPartnerId) payload.delivery_partner_id = deliveryPartnerId;
+      if (repairRequestId) payload.repair_request_id = repairRequestId;
+      if (speed !== undefined) payload.speed = speed;
+      if (heading !== undefined) payload.heading = heading;
+
       const { error } = await (supabase
         .from('delivery_tracking') as any)
-        .insert({
-          assignment_id: assignmentId,
-          latitude: lat,
-          longitude: lng,
-          timestamp: new Date().toISOString(),
-        });
+        .insert(payload);
 
       if (error) throw error;
       return { success: true };
@@ -72,65 +83,68 @@ export const trackingEngine = {
   /**
    * Generates a structural delivery tracking checklist timeline.
    */
-  generateTimeline(status: string, updatedAt?: string): DeliveryTimelineStep[] {
+  generateTimeline(repairStatus: string, deliveryStatus?: string, updatedAt?: string): DeliveryTimelineStep[] {
     const formattedTime = updatedAt ? new Date(updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : undefined;
     
     const steps: DeliveryTimelineStep[] = [
-      {
-        title: 'Courier Assigned',
-        description: 'Delivery partner has been assigned to pick up device.',
-        status: 'pending',
-      },
-      {
-        title: 'Picked Up',
-        description: 'Courier picked up device from customer and is en-route.',
-        status: 'pending',
-      },
-      {
-        title: 'Delivered to Hub',
-        description: 'Device safely delivered to the technician lab.',
-        status: 'pending',
-      },
-      {
-        title: 'Repairs Completed',
-        description: 'Device repaired, passed QA testing, and awaits packaging.',
-        status: 'pending',
-      },
-      {
-        title: 'Out for Return',
-        description: 'Courier is delivering the device back to customer.',
-        status: 'pending',
-      },
-      {
-        title: 'Returned',
-        description: 'Device returned. Customer OTP verified.',
-        status: 'pending',
-      },
+      { title: 'Booked', description: 'Repair request submitted by customer.', status: 'pending' },
+      { title: 'Technician Assigned', description: 'Technician has accepted the request.', status: 'pending' },
+      { title: 'Courier Assigned', description: 'Courier assigned to pick up device.', status: 'pending' },
+      { title: 'Picked Up', description: 'Courier picked up device from customer.', status: 'pending' },
+      { title: 'Reached Technician', description: 'Device delivered to technician shop.', status: 'pending' },
+      { title: 'Diagnosis', description: 'Technician is diagnosing the issue.', status: 'pending' },
+      { title: 'Repair Started', description: 'Technician started repairing the device.', status: 'pending' },
+      { title: 'Repair Completed', description: 'Repair completed and passed QA checks.', status: 'pending' },
+      { title: 'Out For Delivery', description: 'Courier is returning device to customer.', status: 'pending' },
+      { title: 'Delivered', description: 'Device returned safely. OTP verified.', status: 'pending' },
     ];
 
-    // Progress updates based on DB state enum
-    if (status === 'Assigned') {
-      steps[0].status = 'current';
-      steps[0].timestamp = formattedTime;
-    } else if (status === 'Picked') {
-      steps[0].status = 'completed';
-      steps[1].status = 'current';
-      steps[1].timestamp = formattedTime;
-    } else if (status === 'Delivered to Technician') {
-      steps[0].status = 'completed';
-      steps[1].status = 'completed';
-      steps[2].status = 'current';
-      steps[2].timestamp = formattedTime;
-    } else if (status === 'Picked from Technician') {
-      steps[0].status = 'completed';
-      steps[1].status = 'completed';
-      steps[2].status = 'completed';
-      steps[3].status = 'completed';
-      steps[4].status = 'current';
-      steps[4].timestamp = formattedTime;
-    } else if (status === 'Delivered to Customer' || status === 'Completed') {
-      steps.forEach((s) => (s.status = 'completed'));
-      steps[5].timestamp = formattedTime;
+    // Compute progress index (0 to 9)
+    let currentIdx = 0;
+    if (repairStatus === 'Submitted') {
+      currentIdx = 0;
+    } else if (repairStatus === 'Accepted') {
+      currentIdx = 1;
+    } else if (repairStatus === 'Pickup Assigned') {
+      currentIdx = 2;
+    } else if (repairStatus === 'Laptop Picked') {
+      currentIdx = 3;
+    } else if (repairStatus === 'Diagnosis') {
+      currentIdx = 5;
+    } else if (repairStatus === 'Repairing') {
+      currentIdx = 6;
+    } else if (repairStatus === 'Testing') {
+      currentIdx = 7;
+    } else if (repairStatus === 'Returning') {
+      currentIdx = 8;
+    } else if (repairStatus === 'Completed' || repairStatus === 'Delivered') {
+      currentIdx = 9;
+    }
+
+    if (deliveryStatus) {
+      if (deliveryStatus === 'Assigned') {
+        currentIdx = Math.max(currentIdx, 2);
+      } else if (deliveryStatus === 'Picked') {
+        currentIdx = Math.max(currentIdx, 3);
+      } else if (deliveryStatus === 'Delivered to Technician') {
+        currentIdx = Math.max(currentIdx, 4);
+      } else if (deliveryStatus === 'Picked from Technician') {
+        currentIdx = Math.max(currentIdx, 8);
+      } else if (deliveryStatus === 'Delivered to Customer' || deliveryStatus === 'Completed') {
+        currentIdx = Math.max(currentIdx, 9);
+      }
+    }
+
+    // Set statuses
+    for (let i = 0; i < steps.length; i++) {
+      if (i < currentIdx) {
+        steps[i].status = 'completed';
+      } else if (i === currentIdx) {
+        steps[i].status = 'current';
+        steps[i].timestamp = formattedTime;
+      } else {
+        steps[i].status = 'pending';
+      }
     }
 
     return steps;
