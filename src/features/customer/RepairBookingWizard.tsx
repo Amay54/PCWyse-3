@@ -31,6 +31,35 @@ const dataURLtoFile = (dataurl: string, filename: string): File => {
   return new File([u8arr], filename, { type: mime });
 };
 
+const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
+  const R = 6371; // Radius of the earth in km
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos((lat1 * Math.PI) / 180) *
+      Math.cos((lat2 * Math.PI) / 180) *
+      Math.sin(dLon / 2) *
+      Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c; // Distance in km
+};
+
+const parseAddressLabel = (landmarkStr: string): string => {
+  if (landmarkStr && landmarkStr.startsWith('[')) {
+    const match = landmarkStr.match(/^\[(.*?)\]/);
+    if (match) return match[1];
+  }
+  return 'Home';
+};
+
+const parseLandmarkText = (landmarkStr: string): string => {
+  if (landmarkStr && landmarkStr.startsWith('[')) {
+    return landmarkStr.replace(/^\[.*?\]\s*/, '');
+  }
+  return landmarkStr || '';
+};
+
 export const RepairBookingWizard: React.FC = () => {
   const { user } = useAuth();
   const navigate = useNavigate();
@@ -74,6 +103,8 @@ export const RepairBookingWizard: React.FC = () => {
   const [stateName, setStateName] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [useNewAddress, setUseNewAddress] = useState(false);
+  const [addressLabel, setAddressLabel] = useState('Home');
+  const [gpsAccuracy, setGpsAccuracy] = useState('Approximate (drag pin to refine)');
 
   // Geocoding & Geolocation states
   const [latitude, setLatitude] = useState(12.9716);
@@ -123,6 +154,7 @@ export const RepairBookingWizard: React.FC = () => {
         const result = data[0];
         const lat = parseFloat(result.lat);
         const lng = parseFloat(result.lon);
+        setGpsAccuracy('Search Located Address');
         await reverseGeocode(lat, lng);
         toast.success('Address located successfully!');
       } else {
@@ -145,6 +177,7 @@ export const RepairBookingWizard: React.FC = () => {
       async (position) => {
         const lat = position.coords.latitude;
         const lng = position.coords.longitude;
+        setGpsAccuracy('GPS High Accuracy (±10m)');
         await reverseGeocode(lat, lng);
         toast.success('Current location detected!');
       },
@@ -188,6 +221,28 @@ export const RepairBookingWizard: React.FC = () => {
       fetchSavedAddresses();
     }
   }, [user]);
+
+  // Load coordinates and parse address label when a saved address is selected
+  useEffect(() => {
+    if (!useNewAddress && selectedAddressId) {
+      const addr = savedAddresses.find((a) => a.id === selectedAddressId);
+      if (addr) {
+        if (addr.latitude !== undefined && addr.latitude !== null) {
+          setLatitude(addr.latitude);
+        }
+        if (addr.longitude !== undefined && addr.longitude !== null) {
+          setLongitude(addr.longitude);
+        }
+        if (addr.landmark) {
+          const parsedLabel = parseAddressLabel(addr.landmark);
+          setAddressLabel(parsedLabel);
+        } else {
+          setAddressLabel('Home');
+        }
+        setGpsAccuracy('Saved Address Position');
+      }
+    }
+  }, [selectedAddressId, useNewAddress, savedAddresses]);
 
   // Load draft check on mount
   useEffect(() => {
@@ -237,6 +292,8 @@ export const RepairBookingWizard: React.FC = () => {
     if (d.useNewAddress !== undefined) setUseNewAddress(d.useNewAddress);
     if (d.latitude) setLatitude(d.latitude);
     if (d.longitude) setLongitude(d.longitude);
+    if (d.addressLabel) setAddressLabel(d.addressLabel);
+    if (d.gpsAccuracy) setGpsAccuracy(d.gpsAccuracy);
 
     // Recreate files if available
     try {
@@ -291,6 +348,8 @@ export const RepairBookingWizard: React.FC = () => {
           useNewAddress,
           latitude,
           longitude,
+          addressLabel,
+          gpsAccuracy,
           timestamp: Date.now(),
         };
 
@@ -378,13 +437,18 @@ export const RepairBookingWizard: React.FC = () => {
     longitude,
     uploadedImage,
     uploadedVideo,
+    addressLabel,
+    gpsAccuracy,
   ]);
+
+  const distanceKm = calculateDistance(latitude, longitude, 12.9716, 77.5946);
+  const isServiceable = distanceKm <= 50;
 
   // Pricing breakdown computed by pricingEngine
   const pricingBreakdown = pricingEngine.calculatePrice({
     issueCategory: category,
     priority: priority,
-    distanceKm: 5, // Mock customer-to-hub distance
+    distanceKm: isServiceable ? distanceKm : 5,
     discountCode: promoCode,
   });
 
@@ -394,13 +458,19 @@ export const RepairBookingWizard: React.FC = () => {
       toast.warning('Please enter your laptop brand and model name.');
       return;
     }
-    if (currentStep === 2 && useNewAddress && (!addressLine || !city || !stateName || !postalCode)) {
-      toast.warning('Please fill in all address details.');
-      return;
-    }
-    if (currentStep === 2 && !useNewAddress && !selectedAddressId) {
-      toast.warning('Please select a saved pickup address.');
-      return;
+    if (currentStep === 2) {
+      if (!isServiceable) {
+        toast.error('Selected location is not serviceable. Max service limit is 50 KM from Bangalore Hub.');
+        return;
+      }
+      if (useNewAddress && (!addressLine || !city || !stateName || !postalCode)) {
+        toast.warning('Please fill in all address details.');
+        return;
+      }
+      if (!useNewAddress && !selectedAddressId) {
+        toast.warning('Please select a saved pickup address.');
+        return;
+      }
     }
     if (currentStep === 4 && !description) {
       toast.warning('Please enter a detailed description of the laptop issue.');
@@ -441,6 +511,7 @@ export const RepairBookingWizard: React.FC = () => {
 
       // 1. Upload Image if exists
       if (uploadedImage) {
+        // eslint-disable-next-line react-hooks/purity
         const path = `${user?.id}/${Date.now()}_${uploadedImage.name}`;
         const uploadRes = await fileEngine.uploadFile('repair-images', path, uploadedImage);
         if (!uploadRes.success) throw new Error(uploadRes.error);
@@ -449,6 +520,7 @@ export const RepairBookingWizard: React.FC = () => {
 
       // 2. Upload Video if exists
       if (uploadedVideo) {
+        // eslint-disable-next-line react-hooks/purity
         const path = `${user?.id}/${Date.now()}_${uploadedVideo.name}`;
         const uploadRes = await fileEngine.uploadFile('repair-videos', path, uploadedVideo);
         if (!uploadRes.success) throw new Error(uploadRes.error);
@@ -479,12 +551,13 @@ export const RepairBookingWizard: React.FC = () => {
 
       // 2. Insert new address if chosen
       if (useNewAddress) {
+        const finalLandmark = landmark ? `[${addressLabel}] ${landmark}` : `[${addressLabel}]`;
         const { data: addrData, error: addrError } = await (supabase
           .from('customer_addresses') as any)
           .insert({
             customer_id: user?.id,
             address_line: addressLine,
-            landmark: landmark || null,
+            landmark: finalLandmark,
             city,
             state: stateName,
             postal_code: postalCode,
@@ -671,117 +744,218 @@ export const RepairBookingWizard: React.FC = () => {
         {/* STEP 2: Address Details */}
         {currentStep === 2 && (
           <div className="space-y-4 animate-fadeIn">
-            <h2 className="text-xl font-bold text-slate-800">Pickup Address</h2>
-            <p className="text-xs text-neutral">
-              Specify where our delivery partner should pick up your laptop.
-            </p>
-
-            {savedAddresses.length > 0 && (
-              <div className="flex items-center space-x-2 mb-4">
-                <input
-                  type="checkbox"
-                  id="useNewAddress"
-                  checked={useNewAddress}
-                  onChange={(e) => setUseNewAddress(e.target.checked)}
-                  className="rounded border-slate-300 text-primary focus:ring-primary"
-                />
-                <label htmlFor="useNewAddress" className="text-xs font-bold text-slate-700">
-                  Use a new pickup address
-                </label>
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-xl font-bold text-slate-800">Select Pickup Location</h2>
+                <p className="text-xs text-neutral">
+                  Drag the pin or search to pinpoint your exact address.
+                </p>
               </div>
-            )}
+              {savedAddresses.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUseNewAddress(!useNewAddress);
+                    if (useNewAddress) {
+                      // fallback to default saved address selection
+                      const def = savedAddresses.find((a) => a.is_default) || savedAddresses[0];
+                      setSelectedAddressId(def.id);
+                    }
+                  }}
+                  className="text-xs font-extrabold text-primary hover:underline bg-primary bg-opacity-5 px-2.5 py-1.5 rounded-lg border border-primary border-opacity-10"
+                >
+                  {useNewAddress ? 'Select Saved Address' : '+ Add New Address'}
+                </button>
+              )}
+            </div>
 
             {!useNewAddress && savedAddresses.length > 0 ? (
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-700">Select Saved Address</label>
-                <Select
-                  options={savedAddresses.map((a) => ({
-                    value: a.id,
-                    label: `${a.address_line}, ${a.city}`,
-                  }))}
-                  value={selectedAddressId}
-                  onChange={(e) => setSelectedAddressId(e.target.value)}
-                />
+              <div className="space-y-4">
+                <div className="space-y-2">
+                  <label className="text-xs font-bold text-slate-700">Select Saved Address</label>
+                  <Select
+                    options={savedAddresses.map((a) => ({
+                      value: a.id,
+                      label: `[${parseAddressLabel(a.landmark)}] ${a.address_line}, ${a.city} (Landmark: ${parseLandmarkText(a.landmark) || 'None'})`,
+                    }))}
+                    value={selectedAddressId}
+                    onChange={(e) => setSelectedAddressId(e.target.value)}
+                  />
+                </div>
+
+                {/* Confirmation Card for Selected Saved Address */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                      📍 Pickup Location
+                      <span className="bg-primary bg-opacity-10 text-primary px-2 py-0.5 rounded text-[10px] uppercase font-bold">
+                        {addressLabel}
+                      </span>
+                    </span>
+                    {isServiceable ? (
+                      <span className="bg-success bg-opacity-15 text-success px-2 py-0.5 rounded text-[10px] font-bold">
+                        ✓ Serviceable ({distanceKm.toFixed(1)} KM)
+                      </span>
+                    ) : (
+                      <span className="bg-danger bg-opacity-15 text-danger px-2 py-0.5 rounded text-[10px] font-bold animate-pulse">
+                        ❌ Not Serviceable ({distanceKm.toFixed(1)} KM)
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-slate-600 font-medium">
+                    {savedAddresses.find((a) => a.id === selectedAddressId)?.address_line || ''}
+                  </p>
+                  <div className="flex items-center justify-between text-[10px] text-slate-400 font-bold border-t pt-2 mt-1">
+                    <span>GPS Coordinates: {latitude.toFixed(5)}, {longitude.toFixed(5)}</span>
+                    <span>Status: {gpsAccuracy}</span>
+                  </div>
+                </div>
+
+                {/* Saved Address Map Viewport */}
+                <div className="rounded-xl overflow-hidden border border-slate-200 shadow-inner relative">
+                  <Map
+                    customerLocation={{ lat: latitude, lng: longitude }}
+                    className="h-[200px]"
+                  />
+                </div>
               </div>
             ) : (
-              <div className="space-y-3">
-                {/* Geocoding Controls */}
-                <div className="space-y-2 bg-slate-50 p-3 rounded-lg border">
-                  <span className="text-xs font-bold text-slate-700 block">Locate Pickup Point on Map</span>
-                  <div className="flex flex-col sm:flex-row gap-2">
-                    <div className="flex gap-2 flex-1">
-                      <Input
-                        placeholder="Search address or landmark..."
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleSearchAddress())}
-                      />
-                      <Button type="button" onClick={handleSearchAddress} disabled={isSearching} variant="outline" size="sm">
-                        {isSearching ? 'Searching...' : 'Search'}
-                      </Button>
-                    </div>
-                    <Button type="button" onClick={handleDetectLocation} variant="secondary" size="sm">
-                      Detect Location
+              <div className="space-y-4">
+                {/* Search Bar Overlaying Map controls */}
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <div className="flex gap-2 flex-1">
+                    <Input
+                      placeholder="Search street, area, landmark..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), handleSearchAddress())}
+                    />
+                    <Button type="button" onClick={handleSearchAddress} disabled={isSearching} variant="outline" size="sm">
+                      {isSearching ? 'Searching...' : 'Search'}
                     </Button>
                   </div>
+                  <Button type="button" onClick={handleDetectLocation} variant="secondary" size="sm">
+                    📍 Use Current Location
+                  </Button>
+                </div>
 
+                {/* Hero Interactive Map Container */}
+                <div className="rounded-xl overflow-hidden border border-slate-200 shadow-md relative group">
                   <Map
                     customerLocation={{ lat: latitude, lng: longitude }}
                     onMarkerDragEnd={async (coords) => {
+                      setGpsAccuracy('Pin Drop Approximate (drag to refine)');
                       await reverseGeocode(coords.lat, coords.lng);
                     }}
-                    className="h-[200px]"
+                    className="h-[250px]"
                   />
-                  <p className="text-[10px] text-slate-500 font-semibold">
-                    📍 Lat: {latitude.toFixed(5)}, Lng: {longitude.toFixed(5)}. Drag the pin to adjust your precise pickup location.
-                  </p>
+                  {/* Floating Badges */}
+                  <div className="absolute top-3 left-3 z-[1000] pointer-events-none">
+                    {isServiceable ? (
+                      <span className="bg-success text-white px-3 py-1 rounded-full text-xs font-bold shadow-md flex items-center gap-1">
+                        ● Serviceable ({distanceKm.toFixed(1)} KM)
+                      </span>
+                    ) : (
+                      <span className="bg-danger text-white px-3 py-1 rounded-full text-xs font-bold shadow-md flex items-center gap-1 animate-pulse">
+                        ● Unserviceable ({distanceKm.toFixed(1)} KM)
+                      </span>
+                    )}
+                  </div>
                 </div>
 
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Address Line</label>
-                  <Input
-                    required
-                    placeholder="Flat No, Building, Street Name"
-                    value={addressLine}
-                    onChange={(e) => setAddressLine(e.target.value)}
-                  />
+                {/* Confirmation Card */}
+                <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-2.5 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
+                      📍 Selected Pickup Point
+                      <span className="bg-primary bg-opacity-10 text-primary px-2.5 py-0.5 rounded text-[10px] uppercase font-bold">
+                        {addressLabel}
+                      </span>
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-bold bg-white px-2 py-0.5 rounded border">
+                      {gpsAccuracy}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 font-semibold leading-relaxed">
+                    {addressLine ? `${addressLine}, ${city}, ${stateName} ${postalCode}` : 'Drag marker or select coordinates to geocode.'}
+                  </p>
+                  <div className="text-[10px] text-slate-500 font-semibold border-t pt-2 flex justify-between">
+                    <span>Coordinates: {latitude.toFixed(5)}, {longitude.toFixed(5)}</span>
+                    {!isServiceable && (
+                      <span className="text-danger font-bold">⚠️ Maximum serviceable range: 50 KM from Bangalore Hub</span>
+                    )}
+                  </div>
                 </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Landmark (Optional)</label>
-                  <Input
-                    placeholder="e.g. near Metro Station"
-                    value={landmark}
-                    onChange={(e) => setLandmark(e.target.value)}
-                  />
+
+                {/* Label Selection Buttons */}
+                <div className="space-y-1.5">
+                  <label className="text-xs font-bold text-slate-700 block">Save address as</label>
+                  <div className="flex gap-2">
+                    {['Home', 'Office', 'Other'].map((lbl) => (
+                      <button
+                        key={lbl}
+                        type="button"
+                        onClick={() => setAddressLabel(lbl)}
+                        className={`px-4 py-1.5 rounded-full text-xs font-extrabold transition-all border ${
+                          addressLabel === lbl
+                            ? 'bg-primary text-white border-primary shadow-md scale-[1.02]'
+                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                        }`}
+                      >
+                        {lbl}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+
+                {/* Detailed Address inputs */}
+                <div className="space-y-3 pt-1">
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700">City</label>
+                    <label className="text-xs font-bold text-slate-700">House/Flat No, Apartment, Street Name</label>
                     <Input
                       required
-                      placeholder="e.g. Bengaluru"
-                      value={city}
-                      onChange={(e) => setCity(e.target.value)}
+                      placeholder="e.g. Flat 302, Prestige Enclave, MG Road"
+                      value={addressLine}
+                      onChange={(e) => setAddressLine(e.target.value)}
                     />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700">State</label>
+                    <label className="text-xs font-bold text-slate-700">Landmark (Optional)</label>
                     <Input
-                      required
-                      placeholder="e.g. Karnataka"
-                      value={stateName}
-                      onChange={(e) => setStateName(e.target.value)}
+                      placeholder="e.g. Next to Metro Gate A"
+                      value={landmark}
+                      onChange={(e) => setLandmark(e.target.value)}
                     />
                   </div>
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Postal Code</label>
-                  <Input
-                    required
-                    placeholder="6-digit ZIP code"
-                    value={postalCode}
-                    onChange={(e) => setPostalCode(e.target.value)}
-                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">City</label>
+                      <Input
+                        required
+                        placeholder="e.g. Bengaluru"
+                        value={city}
+                        onChange={(e) => setCity(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">State</label>
+                      <Input
+                        required
+                        placeholder="e.g. Karnataka"
+                        value={stateName}
+                        onChange={(e) => setStateName(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Postal Code</label>
+                    <Input
+                      required
+                      placeholder="e.g. 560001"
+                      value={postalCode}
+                      onChange={(e) => setPostalCode(e.target.value)}
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -987,6 +1161,29 @@ export const RepairBookingWizard: React.FC = () => {
               <p className="capitalize"><strong>Priority:</strong> {priority}</p>
               <p><strong>Problem Details:</strong> {description}</p>
               <p><strong>Pickup Schedule:</strong> {preferredDate} at {preferredTime}</p>
+              <p>
+                <strong>Pickup Location:</strong>{' '}
+                <span className="bg-slate-100 px-1.5 py-0.5 rounded font-bold text-slate-800 mr-1 uppercase">
+                  {addressLabel}
+                </span>{' '}
+                {useNewAddress
+                  ? `${addressLine}, ${city}, ${stateName} ${postalCode}`
+                  : savedAddresses.find((a) => a.id === selectedAddressId)
+                    ? `${savedAddresses.find((a) => a.id === selectedAddressId).address_line}, ${savedAddresses.find((a) => a.id === selectedAddressId).city}`
+                    : 'No address selected'}
+              </p>
+              <p className="flex items-center gap-1.5 mt-1">
+                <strong>Serviceability:</strong>{' '}
+                {isServiceable ? (
+                  <span className="bg-success bg-opacity-10 text-success px-2 py-0.5 rounded text-[10px] font-bold">
+                    ✓ Serviceable ({distanceKm.toFixed(1)} KM from Hub)
+                  </span>
+                ) : (
+                  <span className="bg-danger bg-opacity-10 text-danger px-2 py-0.5 rounded text-[10px] font-bold">
+                    ❌ Not Serviceable ({distanceKm.toFixed(1)} KM from Hub)
+                  </span>
+                )}
+              </p>
               {uploadedImage && <p className="text-success font-semibold">✓ Attachments: Image uploaded</p>}
               {uploadedVideo && <p className="text-success font-semibold">✓ Attachments: Video uploaded</p>}
             </div>
