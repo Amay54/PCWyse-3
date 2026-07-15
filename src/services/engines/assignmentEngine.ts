@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { supabase } from '@/lib/supabase';
-import { notificationEngine } from './notificationEngine';
+import { otpEngine } from './otpEngine';
 
 export interface Coordinate {
   lat: number;
@@ -194,7 +194,8 @@ export const assignmentEngine = {
         .from('repair_requests') as any)
         .select(`
           *,
-          pickup_address:pickup_address_id(latitude, longitude)
+          pickup_address:pickup_address_id(latitude, longitude),
+          technician:technician_id(id, profile_id)
         `)
         .eq('id', repairId)
         .maybeSingle();
@@ -205,45 +206,152 @@ export const assignmentEngine = {
       const customerLat = (repair as any).pickup_address?.latitude || 28.6139;
       const customerLng = (repair as any).pickup_address?.longitude || 77.2090;
 
+      // Query active, online, available and verified delivery partners
       const { data: partners, error: partErr } = await (supabase
-        .from('profiles') as any)
-        .select('id, role, account_status, is_verified, full_name')
-        .eq('role', 'delivery_partner')
-        .eq('account_status', 'Active')
-        .eq('is_verified', true);
+        .from('delivery_partner_profiles') as any)
+        .select(`
+          id,
+          availability,
+          current_status,
+          latitude,
+          longitude,
+          profile:id(full_name, account_status, is_verified)
+        `)
+        .eq('availability', 'Online')
+        .eq('current_status', 'Available');
 
       if (partErr) throw partErr;
-      if (!partners) return;
+      if (!partners || partners.length === 0) {
+        console.warn('[Assignment Engine] No online available delivery partners found.');
+        return;
+      }
 
-      const eligiblePartners = partners
-        .map((partner: any, index: number) => {
-          const offsetLat = ((index % 3) - 1) * 0.015;
-          const offsetLng = ((index % 2) - 0.5) * 0.02;
-          const partnerLat = customerLat + offsetLat;
-          const partnerLng = customerLng + offsetLng;
+      // Filter verified and complete profile partners
+      const eligiblePartners = partners.filter((p: any) => {
+        return (
+          p.profile &&
+          p.profile.is_verified === true &&
+          p.profile.account_status === 'Active' &&
+          p.latitude !== null &&
+          p.longitude !== null
+        );
+      });
 
+      if (eligiblePartners.length === 0) {
+        console.warn('[Assignment Engine] No verified active online delivery partners found.');
+        return;
+      }
+
+      // Calculate nearest distance to pickup
+      const scoredPartners = eligiblePartners
+        .map((p: any) => {
           const distance = this.calculateDistance(
             { lat: customerLat, lng: customerLng },
-            { lat: partnerLat, lng: partnerLng }
+            { lat: p.latitude, lng: p.longitude }
           );
-
-          return { ...partner, distance };
+          return { ...p, distance };
         })
         .sort((a: any, b: any) => a.distance - b.distance);
 
-      const targetPartners = eligiblePartners.slice(0, 10);
+      const nearestPartner = scoredPartners[0];
+      const isReturnLeg = repair.repair_status === 'Ready for Delivery';
+      const repairNextStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
+      const assignmentNextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
 
-      const notifications = targetPartners.map((partner: any) => {
-        return notificationEngine.triggerExtended({
-          userId: partner.id,
-          role: 'delivery',
-          templateName: 'deliveryStarted',
-          entityId: repairId,
-          extraArg: `New delivery job available. Brand: ${repair.brand}. Pickup distance: ${partner.distance.toFixed(1)} KM.`,
+      // Atomic lock/claim update on repair_requests
+      const { data: updatedRepair, error: updateErr } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          delivery_partner_id: nearestPartner.id,
+          repair_status: repairNextStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', repairId)
+        .is('delivery_partner_id', null)
+        .select()
+        .maybeSingle();
+
+      if (updateErr) throw updateErr;
+      if (!updatedRepair) {
+        console.warn('[Assignment Engine] Job already claimed or locked. Aborting dispatch.');
+        return;
+      }
+
+      // Generate secure OTPs
+      const pickupOtpObj = otpEngine.generateOtp();
+      const deliveryOtpObj = otpEngine.generateOtp();
+      const hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
+      const hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
+
+      // Insert delivery_assignments record
+      const { error: insertErr } = await (supabase
+        .from('delivery_assignments') as any)
+        .insert({
+          repair_request_id: repairId,
+          delivery_partner_id: nearestPartner.id,
+          pickup_otp: hashedPickupOtp,
+          delivery_otp: hashedDeliveryOtp,
+          status: assignmentNextStatus,
+          otp_attempts: 0,
+          otp_locked: false,
+          otp_logs: [
+            {
+              event: 'generated',
+              timestamp: new Date().toISOString(),
+              pickup_expires_at: pickupOtpObj.expiresAt,
+              delivery_expires_at: deliveryOtpObj.expiresAt,
+            },
+          ],
         });
-      });
+
+      if (insertErr) throw insertErr;
+
+      // Log status history transition
+      await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: repairId,
+          status: assignmentNextStatus,
+          remarks: isReturnLeg
+            ? `Logistics returning leg initiated. Assigned automatically to nearest courier ${nearestPartner.profile.full_name}.`
+            : `Logistics pickup leg initiated. Assigned automatically to nearest courier ${nearestPartner.profile.full_name}.`,
+          changed_by: nearestPartner.id,
+        });
+
+      // Insert notifications for all parties
+      const notifications = [
+        // Courier
+        (supabase.from('notifications') as any).insert({
+          user_id: nearestPartner.id,
+          title: 'New Delivery Assigned',
+          message: `You have been automatically assigned to a new repair delivery. Brand: ${repair.brand}, Model: ${repair.model}.`,
+          notification_type: 'System',
+          is_read: false,
+        }),
+        // Customer
+        (supabase.from('notifications') as any).insert({
+          user_id: repair.customer_id,
+          title: 'Delivery Partner Assigned',
+          message: `Your courier is ${nearestPartner.profile.full_name}. Pickup Verification OTP code is: ${pickupOtpObj.code} (Expires in 10 minutes).`,
+          notification_type: 'System',
+          is_read: false,
+        }),
+      ];
+
+      if (repair.technician_id) {
+        notifications.push(
+          (supabase.from('notifications') as any).insert({
+            user_id: repair.technician.profile_id || repair.technician.id,
+            title: 'Delivery Courier Dispatched',
+            message: `Delivery partner ${nearestPartner.profile.full_name} is incoming to handle device logistics.`,
+            notification_type: 'System',
+            is_read: false,
+          })
+        );
+      }
 
       await Promise.all(notifications);
+      console.log(`[Assignment Engine] Successfully assigned courier ${nearestPartner.profile.full_name} to repair ${repairId}`);
     } catch (err) {
       console.error('[Assignment Engine] Auto dispatch delivery partners failed:', err);
     }

@@ -47,8 +47,11 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
     }
     if (role === 'delivery_partner') {
       return [
-        { label: 'Delivery Sheet', path: '/delivery', icon: defaultIcon },
-        { label: 'Transit Logs', path: '/delivery/logs', icon: defaultIcon },
+        { label: 'Delivery Sheet', path: '/delivery/dashboard/sheet', icon: defaultIcon },
+        { label: 'Active Transit', path: '/delivery/dashboard/transit', icon: defaultIcon },
+        { label: 'Logistics History', path: '/delivery/dashboard/history', icon: defaultIcon },
+        { label: 'Operating Profile', path: '/delivery/dashboard/profile', icon: defaultIcon },
+        { label: 'Wallet & Earnings', path: '/delivery/dashboard/wallet', icon: defaultIcon },
       ];
     }
     if (role === 'admin') {

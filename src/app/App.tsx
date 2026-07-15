@@ -495,6 +495,58 @@ export default function App() {
               {/* Guarded Delivery Routes */}
               <Route
                 path="/delivery/dashboard"
+                element={<Navigate to="/delivery/dashboard/sheet" replace />}
+              />
+              <Route
+                path="/delivery/dashboard/sheet"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['delivery_partner']}>
+                      <RoleErrorBoundary>
+                        <DeliveryDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
+                path="/delivery/dashboard/transit"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['delivery_partner']}>
+                      <RoleErrorBoundary>
+                        <DeliveryDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
+                path="/delivery/dashboard/history"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['delivery_partner']}>
+                      <RoleErrorBoundary>
+                        <DeliveryDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
+                path="/delivery/dashboard/profile"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['delivery_partner']}>
+                      <RoleErrorBoundary>
+                        <DeliveryDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
+                path="/delivery/dashboard/wallet"
                 element={
                   <AuthGuard>
                     <RoleGuard allowedRoles={['delivery_partner']}>
@@ -507,7 +559,7 @@ export default function App() {
               />
               <Route
                 path="/delivery"
-                element={<Navigate to="/delivery/dashboard" replace />}
+                element={<Navigate to="/delivery/dashboard/sheet" replace />}
               />
 
               {/* Guarded Admin Routes */}
