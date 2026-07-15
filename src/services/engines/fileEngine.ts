@@ -6,6 +6,7 @@ export type FileBucketName =
   | 'repair-images'
   | 'repair-videos'
   | 'technician-documents'
+  | 'delivery-documents'
   | 'consultation-files'
   | 'support-attachments';
 

@@ -95,7 +95,7 @@ export const DeliveryProfile: React.FC = () => {
       if (error) throw error;
 
       const docsWithUrls = await Promise.all((data || []).map(async (doc: any) => {
-        const urlRes = await fileEngine.getSignedUrl('technician-documents', doc.file_url);
+        const urlRes = await fileEngine.getSignedUrl('delivery-documents', doc.file_url);
         return {
           ...doc,
           previewUrl: urlRes.url || null
@@ -190,10 +190,18 @@ export const DeliveryProfile: React.FC = () => {
       throw new Error(`[${docType}] Validation failed: ${validation.error}`);
     }
 
+    const docFolderMap: Record<string, string> = {
+      'License': 'driving-license',
+      'RC': 'rc',
+      'Insurance': 'insurance',
+      'Police': 'police-verification',
+      'Photo': 'profile-photo'
+    };
+    const folder = docFolderMap[docType] || docType.toLowerCase();
     const ext = file.name.split('.').pop() || 'dat';
-    const path = `${user.id}/delivery_${docType.toLowerCase()}_${Date.now()}.${ext}`;
+    const path = `${user.id}/${folder}/${docType.toLowerCase()}_${Date.now()}.${ext}`;
 
-    const uploadRes = await fileEngine.uploadFile('technician-documents', path, file);
+    const uploadRes = await fileEngine.uploadFile('delivery-documents', path, file);
     if (!uploadRes.success) {
       throw new Error(`[${docType}] Storage upload failed.`);
     }
@@ -207,7 +215,7 @@ export const DeliveryProfile: React.FC = () => {
 
     if (existingDoc) {
       if (existingDoc.file_url) {
-        fileEngine.deleteFile('technician-documents', [existingDoc.file_url]).catch(console.error);
+        fileEngine.deleteFile('delivery-documents', [existingDoc.file_url]).catch(console.error);
       }
 
       const { error } = await (supabase
