@@ -18,6 +18,7 @@ import { TableSkeleton } from '@/components/ui/Loaders';
 import { NoRepairs } from '@/components/ui/EmptyStates';
 import { Map } from '@/components/ui/Map';
 import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
+import { notificationEngine } from '@/services/engines/notificationEngine';
 import { repairEngine } from '@/services/engines/repairEngine';
 import { pricingEngine } from '@/services/engines/pricingEngine';
 import { paymentEngine } from '@/services/engines/paymentEngine';
@@ -395,24 +396,105 @@ export const CustomerDashboard: React.FC = () => {
   const handleCancelRequest = async () => {
     if (!selectedRepair) return;
     try {
-      const res = await repairEngine.transitionStatus(
-        selectedRepair.id,
-        selectedRepair.repair_status,
-        'Cancelled',
-        user!.id,
-        'Cancelled by customer from dashboard.'
-      );
+      const historyList = selectedRepair.history || [];
+      const hasTravelling = historyList.some((h: any) => h.status === 'Travelling');
+      const hasReached = historyList.some((h: any) => h.status === 'Reached');
+      const hasFee = selectedRepair.repair_status === 'Accepted' && (hasTravelling || hasReached);
 
-      if (!res.success) {
-        throw new Error(res.error);
-      }
+      const cancelFee = hasFee ? 10.00 : 0.00;
 
+      // 1. Update repair_requests status
+      const { error: cancelErr } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          repair_status: 'Cancelled',
+          cancellation_role: 'Customer',
+          cancellation_reason: 'Cancelled by customer from dashboard.',
+          cancellation_fee: cancelFee,
+          cancellation_requested_at: new Date().toISOString(),
+          cancellation_processed_at: new Date().toISOString(),
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', selectedRepair.id);
+
+      if (cancelErr) throw cancelErr;
+
+      // 2. Expire active technician and delivery offers
+      await (supabase
+        .from('technician_offers') as any)
+        .update({ status: 'Expired', updated_at: new Date().toISOString() })
+        .eq('repair_request_id', selectedRepair.id)
+        .eq('status', 'Pending');
+
+      await (supabase
+        .from('delivery_offers') as any)
+        .update({ status: 'Expired', updated_at: new Date().toISOString() })
+        .eq('repair_request_id', selectedRepair.id)
+        .eq('status', 'Pending');
+
+      // 3. Write immutable audit log
       await auditEngine.logRepairStatus(selectedRepair.id, selectedRepair.repair_status, 'Cancelled', {
         userId: user!.id,
         role: 'customer',
+        metadata: { cancellation_fee: cancelFee }
       });
 
-      toast.success('Repair request cancelled successfully.');
+      // 4. Write history log
+      await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: selectedRepair.id,
+          status: 'Cancelled',
+          remarks: `Order cancelled by customer from dashboard.${hasFee ? ' Cancellation fee of $10.00 charged.' : ''}`,
+          changed_by: user!.id
+        });
+
+      // 5. Send alerts/notifications to assigned technician/courier/admin immediately
+      const notifications: Array<Promise<any>> = [];
+      if (selectedRepair.technician_id) {
+        const { data: techProf } = await (supabase
+          .from('technician_profiles') as any)
+          .select('profile_id')
+          .eq('id', selectedRepair.technician_id)
+          .maybeSingle();
+
+        if (techProf) {
+          notifications.push(
+            notificationEngine.triggerExtended({
+              userId: techProf.profile_id,
+              role: 'technician',
+              templateName: 'jobCancelledByCustomer',
+              entityId: selectedRepair.id
+            })
+          );
+        }
+      }
+
+      if (selectedRepair.delivery_partner_id) {
+        notifications.push(
+          notificationEngine.triggerExtended({
+            userId: selectedRepair.delivery_partner_id,
+            role: 'delivery',
+            templateName: 'deliveryCancelledByCustomer',
+            entityId: selectedRepair.id
+          })
+        );
+      }
+
+      // Notify Admin
+      notifications.push(
+        (supabase.from('notifications') as any).insert({
+          user_id: '00000000-0000-0000-0000-000000000000',
+          title: 'Order Cancelled by Customer',
+          message: `Customer cancelled repair request #${selectedRepair.id.slice(0, 8)}. Fee charged: $${cancelFee.toFixed(2)}.`,
+          notification_type: 'System',
+          is_read: false
+        })
+      );
+
+      await Promise.all(notifications);
+
+      toast.success('Order Cancelled successfully.');
       fetchCustomerData();
     } catch (err: any) {
       toast.error(err.message || 'Failed to cancel request.');
@@ -852,15 +934,45 @@ export const CustomerDashboard: React.FC = () => {
                             </Button>
                           )}
 
-                          {/* Cancellation action */}
-                          {['Submitted', 'Accepted'].includes(repair.repair_status) && (
-                            <Button variant="danger" size="sm" onClick={() => {
-                              setSelectedRepair(repair);
-                              setShowCancelConfirm(true);
-                            }}>
-                              Cancel Order
-                            </Button>
-                          )}
+                           {/* Cancellation action */}
+                           {(() => {
+                             const historyList = repair.history || [];
+                             const hasTravelling = historyList.some((h: any) => h.status === 'Travelling');
+                             const hasReached = historyList.some((h: any) => h.status === 'Reached');
+                             const isOndemandTravellingOrReached = repair.repair_status === 'Accepted' && (hasTravelling || hasReached);
+                             
+                             const canCancelNoFee = ['Submitted'].includes(repair.repair_status) || (repair.repair_status === 'Accepted' && !hasTravelling && !hasReached);
+                             const canCancelWithFee = isOndemandTravellingOrReached;
+                             const isCancellationAllowed = canCancelNoFee || canCancelWithFee;
+
+                             if (['Completed', 'Cancelled'].includes(repair.repair_status)) {
+                               return null;
+                             }
+
+                             if (isCancellationAllowed) {
+                               return (
+                                 <div className="flex flex-col items-end gap-1">
+                                   <Button variant="danger" size="sm" onClick={() => {
+                                     setSelectedRepair(repair);
+                                     setShowCancelConfirm(true);
+                                   }}>
+                                     Cancel Order
+                                   </Button>
+                                   {canCancelWithFee && (
+                                     <span className="text-[10px] text-amber-650 font-bold animate-pulse">
+                                       ⚠️ $10.00 cancellation fee applies
+                                     </span>
+                                   )}
+                                 </div>
+                               );
+                             }
+
+                             return (
+                               <span className="text-[10px] text-slate-400 italic font-semibold bg-slate-50 border px-2 py-1 rounded">
+                                 ℹ️ Cancellation unavailable (device in physical repair/transit)
+                               </span>
+                             );
+                           })()}
                         </div>
                       </Card>
                     );
@@ -1215,7 +1327,16 @@ export const CustomerDashboard: React.FC = () => {
           onConfirm={handleCancelRequest}
           action="Cancel"
           title="Cancel Repair Order"
-          description="Are you sure you want to cancel this repair request order? This cannot be undone once processing starts."
+          description={(() => {
+            if (!selectedRepair) return "Are you sure you want to cancel this repair request order?";
+            const historyList = selectedRepair.history || [];
+            const hasTravelling = historyList.some((h: any) => h.status === 'Travelling');
+            const hasReached = historyList.some((h: any) => h.status === 'Reached');
+            const hasFee = selectedRepair.repair_status === 'Accepted' && (hasTravelling || hasReached);
+            return hasFee 
+              ? "Warning: Since the technician is already travelling or has arrived at your location, a cancellation fee of $10.00 will be charged to your account. Are you sure you want to cancel?"
+              : "Are you sure you want to cancel this repair request order? This action cannot be undone.";
+          })()}
         />
       </div>
     </DashboardLayout>

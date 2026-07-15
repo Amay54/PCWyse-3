@@ -8,6 +8,8 @@ import { Card } from '@/components/ui/Card';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { Textarea } from '@/components/ui/Textarea';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { Map } from '@/components/ui/Map';
 import { otpEngine } from '@/services/engines/otpEngine';
@@ -59,6 +61,18 @@ export const DeliveryDashboard: React.FC = () => {
   // Profile status check
   const [gpsPermissionDenied, setGpsPermissionDenied] = useState(false);
   const [gpsLost, setGpsLost] = useState(false);
+
+  // Cancellation variables
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('Personal Emergency');
+  const [cancelCustomText, setCancelCustomText] = useState('');
+  const [submittingCancellation, setSubmittingCancellation] = useState(false);
+  const [customerCancelledJob, setCustomerCancelledJob] = useState<any>(null);
+
+  const selectedJobRef = useRef<any>(null);
+  useEffect(() => {
+    selectedJobRef.current = selectedJob;
+  }, [selectedJob]);
 
   // GPS Movement Simulation & Hardware Tracking states
   const [courierLocation, setCourierLocation] = useState({ lat: 28.6139, lng: 77.2090 }); // Delhi Default
@@ -397,8 +411,14 @@ export const DeliveryDashboard: React.FC = () => {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'repair_requests' },
-        () => {
+        (payload: any) => {
           fetchDeliveryAssignments();
+          if (payload.new && selectedJobRef.current && payload.new.id === selectedJobRef.current.repair_request_id) {
+            if (payload.new.repair_status === 'Cancelled') {
+              setCustomerCancelledJob(payload.new);
+              stopLiveTracking();
+            }
+          }
         }
       )
       .subscribe();
@@ -408,6 +428,61 @@ export const DeliveryDashboard: React.FC = () => {
       supabase.removeChannel(repairChan);
     };
   }, [user]);
+
+  const triggerCancellationClick = () => {
+    if (!selectedJob) return;
+    const currentStatus = selectedJob.status;
+    const isBeforePickup = ['Assigned', 'TravellingToCustomer', 'ReachedCustomer'].includes(currentStatus);
+
+    if (isBeforePickup) {
+      if (window.confirm('Are you sure you want to cancel this delivery job? It will be re-routed immediately.')) {
+        performCancellation('Courier cancelled before pickup.');
+      }
+    } else {
+      setCancelReason('Personal Emergency');
+      setCancelCustomText('');
+      setShowCancelModal(true);
+    }
+  };
+
+  const performCancellation = async (reasonText: string) => {
+    if (!selectedJob) return;
+    try {
+      const res = await assignmentEngine.handleDeliveryCancellation(
+        selectedJob.repair_request_id,
+        reasonText,
+        selectedJob.status,
+        user!.id
+      );
+
+      if (!res.success) throw new Error(res.error);
+
+      toast.success(
+        res.state === 'PendingAdminApproval'
+          ? 'Cancellation request submitted to Admin for approval.'
+          : 'Delivery assignment cancelled successfully.'
+      );
+
+      setShowCancelModal(false);
+      stopLiveTracking();
+      setSelectedJob(null);
+      fetchDeliveryAssignments();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to cancel delivery.');
+    }
+  };
+
+  const handleCancelJob = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const finalReason = cancelReason === 'Other' ? cancelCustomText : cancelReason;
+    if (!finalReason || finalReason.trim().length < 5) {
+      toast.error('Please specify a valid cancellation reason.');
+      return;
+    }
+    setSubmittingCancellation(true);
+    await performCancellation(finalReason);
+    setSubmittingCancellation(false);
+  };
 
   // Strict state transition trigger
   const handleTransitionState = async (job: any, nextState: string, customRemarks?: string) => {
@@ -939,70 +1014,98 @@ export const DeliveryDashboard: React.FC = () => {
                         Distance remaining: {distance.toFixed(1)} KM
                       </div>
                       
-                      <div className="flex gap-2">
-                        {job.status === 'Assigned' && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToCustomer')}>
-                            Start Travel
-                          </Button>
-                        )}
-                        {job.status === 'TravellingToCustomer' && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'ReachedCustomer')}>
-                            Arrived at Address
-                          </Button>
-                        )}
-                        {job.status === 'ReachedCustomer' && (
-                          <Button size="sm" onClick={() => handleStartOtpVerification('pickup')}>
-                            Verify Pickup OTP
-                          </Button>
-                        )}
-                        {job.status === 'PickupOTPVerified' && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'DeviceCollected')}>
-                            Device Collected
-                          </Button>
-                        )}
-                        {job.status === 'DeviceCollected' && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToTechnician')}>
-                            Deliver to Lab
-                          </Button>
-                        )}
-                        {job.status === 'TravellingToTechnician' && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'DeliveredToTechnician')}>
-                            Handover to Tech
-                          </Button>
-                        )}
-                        {job.status === 'DeliveredToTechnician' && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'WaitingForRepair')}>
-                            Awaiting Repair
-                          </Button>
+                      {job.repair?.delivery_assignment_status === 'PendingAdminApproval' && (
+                        <div className="mt-3 bg-rose-50 border border-rose-100 rounded-lg p-3 text-[10px] text-rose-800 space-y-1 w-full">
+                          <p className="font-bold">⚠️ Cancellation Request Pending Admin Approval</p>
+                          <p className="text-slate-650">Since the device has been collected, your cancellation request is pending administrator review.</p>
+                        </div>
+                      )}
+
+                      <div className="flex gap-2 mt-2 w-full justify-end">
+                        {job.repair?.delivery_assignment_status !== 'PendingAdminApproval' && (
+                          <>
+                            {job.status === 'Assigned' && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToCustomer')}>
+                                Start Travel
+                              </Button>
+                            )}
+                            {job.status === 'TravellingToCustomer' && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'ReachedCustomer')}>
+                                Arrived at Address
+                              </Button>
+                            )}
+                            {job.status === 'ReachedCustomer' && (
+                              <Button size="sm" onClick={() => handleStartOtpVerification('pickup')}>
+                                Verify Pickup OTP
+                              </Button>
+                            )}
+                            {job.status === 'PickupOTPVerified' && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'DeviceCollected')}>
+                                Device Collected
+                              </Button>
+                            )}
+                            {job.status === 'DeviceCollected' && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToTechnician')}>
+                                Deliver to Lab
+                              </Button>
+                            )}
+                            {job.status === 'TravellingToTechnician' && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'DeliveredToTechnician')}>
+                                Handover to Tech
+                              </Button>
+                            )}
+                            {job.status === 'DeliveredToTechnician' && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'WaitingForRepair')}>
+                                Awaiting Repair
+                              </Button>
+                            )}
+
+                            {job.status === 'WaitingForRepair' && job.repair.repair_status === 'Testing' && (
+                              <span className="text-[11px] font-extrabold text-warning animate-pulse py-1">
+                                Technician is running Quality checks...
+                              </span>
+                            )}
+
+                            {job.status === 'WaitingForRepair' && ['Testing', 'Returning'].includes(job.repair.repair_status) && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'CollectFromTechnician')}>
+                                Arrived at Lab
+                              </Button>
+                            )}
+
+                            {job.status === 'CollectFromTechnician' && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToCustomer', 'Courier collected repair from lab and is travelling to customer.')}>
+                                Collect & Start Return
+                              </Button>
+                            )}
+
+                            {job.status === 'TravellingToCustomer' && job.repair.repair_status === 'Returning' && (
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'ReachedCustomerForDelivery')}>
+                                Reached Customer Address
+                              </Button>
+                            )}
+
+                            {job.status === 'ReachedCustomerForDelivery' && (
+                              <Button size="sm" onClick={() => handleStartOtpVerification('delivery')}>
+                                Verify Delivery OTP
+                              </Button>
+                            )}
+                          </>
                         )}
 
-                        {job.status === 'WaitingForRepair' && job.repair.repair_status === 'Testing' && (
-                          <span className="text-[11px] font-extrabold text-warning animate-pulse py-1">
-                            Technician is running Quality checks...
-                          </span>
-                        )}
-
-                        {job.status === 'WaitingForRepair' && ['Testing', 'Returning'].includes(job.repair.repair_status) && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'CollectFromTechnician')}>
-                            Arrived at Lab
-                          </Button>
-                        )}
-
-                        {job.status === 'CollectFromTechnician' && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToCustomer', 'Courier collected repair from lab and is travelling to customer.')}>
-                            Collect & Start Return
-                          </Button>
-                        )}
-
-                        {job.status === 'TravellingToCustomer' && job.repair.repair_status === 'Returning' && (
-                          <Button size="sm" onClick={() => handleTransitionState(job, 'ReachedCustomerForDelivery')}>
-                            Reached Customer Address
-                          </Button>
-                        )}
-
-                        {job.status === 'ReachedCustomerForDelivery' && (
-                          <Button size="sm" onClick={() => handleStartOtpVerification('delivery')}>
-                            Verify Delivery OTP
+                        {/* Cancel Job Action */}
+                        {!['Completed', 'Cancelled', 'Rejected'].includes(job.status) && (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => {
+                              setSelectedJob(job);
+                              setTimeout(() => triggerCancellationClick(), 0);
+                            }}
+                            disabled={job.repair?.delivery_assignment_status === 'PendingAdminApproval'}
+                          >
+                            {job.repair?.delivery_assignment_status === 'PendingAdminApproval' 
+                              ? 'Pending Admin Cancel' 
+                              : 'Cancel Job'}
                           </Button>
                         )}
                       </div>
@@ -1327,6 +1430,93 @@ export const DeliveryDashboard: React.FC = () => {
             Verify & Proceed
           </Button>
         </form>
+      </Dialog>
+
+      {/* CANCELLATION REASON DIALOG */}
+      <Dialog
+        isOpen={showCancelModal}
+        onClose={() => setShowCancelModal(false)}
+        title="Cancel Delivery Assignment"
+      >
+        {selectedJob && (
+          <form onSubmit={handleCancelJob} className="space-y-4">
+            <p className="text-xs text-neutral leading-relaxed">
+              Please specify the reason for cancelling this delivery. Reasons will be recorded in the audit trail.
+            </p>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Cancellation Reason</label>
+              <Select
+                options={[
+                  { value: 'Personal Emergency', label: 'Personal Emergency' },
+                  { value: 'Vehicle Breakdown', label: 'Vehicle Breakdown' },
+                  { value: 'Accident', label: 'Accident' },
+                  { value: 'Customer Unavailable', label: 'Customer Unavailable' },
+                  { value: 'Wrong Address Details', label: 'Wrong Address Details' },
+                  { value: 'Other', label: 'Other' },
+                ]}
+                value={cancelReason}
+                onChange={(e: any) => setCancelReason(e.target.value)}
+              />
+            </div>
+
+            {cancelReason === 'Other' && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">Custom Reason Details (Required, min 10 chars)</label>
+                <Textarea
+                  required
+                  rows={2}
+                  placeholder="Explain why you need to cancel this delivery..."
+                  value={cancelCustomText}
+                  onChange={(e: any) => setCancelCustomText(e.target.value)}
+                />
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              loading={submittingCancellation}
+              disabled={cancelReason === 'Other' && cancelCustomText.trim().length < 10}
+              className="w-full mt-4 bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              Submit Cancellation
+            </Button>
+          </form>
+        )}
+      </Dialog>
+
+      {/* CUSTOMER CANCELLATION DIALOG */}
+      <Dialog
+        isOpen={customerCancelledJob !== null}
+        onClose={() => {
+          setCustomerCancelledJob(null);
+          setSelectedJob(null);
+          navigate('/delivery/dashboard/sheet');
+        }}
+        title="⚠️ Active Delivery Cancelled by Customer"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-rose-705 font-semibold bg-rose-50 border p-3 rounded-lg leading-relaxed">
+            This delivery order has been cancelled by the customer. All active courier navigation and lifecycle controls have been disabled, GPS movement simulations have been terminated, and this job has been removed from your active workbench.
+          </p>
+          <div className="bg-slate-50 border rounded-lg p-3 text-xs space-y-1 text-slate-700">
+            <p><strong>Device:</strong> {customerCancelledJob?.brand} {customerCancelledJob?.model}</p>
+            <p><strong>Status:</strong> Cancelled</p>
+            {customerCancelledJob?.cancellation_reason && (
+              <p><strong>Reason:</strong> "{customerCancelledJob.cancellation_reason}"</p>
+            )}
+          </div>
+          <Button
+            onClick={() => {
+              setCustomerCancelledJob(null);
+              setSelectedJob(null);
+              navigate('/delivery/dashboard/sheet');
+            }}
+            className="w-full mt-2"
+          >
+            Acknowledge & Return to Jobs Board
+          </Button>
+        </div>
       </Dialog>
     </DashboardLayout>
   );

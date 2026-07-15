@@ -13,4 +13,8 @@ export const adminTemplates = {
     title: 'Refund Review Required',
     message: `A manual refund review request has been logged for invoice #${invoiceId.slice(0, 8)} in the amount of $${amount}.`,
   }),
+  cancellationReviewRequest: (repairId: string, role: string): NotificationTemplate => ({
+    title: 'Cancellation Review Required',
+    message: `A cancellation request requires admin review for repair #${repairId.slice(0, 8)} submitted by ${role}.`,
+  }),
 };

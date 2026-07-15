@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/Badge';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { Dialog } from '@/components/ui/Dialog';
 import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { TableSkeleton } from '@/components/ui/Loaders';
 import { NoJobs } from '@/components/ui/EmptyStates';
@@ -53,6 +54,17 @@ export const TechnicianDashboard: React.FC = () => {
   const [submittingQuote, setSubmittingQuote] = useState(false);
   const [acceptingJobId, setAcceptingJobId] = useState<string | null>(null);
 
+  // Cancellation variables
+  const [showCancelModal, setShowCancelModal] = useState(false);
+  const [cancelReason, setCancelReason] = useState('Personal Emergency');
+  const [cancelCustomText, setCancelCustomText] = useState('');
+  const [submittingCancellation, setSubmittingCancellation] = useState(false);
+  const [customerCancelledJob, setCustomerCancelledJob] = useState<any>(null);
+  const activeSelectedRef = useRef<any>(null);
+  useEffect(() => {
+    activeSelectedRef.current = selectedRepair;
+  }, [selectedRepair]);
+
   // Geolocation tracking state
   const [gpsTrackingActive, setGpsTrackingActive] = useState(false);
   const watchIdRef = useRef<number | null>(null);
@@ -74,8 +86,14 @@ export const TechnicianDashboard: React.FC = () => {
             schema: 'public',
             table: 'repair_requests',
           },
-          () => {
+          (payload: any) => {
             fetchDashboardJobs(techProfile.id);
+            if (payload.new && activeSelectedRef.current && payload.new.id === activeSelectedRef.current.id) {
+              if (payload.new.repair_status === 'Cancelled') {
+                setCustomerCancelledJob(payload.new);
+                stopGpsTracking();
+              }
+            }
           }
         )
         .subscribe();
@@ -529,6 +547,61 @@ export const TechnicianDashboard: React.FC = () => {
     } finally {
       setSubmittingQuote(false);
     }
+  };
+
+  const triggerCancellationClick = () => {
+    if (!selectedRepair) return;
+    const currentStatus = selectedRepair.repair_status;
+    const isBeforeRepair = ['Accepted', 'Pickup Assigned', 'Laptop Picked'].includes(currentStatus);
+
+    if (isBeforeRepair) {
+      if (window.confirm('Are you sure you want to cancel this job? It will be re-routed immediately.')) {
+        performCancellation('Technician cancelled before repair started.');
+      }
+    } else {
+      setCancelReason('Personal Emergency');
+      setCancelCustomText('');
+      setShowCancelModal(true);
+    }
+  };
+
+  const performCancellation = async (reasonText: string) => {
+    if (!selectedRepair || !techProfile) return;
+    try {
+      const res = await assignmentEngine.handleTechnicianCancellation(
+        selectedRepair.id,
+        reasonText,
+        selectedRepair.repair_status,
+        user!.id
+      );
+
+      if (!res.success) throw new Error(res.error);
+
+      toast.success(
+        res.state === 'PendingAdminApproval'
+          ? 'Cancellation request submitted to Admin for approval.'
+          : 'Job cancelled successfully.'
+      );
+
+      setShowCancelModal(false);
+      stopGpsTracking();
+      setSelectedRepair(null);
+      fetchDashboardJobs(techProfile.id);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to cancel job.');
+    }
+  };
+
+  const handleCancelJob = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const finalReason = cancelReason === 'Other' ? cancelCustomText : cancelReason;
+    if (!finalReason || finalReason.trim().length < 5) {
+      toast.error('Please specify a valid cancellation reason.');
+      return;
+    }
+    setSubmittingCancellation(true);
+    await performCancellation(finalReason);
+    setSubmittingCancellation(false);
   };
 
   const handleProgressRepair = async (repair: any, nextSubStatus: string) => {
@@ -1033,117 +1106,144 @@ export const TechnicianDashboard: React.FC = () => {
               {/* Action transitions board */}
               <div className="border-t pt-5 space-y-4">
                 <h4 className="font-extrabold text-slate-850 uppercase tracking-wider text-[11px]">Lifecycle Progress Control Panel</h4>
+
+                {activeSelected.cancellation_status === 'PendingAdminApproval' && (
+                  <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-xl text-xs space-y-2 w-full mb-2">
+                    <p className="font-bold text-sm">⚠️ Cancellation Pending Admin Approval</p>
+                    <p className="text-slate-650">You have requested cancellation for this job during the repair phase. Progress controls are currently locked.</p>
+                    <p className="text-slate-700 italic">Reason: "{activeSelected.cancellation_reason || 'Not specified'}"</p>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-3">
-                  {/* Diagnosis quote config trigger */}
-                  {activeSelected.repair_status === 'Diagnosis' && (
-                    <Button size="sm" onClick={() => handleOpenDiagnosis(activeSelected)}>
-                      {activeSelected.diagnostic_notes ? 'Edit Quote Details' : 'Configure Diagnostics Sheet'}
-                    </Button>
-                  )}
-
-                  {/* Service Flow Selector: Technician Choice */}
-                  {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'PendingSelection' && (
-                    <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 w-full space-y-3">
-                      <div>
-                        <h4 className="font-bold text-slate-800 text-xs">Determine Service Delivery Model</h4>
-                        <p className="text-[10px] text-slate-500 mt-0.5">
-                          Choose whether you will service this device onsite at the client's address, or if it requires a courier delivery partner pickup.
-                        </p>
-                      </div>
-                      <div className="flex gap-3">
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          onClick={() => handleSelectServiceFlow(activeSelected, 'OnsiteRepair')}
-                        >
-                          Onsite Repair (Visit Client Location)
-                        </Button>
-                        <Button
-                          size="sm"
-                          onClick={() => handleSelectServiceFlow(activeSelected, 'PickupRequired')}
-                        >
-                          Request Courier (Pickup Device)
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Onsite Travelling / Reached controls */}
-                  {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
-                    <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Travelling')}>
-                      Begin Journey (Travelling)
-                    </Button>
-                  )}
-
-                  {/* Travelling -> Reached */}
-                  {activeRepairs.some(r => r.id === activeSelected.id) && (
+                  {activeSelected.cancellation_status !== 'PendingAdminApproval' && (
                     <>
-                      {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
-                        <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Reached')}>
-                          Arrived at Location (Reached)
-                        </Button>
-                      )}
-
-                      {/* Reached -> Diagnosis Started */}
-                      {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
-                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
-                          Begin Diagnostics
-                        </Button>
-                      )}
-
-                      {/* Diagnosis Approved -> Repairing */}
-                      {activeSelected.repair_status === 'Diagnosis' && activeSelected.diagnostic_notes && (
-                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
-                          Start Servicing (Repair In Progress)
-                        </Button>
-                      )}
-
-                      {/* Repairing -> Waiting Parts */}
-                      {activeSelected.repair_status === 'Repairing' && (
-                        <Button size="sm" variant="outline" onClick={() => handleProgressRepair(activeSelected, 'Waiting Parts')}>
-                          Hold (Waiting Parts)
-                        </Button>
-                      )}
-
-                      {/* Waiting Parts -> Repairing */}
+                      {/* Diagnosis quote config trigger */}
                       {activeSelected.repair_status === 'Diagnosis' && (
-                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
-                          Resume Repairing
+                        <Button size="sm" onClick={() => handleOpenDiagnosis(activeSelected)}>
+                          {activeSelected.diagnostic_notes ? 'Edit Quote Details' : 'Configure Diagnostics Sheet'}
                         </Button>
                       )}
 
-                      {/* Repairing -> Repair Completed */}
-                      {activeSelected.repair_status === 'Repairing' && (
-                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair Completed')}>
-                          Repair Finished (Begin QC Test)
+                      {/* Service Flow Selector: Technician Choice */}
+                      {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'PendingSelection' && (
+                        <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 w-full space-y-3">
+                          <div>
+                            <h4 className="font-bold text-slate-800 text-xs">Determine Service Delivery Model</h4>
+                            <p className="text-[10px] text-slate-500 mt-0.5">
+                              Choose whether you will service this device onsite at the client's address, or if it requires a courier delivery partner pickup.
+                            </p>
+                          </div>
+                          <div className="flex gap-3">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => handleSelectServiceFlow(activeSelected, 'OnsiteRepair')}
+                            >
+                              Onsite Repair (Visit Client Location)
+                            </Button>
+                            <Button
+                              size="sm"
+                              onClick={() => handleSelectServiceFlow(activeSelected, 'PickupRequired')}
+                            >
+                              Request Courier (Pickup Device)
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* Onsite Travelling / Reached controls */}
+                      {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
+                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Travelling')}>
+                          Begin Journey (Travelling)
                         </Button>
                       )}
 
-                      {/* QC Testing -> Ready for Delivery */}
-                      {activeSelected.repair_status === 'Testing' && (
-                        <Button
-                          size="sm"
-                          disabled={activeSelected.payment_status !== 'Paid'}
-                          onClick={() => handleProgressRepair(activeSelected, 'Ready for Delivery')}
-                        >
-                          {activeSelected.payment_status === 'Paid' ? 'QC Passed (Ready for Delivery)' : 'Awaiting Payment Settlement'}
-                        </Button>
-                      )}
+                      {/* Travelling -> Reached */}
+                      {activeRepairs.some(r => r.id === activeSelected.id) && (
+                        <>
+                          {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
+                            <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Reached')}>
+                              Arrived at Location (Reached)
+                            </Button>
+                          )}
 
-                      {/* Ready for Delivery / Returning -> Delivered */}
-                      {activeSelected.repair_status === 'Returning' && (
-                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Delivered')}>
-                          Mark Returned to Client
-                        </Button>
-                      )}
+                          {/* Reached -> Diagnosis Started */}
+                          {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
+                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
+                              Begin Diagnostics
+                            </Button>
+                          )}
 
-                      {/* Delivered -> Completed */}
-                      {activeSelected.repair_status === 'Delivered' && (
-                        <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Completed')}>
-                          Close Repair Order
-                        </Button>
+                          {/* Diagnosis Approved -> Repairing */}
+                          {activeSelected.repair_status === 'Diagnosis' && activeSelected.diagnostic_notes && (
+                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
+                              Start Servicing (Repair In Progress)
+                            </Button>
+                          )}
+
+                          {/* Repairing -> Waiting Parts */}
+                          {activeSelected.repair_status === 'Repairing' && (
+                            <Button size="sm" variant="outline" onClick={() => handleProgressRepair(activeSelected, 'Waiting Parts')}>
+                              Hold (Waiting Parts)
+                            </Button>
+                          )}
+
+                          {/* Waiting Parts -> Repairing */}
+                          {activeSelected.repair_status === 'Diagnosis' && (
+                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
+                              Resume Repairing
+                            </Button>
+                          )}
+
+                          {/* Repairing -> Repair Completed */}
+                          {activeSelected.repair_status === 'Repairing' && (
+                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair Completed')}>
+                              Repair Finished (Begin QC Test)
+                            </Button>
+                          )}
+
+                          {/* QC Testing -> Ready for Delivery */}
+                          {activeSelected.repair_status === 'Testing' && (
+                            <Button
+                              size="sm"
+                              disabled={activeSelected.payment_status !== 'Paid'}
+                              onClick={() => handleProgressRepair(activeSelected, 'Ready for Delivery')}
+                            >
+                              {activeSelected.payment_status === 'Paid' ? 'QC Passed (Ready for Delivery)' : 'Awaiting Payment Settlement'}
+                            </Button>
+                          )}
+
+                          {/* Ready for Delivery / Returning -> Delivered */}
+                          {activeSelected.repair_status === 'Returning' && (
+                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Delivered')}>
+                              Mark Returned to Client
+                            </Button>
+                          )}
+
+                          {/* Delivered -> Completed */}
+                          {activeSelected.repair_status === 'Delivered' && (
+                            <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Completed')}>
+                              Close Repair Order
+                            </Button>
+                          )}
+                        </>
                       )}
                     </>
+                  )}
+
+                  {/* Cancel Active Job action */}
+                  {['Accepted', 'Pickup Assigned', 'Laptop Picked', 'Diagnosis', 'Repairing'].includes(activeSelected.repair_status) && (
+                    <Button
+                      size="sm"
+                      variant="danger"
+                      onClick={triggerCancellationClick}
+                      disabled={activeSelected.cancellation_status === 'PendingAdminApproval'}
+                    >
+                      {activeSelected.cancellation_status === 'PendingAdminApproval' 
+                        ? 'Cancellation Pending Admin Approval' 
+                        : 'Cancel Active Job'}
+                    </Button>
                   )}
                 </div>
               </div>
@@ -1331,6 +1431,99 @@ export const TechnicianDashboard: React.FC = () => {
             </Button>
           </form>
         )}
+      </Dialog>
+
+      {/* CANCELLATION REASON MODAL */}
+      <Dialog
+        isOpen={showCancelModal}
+        onClose={() => setShowCancelModal(false)}
+        title="Cancel Active Job request"
+      >
+        {selectedRepair && (
+          <form onSubmit={handleCancelJob} className="space-y-4">
+            <p className="text-xs text-neutral leading-relaxed">
+              Please specify the reason for cancelling this job. Reasons will be recorded in the audit trail.
+              {selectedRepair.repair_status === 'Repairing' && (
+                <span className="block mt-1 text-rose-600 font-bold">
+                  ⚠️ Note: Since this job is in the active repair phase, this request will be sent to the Administrator for approval.
+                </span>
+              )}
+            </p>
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700">Cancellation Reason</label>
+              <Select
+                options={[
+                  { value: 'Personal Emergency', label: 'Personal Emergency' },
+                  { value: 'Customer Unavailable', label: 'Customer Unavailable' },
+                  { value: 'Wrong Booking', label: 'Wrong Booking' },
+                  { value: 'Device Unsupported', label: 'Device Unsupported' },
+                  { value: 'Shop Closed', label: 'Shop Closed' },
+                  { value: 'Technical Limitation', label: 'Technical Limitation' },
+                  { value: 'Other', label: 'Other' },
+                ]}
+                value={cancelReason}
+                onChange={(e: any) => setCancelReason(e.target.value)}
+              />
+            </div>
+
+            {cancelReason === 'Other' && (
+              <div className="space-y-1.5">
+                <label className="text-xs font-bold text-slate-700">Custom Reason Details (Required, min 10 chars)</label>
+                <Textarea
+                  required
+                  rows={2}
+                  placeholder="Explain why you need to cancel this job..."
+                  value={cancelCustomText}
+                  onChange={(e: any) => setCancelCustomText(e.target.value)}
+                />
+              </div>
+            )}
+
+            <Button
+              type="submit"
+              loading={submittingCancellation}
+              disabled={cancelReason === 'Other' && cancelCustomText.trim().length < 10}
+              className="w-full mt-4 bg-rose-600 hover:bg-rose-700 text-white"
+            >
+              Submit Cancellation
+            </Button>
+          </form>
+        )}
+      </Dialog>
+
+      {/* CUSTOMER CANCELLATION DIALOG */}
+      <Dialog
+        isOpen={customerCancelledJob !== null}
+        onClose={() => {
+          setCustomerCancelledJob(null);
+          setSelectedRepair(null);
+          navigate('/technician/dashboard/jobs');
+        }}
+        title="⚠️ Active Job Cancelled by Customer"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-rose-705 font-semibold bg-rose-50 border p-3 rounded-lg leading-relaxed">
+            This repair request has been cancelled by the customer. All active workbench controls have been disabled, GPS location broadcasts have been terminated, and this job has been removed from your active queue.
+          </p>
+          <div className="bg-slate-50 border rounded-lg p-3 text-xs space-y-1 text-slate-700">
+            <p><strong>Device:</strong> {customerCancelledJob?.brand} {customerCancelledJob?.model}</p>
+            <p><strong>Status:</strong> Cancelled</p>
+            {customerCancelledJob?.cancellation_reason && (
+              <p><strong>Reason:</strong> "{customerCancelledJob.cancellation_reason}"</p>
+            )}
+          </div>
+          <Button
+            onClick={() => {
+              setCustomerCancelledJob(null);
+              setSelectedRepair(null);
+              navigate('/technician/dashboard/jobs');
+            }}
+            className="w-full mt-2"
+          >
+            Acknowledge & Return to Jobs Board
+          </Button>
+        </div>
       </Dialog>
     </DashboardLayout>
   );

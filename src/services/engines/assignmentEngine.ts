@@ -3,6 +3,8 @@ import { supabase } from '@/lib/supabase';
 import { geoService } from './geoService';
 import { logisticsRegistry } from '../providers/logisticsRegistry';
 import { otpEngine } from './otpEngine';
+import { auditEngine } from '@/utils/auditEngine';
+import { notificationEngine } from './notificationEngine';
 
 export interface Coordinate {
   lat: number;
@@ -814,6 +816,275 @@ export const assignmentEngine = {
       if (error) console.error('[Assignment Engine] Failed to expire other delivery notifications:', error);
     } catch (err) {
       console.error(err);
+    }
+  },
+
+  async handleTechnicianCancellation(
+    repairId: string,
+    reason: string,
+    currentStatus: string,
+    userId: string
+  ): Promise<{ success: boolean; state: string; error?: string }> {
+    try {
+      if (['Testing', 'Returning', 'Delivered', 'Completed'].includes(currentStatus)) {
+        throw new Error('Cancellation is disabled after the repair is completed.');
+      }
+
+      const { data: repair, error: repErr } = await (supabase
+        .from('repair_requests') as any)
+        .select('*')
+        .eq('id', repairId)
+        .maybeSingle();
+
+      if (repErr || !repair) throw new Error('Repair request not found.');
+
+      const needsApproval = currentStatus === 'Repairing';
+
+      if (needsApproval) {
+        const { error: updateErr } = await (supabase
+          .from('repair_requests') as any)
+          .update({
+            cancellation_status: 'PendingAdminApproval',
+            cancellation_reason: reason,
+            cancellation_role: 'Technician',
+            cancellation_requested_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repairId);
+
+        if (updateErr) throw updateErr;
+
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: currentStatus,
+            remarks: `Technician requested cancellation during repair. Reason: "${reason}". Pending Admin Approval.`,
+            changed_by: userId
+          });
+
+        await auditEngine.logRepairStatus(repairId, currentStatus, 'PendingAdminApproval', {
+          userId,
+          role: 'technician',
+          metadata: { reason, request_type: 'cancellation_approval' }
+        });
+
+        await notificationEngine.triggerExtended({
+          userId: '00000000-0000-0000-0000-000000000000',
+          role: 'admin',
+          templateName: 'cancellationReviewRequest',
+          entityId: repairId,
+          extraArg: 'Technician'
+        });
+
+        return { success: true, state: 'PendingAdminApproval' };
+      }
+
+      const { error: cancelErr } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          repair_status: 'Cancelled',
+          cancellation_status: 'Approved',
+          cancellation_reason: reason,
+          cancellation_role: 'Technician',
+          cancellation_requested_at: new Date().toISOString(),
+          cancellation_processed_at: new Date().toISOString(),
+          technician_id: null,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', repairId);
+
+      if (cancelErr) throw cancelErr;
+
+      await (supabase
+        .from('technician_offers') as any)
+        .update({ status: 'Expired', updated_at: new Date().toISOString() })
+        .eq('repair_request_id', repairId)
+        .eq('status', 'Pending');
+
+      await (supabase
+        .from('delivery_offers') as any)
+        .update({ status: 'Expired', updated_at: new Date().toISOString() })
+        .eq('repair_request_id', repairId)
+        .eq('status', 'Pending');
+
+      await auditEngine.logRepairStatus(repairId, currentStatus, 'Cancelled', {
+        userId,
+        role: 'technician',
+        metadata: { reason, cancelled_by: userId }
+      });
+
+      await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: repairId,
+          status: 'Cancelled',
+          remarks: `Job cancelled by technician. Reason: "${reason}".`,
+          changed_by: userId
+        });
+
+      await notificationEngine.triggerExtended({
+        userId: repair.customer_id,
+        role: 'customer',
+        templateName: 'cancelled',
+        entityId: repairId
+      });
+
+      const lowerReason = reason.toLowerCase();
+      if (lowerReason.includes('personal emergency') || lowerReason.includes('shop closed') || lowerReason.includes('technical limitation') || lowerReason.includes('wrong booking') || lowerReason.includes('device unsupported') || lowerReason.includes('customer unavailable')) {
+        if (lowerReason.includes('personal emergency') || lowerReason.includes('shop closed') || lowerReason.includes('technical limitation')) {
+          console.log('[Reassignment Logic] Searching next technician for repair:', repairId);
+          await this.dispatchNextTechnicianOffer(repairId);
+        } else if (lowerReason.includes('customer unavailable')) {
+          await (supabase.from('notifications') as any).insert({
+            user_id: repair.customer_id,
+            title: 'Repair Paused: Customer Unavailable',
+            message: 'The technician indicated you were unavailable. Please contact support to reschedule.',
+            notification_type: 'System',
+            is_read: false
+          });
+        } else if (lowerReason.includes('device unsupported')) {
+          await (supabase.from('notifications') as any).insert({
+            user_id: repair.customer_id,
+            title: 'Order Closed: Device Unsupported',
+            message: 'The technician indicated the device is unsupported. This order has been closed.',
+            notification_type: 'System',
+            is_read: false
+          });
+        } else if (lowerReason.includes('wrong booking')) {
+          await (supabase.from('notifications') as any).insert({
+            user_id: repair.customer_id,
+            title: 'Order Correction Required',
+            message: 'Please review and correct your booking details or contact support.',
+            notification_type: 'System',
+            is_read: false
+          });
+        }
+      } else {
+        await this.dispatchNextTechnicianOffer(repairId);
+      }
+
+      return { success: true, state: 'Cancelled' };
+    } catch (err: any) {
+      console.error('[Assignment Engine] Technician cancellation failed:', err);
+      return { success: false, state: currentStatus, error: err.message || 'Cancellation request failed.' };
+    }
+  },
+
+  async handleDeliveryCancellation(
+    repairId: string,
+    reason: string,
+    currentStatus: string,
+    userId: string
+  ): Promise<{ success: boolean; state: string; error?: string }> {
+    try {
+      const { data: repair, error: repErr } = await (supabase
+        .from('repair_requests') as any)
+        .select('*')
+        .eq('id', repairId)
+        .maybeSingle();
+
+      if (repErr || !repair) throw new Error('Repair request not found.');
+
+      const { data: assignment, error: assErr } = await (supabase
+        .from('delivery_assignments') as any)
+        .select('*')
+        .eq('repair_request_id', repairId)
+        .neq('status', 'Cancelled')
+        .neq('status', 'Completed')
+        .maybeSingle();
+
+      if (assErr || !assignment) throw new Error('Active delivery assignment not found.');
+
+      const isPostPickup = ['PickupOTPVerified', 'DeviceCollected', 'TravellingToTechnician', 'DeliveredToTechnician', 'CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified', 'Delivered'].includes(assignment.status);
+
+      if (isPostPickup) {
+        const { error: updateErr } = await (supabase
+          .from('repair_requests') as any)
+          .update({
+            delivery_assignment_status: 'PendingAdminApproval',
+            cancellation_reason: reason,
+            cancellation_role: 'Courier',
+            cancellation_requested_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repairId);
+
+        if (updateErr) throw updateErr;
+
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: currentStatus,
+            remarks: `Courier requested cancellation after pickup. Reason: "${reason}". Pending Admin Approval.`,
+            changed_by: userId
+          });
+
+        await auditEngine.logRepairStatus(repairId, currentStatus, 'PendingAdminApproval', {
+          userId,
+          role: 'delivery_partner',
+          metadata: { reason, request_type: 'courier_cancellation_approval' }
+        });
+
+        await notificationEngine.triggerExtended({
+          userId: '00000000-0000-0000-0000-000000000000',
+          role: 'admin',
+          templateName: 'cancellationReviewRequest',
+          entityId: repairId,
+          extraArg: 'Courier'
+        });
+
+        return { success: true, state: 'PendingAdminApproval' };
+      }
+
+      const { error: cancelErr } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          delivery_partner_id: null,
+          delivery_assignment_status: 'None',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', repairId);
+
+      if (cancelErr) throw cancelErr;
+
+      await (supabase
+        .from('delivery_assignments') as any)
+        .update({
+          status: 'Cancelled',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', assignment.id);
+
+      await (supabase
+        .from('delivery_offers') as any)
+        .update({ status: 'Expired', updated_at: new Date().toISOString() })
+        .eq('repair_request_id', repairId)
+        .eq('status', 'Pending');
+
+      await auditEngine.logRepairStatus(repairId, currentStatus, 'Cancelled', {
+        userId,
+        role: 'delivery_partner',
+        metadata: { reason, cancelled_by: userId }
+      });
+
+      await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: repairId,
+          status: 'Cancelled',
+          remarks: `Delivery assignment cancelled by courier. Reason: "${reason}".`,
+          changed_by: userId
+        });
+
+      console.log('[Reassignment Logic] Searching next courier for repair:', repairId);
+      await this.dispatchNextDeliveryOffer(repairId);
+
+      return { success: true, state: 'Cancelled' };
+    } catch (err: any) {
+      console.error('[Assignment Engine] Courier cancellation failed:', err);
+      return { success: false, state: currentStatus, error: err.message || 'Courier cancellation request failed.' };
     }
   },
 };

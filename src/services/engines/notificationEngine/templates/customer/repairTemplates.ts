@@ -28,4 +28,16 @@ export const customerTemplates = {
     title: 'Service Completed',
     message: `Your device #${id.slice(0, 8)} has been safely delivered. Thank you for choosing PCWyse.`,
   }),
+  cancellationRequested: (id: string): NotificationTemplate => ({
+    title: 'Cancellation Pending Approval',
+    message: `Your cancellation request for repair #${id.slice(0, 8)} is awaiting administrator approval.`,
+  }),
+  cancelled: (id: string): NotificationTemplate => ({
+    title: 'Order Cancelled',
+    message: `Your repair request #${id.slice(0, 8)} has been cancelled.`,
+  }),
+  refundStatusUpdate: (id: string, status: string): NotificationTemplate => ({
+    title: 'Refund Status Update',
+    message: `Refund status for repair #${id.slice(0, 8)}: ${status}.`,
+  }),
 };

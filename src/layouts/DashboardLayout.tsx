@@ -1,12 +1,17 @@
-import React, { useState } from 'react';
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { authService } from '@/services/api/auth';
 import { Avatar } from '@/components/ui/Avatar';
 import { Drawer } from '@/components/ui/Drawer';
 import { Dropdown } from '@/components/ui/Dropdown';
-import { ToastContainer } from '@/components/ui/Toast';
+import { ToastContainer, toast } from '@/components/ui/Toast';
 import { cn } from '@/lib/utils';
+import { supabase } from '@/lib/supabase';
+import { Button } from '@/components/ui/Button';
+import { Dialog } from '@/components/ui/Dialog';
+import { assignmentEngine } from '@/services/engines/assignmentEngine';
 
 interface NavItem {
   label: string;
@@ -20,6 +25,320 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<any[]>([]);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'Notification' in window) {
+      if (Notification.permission === 'default') {
+        Notification.requestPermission();
+      }
+    }
+  }, []);
+
+  const playChime = () => {
+    try {
+      const AudioContext = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioContext) return;
+      const ctx = new AudioContext();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
+      osc.frequency.setValueAtTime(880.00, ctx.currentTime + 0.15);
+
+      gain.gain.setValueAtTime(0.3, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.4);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start();
+      osc.stop(ctx.currentTime + 0.45);
+    } catch (err) {
+      console.error('Audio chime failed:', err);
+    }
+  };
+
+  const fetchNotifications = async () => {
+    if (!profile) return;
+    try {
+      const { data, error } = await (supabase
+        .from('notifications') as any)
+        .select('*')
+        .eq('user_id', profile.id)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setNotifications(data || []);
+    } catch (err) {
+      console.error('Failed to fetch notifications:', err);
+    }
+  };
+
+  useEffect(() => {
+    if (profile) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      fetchNotifications();
+
+      const chan = supabase
+        .channel(`layout-notifications-${profile.id}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'notifications',
+            filter: `user_id=eq.${profile.id}`
+          },
+          (payload: any) => {
+            const newNotif = payload.new;
+            setNotifications(prev => [newNotif, ...prev]);
+            toast.info(`${newNotif.title}: ${newNotif.message}`);
+            playChime();
+
+            if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'granted') {
+              new window.Notification(newNotif.title, { body: newNotif.message });
+            }
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(chan);
+      };
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile]);
+
+  const handleMarkAllAsRead = async () => {
+    if (!profile) return;
+    const unreadIds = notifications.filter(n => !n.is_read).map(n => n.id);
+    if (unreadIds.length === 0) return;
+
+    try {
+      const { error } = await (supabase
+        .from('notifications') as any)
+        .update({ is_read: true })
+        .in('id', unreadIds);
+
+      if (error) throw error;
+      setNotifications(prev => prev.map(n => ({ ...n, is_read: true })));
+      toast.success('All notifications marked as read.');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update notifications.');
+    }
+  };
+
+  const handleMarkAsRead = async (id: string) => {
+    try {
+      const { error } = await (supabase
+        .from('notifications') as any)
+        .update({ is_read: true })
+        .eq('id', id);
+
+      if (error) throw error;
+      setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n));
+    } catch (err: any) {
+      console.error('Failed to mark notification as read:', err);
+    }
+  };
+
+  const [roleProfileId, setRoleProfileId] = useState<string | null>(null);
+  const [activeOffer, setActiveOffer] = useState<any>(null);
+  const [offerSecondsLeft, setOfferSecondsLeft] = useState(30);
+  const [isProcessingOffer, setIsProcessingOffer] = useState(false);
+  const offerTimerRef = useRef<any>(null);
+
+  useEffect(() => {
+    const getProfileId = async () => {
+      if (!profile || !role) return;
+      if (role === 'technician') {
+        const { data } = await (supabase
+          .from('technician_profiles') as any)
+          .select('id')
+          .eq('profile_id', profile.id)
+          .maybeSingle();
+        if (data) setRoleProfileId(data.id);
+      } else if (role === 'delivery_partner') {
+        setRoleProfileId(profile.id);
+      }
+    };
+    getProfileId();
+  }, [profile, role]);
+
+  useEffect(() => {
+    if (!profile || !role || !roleProfileId) return;
+
+    let offersChan: any = null;
+
+    if (role === 'technician') {
+      offersChan = supabase
+        .channel(`tech-offers-${roleProfileId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'technician_offers',
+            filter: `technician_id=eq.${roleProfileId}`
+          },
+          async (payload: any) => {
+            const offer = payload.new;
+            if (offer.status === 'Pending') {
+              const { data: repair } = await (supabase
+                .from('repair_requests') as any)
+                .select(`
+                  *,
+                  pickup_address:pickup_address_id(*),
+                  customer:customer_id(full_name, phone_number)
+                `)
+                .eq('id', offer.repair_request_id)
+                .maybeSingle();
+
+              if (repair) {
+                playChime();
+                toast.info('New Repair Offer Received!');
+                setActiveOffer({
+                  id: offer.id,
+                  repair_request_id: offer.repair_request_id,
+                  type: 'technician',
+                  customer: repair.customer?.full_name || 'Customer',
+                  device: `${repair.brand} ${repair.model}`,
+                  earnings: repair.estimated_price * 0.7,
+                  distance: 5.4,
+                  expires_at: offer.expires_at
+                });
+              }
+            }
+          }
+        )
+        .subscribe();
+    } else if (role === 'delivery_partner') {
+      offersChan = supabase
+        .channel(`courier-offers-${roleProfileId}`)
+        .on(
+          'postgres_changes',
+          {
+            event: 'INSERT',
+            schema: 'public',
+            table: 'delivery_offers',
+            filter: `delivery_partner_id=eq.${roleProfileId}`
+          },
+          async (payload: any) => {
+            const offer = payload.new;
+            if (offer.status === 'Pending') {
+              const { data: repair } = await (supabase
+                .from('repair_requests') as any)
+                .select(`
+                  *,
+                  pickup_address:pickup_address_id(*),
+                  customer:customer_id(full_name, phone_number)
+                `)
+                .eq('id', offer.repair_request_id)
+                .maybeSingle();
+
+              if (repair) {
+                playChime();
+                toast.info('New Delivery Offer Received!');
+                setActiveOffer({
+                  id: offer.id,
+                  repair_request_id: offer.repair_request_id,
+                  type: 'delivery',
+                  customer: repair.customer?.full_name || 'Customer',
+                  device: `${repair.brand} ${repair.model}`,
+                  earnings: 120.00,
+                  distance: 8.2,
+                  expires_at: offer.expires_at
+                });
+              }
+            }
+          }
+        )
+        .subscribe();
+    }
+
+    return () => {
+      if (offersChan) supabase.removeChannel(offersChan);
+    };
+  }, [profile, role, roleProfileId]);
+
+  useEffect(() => {
+    if (activeOffer) {
+      const calculateSeconds = () => {
+        const secs = Math.max(0, Math.floor((new Date(activeOffer.expires_at).getTime() - Date.now()) / 1000));
+        setOfferSecondsLeft(secs);
+        if (secs <= 0) {
+          setActiveOffer(null);
+        }
+      };
+      
+      calculateSeconds();
+      offerTimerRef.current = setInterval(calculateSeconds, 1000);
+    } else {
+      if (offerTimerRef.current) clearInterval(offerTimerRef.current);
+    }
+
+    return () => {
+      if (offerTimerRef.current) clearInterval(offerTimerRef.current);
+    };
+  }, [activeOffer]);
+
+  const handleAcceptOffer = async () => {
+    if (!activeOffer || !roleProfileId) return;
+    setIsProcessingOffer(true);
+    try {
+      if (activeOffer.type === 'technician') {
+        const res = await assignmentEngine.claimTechnicianOffer(activeOffer.id);
+        if (!res.success) throw new Error(res.error);
+        
+        const lockRes = await assignmentEngine.lockAndAssignJob(activeOffer.repair_request_id, roleProfileId);
+        if (!lockRes.success) throw new Error(lockRes.error);
+
+        toast.success('Repair job accepted! Opening workbench.');
+        navigate('/technician/dashboard/workbench');
+      } else {
+        const res = await assignmentEngine.claimDeliveryOffer(activeOffer.id);
+        if (!res.success) throw new Error(res.error);
+
+        toast.success('Delivery job accepted! Opening transit sheet.');
+        navigate('/delivery/dashboard/sheet');
+      }
+      setActiveOffer(null);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to accept offer.');
+    } finally {
+      setIsProcessingOffer(false);
+    }
+  };
+
+  const handleRejectOffer = async () => {
+    if (!activeOffer) return;
+    setIsProcessingOffer(true);
+    try {
+      if (activeOffer.type === 'technician') {
+        await (supabase
+          .from('technician_offers') as any)
+          .update({ status: 'Rejected', updated_at: new Date().toISOString() })
+          .eq('id', activeOffer.id);
+
+        await assignmentEngine.dispatchNextTechnicianOffer(activeOffer.repair_request_id);
+      } else {
+        await (supabase
+          .from('delivery_offers') as any)
+          .update({ status: 'Rejected', updated_at: new Date().toISOString() })
+          .eq('id', activeOffer.id);
+
+        await assignmentEngine.dispatchNextDeliveryOffer(activeOffer.repair_request_id);
+      }
+      toast.success('Offer rejected.');
+      setActiveOffer(null);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to reject offer.');
+    } finally {
+      setIsProcessingOffer(false);
+    }
+  };
 
   // Setup navigation items dynamically based on active role
   const getNavItems = (): NavItem[] => {
@@ -159,7 +478,11 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
                 />
               </svg>
               {/* Optional Active Dot */}
-              <span className="absolute top-1.5 right-1.5 h-2.5 w-2.5 bg-danger rounded-full ring-2 ring-white" />
+              {notifications.filter(n => !n.is_read).length > 0 && (
+                <span className="absolute -top-1 -right-1 flex h-4 w-4 items-center justify-center rounded-full bg-danger text-[9px] font-extrabold text-white ring-2 ring-white animate-pulse">
+                  {notifications.filter(n => !n.is_read).length}
+                </span>
+              )}
             </button>
 
             {/* Profile Dropdown */}
@@ -203,13 +526,114 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
         side="right"
       >
         <div className="space-y-4">
-          <p className="text-sm text-neutral text-center py-8">
-            No unread notifications. You are all caught up!
-          </p>
+          <div className="flex justify-between items-center pb-2 border-b">
+            <span className="text-xs text-slate-500 font-bold">
+              {notifications.filter(n => !n.is_read).length} Unread
+            </span>
+            {notifications.filter(n => !n.is_read).length > 0 && (
+              <button
+                onClick={handleMarkAllAsRead}
+                className="text-[10px] text-primary hover:underline font-extrabold uppercase"
+              >
+                Mark all as read
+              </button>
+            )}
+          </div>
+
+          {notifications.length === 0 ? (
+            <p className="text-xs text-slate-400 text-center py-12">
+              No notifications yet. You are all caught up!
+            </p>
+          ) : (
+            <div className="divide-y divide-slate-100 max-h-[calc(100vh-180px)] overflow-y-auto pr-1">
+              {notifications.map((notif) => (
+                <div
+                  key={notif.id}
+                  onClick={() => !notif.is_read && handleMarkAsRead(notif.id)}
+                  className={cn(
+                    "py-3.5 px-2 space-y-1 hover:bg-slate-50 transition-colors rounded-lg cursor-pointer my-1",
+                    !notif.is_read ? "bg-primary/[0.02] border-l-2 border-primary" : "opacity-75 border-l-2 border-transparent"
+                  )}
+                >
+                  <div className="flex justify-between items-start">
+                    <h4 className={cn("text-xs font-bold", !notif.is_read ? "text-slate-900" : "text-slate-650")}>
+                      {notif.title}
+                    </h4>
+                    <span className={cn(
+                      "text-[8px] px-1.5 py-0.5 rounded font-extrabold border uppercase",
+                      notif.priority === 'High' ? "bg-rose-50 text-rose-600 border-rose-200" :
+                      notif.priority === 'Medium' ? "bg-amber-50 text-amber-600 border-amber-200" :
+                      "bg-slate-55 text-slate-500 border-slate-200"
+                    )}>
+                      {notif.priority || 'Medium'}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-500 leading-normal">{notif.message}</p>
+                  <span className="text-[9px] text-slate-400 font-semibold block mt-1">
+                    {new Date(notif.created_at).toLocaleTimeString()}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </Drawer>
 
       <ToastContainer />
+
+      {/* GLOBAL REAL-TIME OFFER INCOMING MODAL */}
+      <Dialog
+        isOpen={activeOffer !== null}
+        onClose={() => {
+          handleRejectOffer();
+        }}
+        title={`⚡ Incoming ${activeOffer?.type === 'technician' ? 'Repair' : 'Delivery'} Dispatch Request`}
+      >
+        {activeOffer && (
+          <div className="space-y-4">
+            <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 text-center space-y-2 relative overflow-hidden">
+              <div className="absolute top-2 right-2 text-xs font-black px-2 py-1 rounded bg-slate-900 text-white animate-pulse">
+                {offerSecondsLeft}s left
+              </div>
+              <p className="text-[10px] font-extrabold uppercase tracking-wider text-slate-400">Estimated Earnings</p>
+              <h2 className="text-3xl font-black text-slate-800">₹{activeOffer.earnings?.toFixed(2)}</h2>
+            </div>
+
+            <div className="bg-slate-50 border rounded-lg p-3 text-xs space-y-2 text-slate-700">
+              <div className="flex justify-between border-b pb-1.5">
+                <span className="font-semibold text-slate-500">Client Name:</span>
+                <span className="font-bold text-slate-800">{activeOffer.customer}</span>
+              </div>
+              <div className="flex justify-between border-b pb-1.5">
+                <span className="font-semibold text-slate-500">Device Model:</span>
+                <span className="font-bold text-slate-800">{activeOffer.device}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="font-semibold text-slate-500">Routing Distance:</span>
+                <span className="font-bold text-slate-800">~{activeOffer.distance?.toFixed(1)} KM</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 mt-4">
+              <Button
+                variant="outline"
+                onClick={handleRejectOffer}
+                disabled={isProcessingOffer}
+                className="w-full text-rose-600 border-rose-200 hover:bg-rose-50"
+              >
+                Reject / Skip
+              </Button>
+              <Button
+                onClick={handleAcceptOffer}
+                loading={isProcessingOffer}
+                className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
+              >
+                Accept Offer
+              </Button>
+            </div>
+          </div>
+        )}
+      </Dialog>
     </div>
   );
 };
