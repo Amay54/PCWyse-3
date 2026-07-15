@@ -10,6 +10,7 @@ import { Select } from '@/components/ui/Select';
 import { FileUpload } from '@/components/ui/FileUpload';
 import { fileEngine } from '@/services/engines/fileEngine';
 import { auditEngine } from '@/utils/auditEngine';
+import { cn } from '@/lib/utils';
 
 export const TechnicianProfile: React.FC = () => {
   const { user, profile, refreshProfile } = useAuth();
@@ -41,6 +42,12 @@ export const TechnicianProfile: React.FC = () => {
   const [uploadedCertificates, setUploadedCertificates] = useState<File | null>(null);
   const [uploadedLicense, setUploadedLicense] = useState<File | null>(null);
   const [documents, setDocuments] = useState<any[]>([]);
+
+  // Replacement toggle state variables
+  const [showReplaceAadhaar, setShowReplaceAadhaar] = useState(false);
+  const [showReplacePan, setShowReplacePan] = useState(false);
+  const [showReplaceCert, setShowReplaceCert] = useState(false);
+  const [showReplaceLicense, setShowReplaceLicense] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -105,6 +112,11 @@ export const TechnicianProfile: React.FC = () => {
       }));
 
       setDocuments(docsWithUrls || []);
+      // Reset replace flags on fresh fetch
+      setShowReplaceAadhaar(false);
+      setShowReplacePan(false);
+      setShowReplaceCert(false);
+      setShowReplaceLicense(false);
     } catch (err: any) {
       console.error(err);
     }
@@ -279,6 +291,83 @@ export const TechnicianProfile: React.FC = () => {
     } finally {
       setUploadingDocs(false);
     }
+  };
+
+  const docAadhaar = documents.find((d) => d.document_type === 'Aadhaar');
+  const docPan = documents.find((d) => d.document_type === 'PAN');
+  const docCert = documents.find((d) => d.document_type === 'Certificate');
+  const docLicense = documents.find((d) => d.document_type === 'Qualification');
+
+  const renderDocUploadField = (
+    label: string,
+    existingDoc: any,
+    showReplace: boolean,
+    setShowReplace: (val: boolean) => void,
+    uploadedFile: File | null,
+    setUploadedFile: (file: File | null) => void
+  ) => {
+    if (existingDoc && !showReplace) {
+      return (
+        <div className="bg-slate-50 border rounded-lg p-3 flex items-center justify-between text-xs font-semibold">
+          <div>
+            <p className="font-bold text-slate-700 flex items-center gap-1.5">
+              <span>{label}:</span>
+              <span className="text-success font-black">✓ Uploaded</span>
+              <span className={cn(
+                "px-2 py-0.5 text-[9px] font-black rounded-full border",
+                existingDoc.verification_status === 'Approved' ? "bg-success/10 text-success border-success/15" :
+                existingDoc.verification_status === 'Rejected' ? "bg-danger/10 text-danger border-danger/15" :
+                "bg-warning/10 text-warning border-warning/15"
+              )}>
+                {existingDoc.verification_status}
+              </span>
+            </p>
+            <p className="text-[10px] text-slate-400 mt-0.5">
+              Uploaded on {new Date(existingDoc.created_at).toLocaleDateString()}
+            </p>
+          </div>
+          <div className="flex gap-2">
+            {existingDoc.previewUrl && (
+              <a
+                href={existingDoc.previewUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1 font-bold text-primary border border-primary/20 bg-primary/5 rounded hover:bg-primary/10"
+              >
+                Preview ↗
+              </a>
+            )}
+            <Button
+              variant="outline"
+              size="sm"
+              className="px-2.5 py-1 text-[11px] font-bold"
+              onClick={() => setShowReplace(true)}
+            >
+              Replace
+            </Button>
+          </div>
+        </div>
+      );
+    }
+
+    return (
+      <div className="space-y-1">
+        <div className="flex items-center justify-between">
+          <label className="text-[10px] font-bold text-slate-700 uppercase">{label} (PDF/Image)</label>
+          {existingDoc && (
+            <button
+              type="button"
+              className="text-[10px] text-neutral hover:underline font-bold"
+              onClick={() => setShowReplace(false)}
+            >
+              Cancel Replace
+            </button>
+          )}
+        </div>
+        <FileUpload accept="image/*,application/pdf" onFileSelect={setUploadedFile} />
+        {uploadedFile && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedFile.name}</p>}
+      </div>
+    );
   };
 
   if (loading) {
@@ -505,30 +594,11 @@ export const TechnicianProfile: React.FC = () => {
           <Card className="p-5 border-slate-200 shadow-md space-y-4">
             <h3 className="font-bold text-slate-800 text-sm border-b pb-2">KYC Document Submission</h3>
             
-            <div className="space-y-3">
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-700 uppercase">Aadhaar Card (PDF/Image)</label>
-                <FileUpload accept="image/*,application/pdf" onFileSelect={(file) => setUploadedAadhaar(file)} />
-                {uploadedAadhaar && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedAadhaar.name}</p>}
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-700 uppercase">PAN Card (PDF/Image)</label>
-                <FileUpload accept="image/*,application/pdf" onFileSelect={(file) => setUploadedPan(file)} />
-                {uploadedPan && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedPan.name}</p>}
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-700 uppercase">Certificates (PDF/Image)</label>
-                <FileUpload accept="image/*,application/pdf" onFileSelect={(file) => setUploadedCertificates(file)} />
-                {uploadedCertificates && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedCertificates.name}</p>}
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-700 uppercase">Repair License (PDF/Image)</label>
-                <FileUpload accept="image/*,application/pdf" onFileSelect={(file) => setUploadedLicense(file)} />
-                {uploadedLicense && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedLicense.name}</p>}
-              </div>
+            <div className="space-y-4">
+              {renderDocUploadField('Aadhaar Card', docAadhaar, showReplaceAadhaar, setShowReplaceAadhaar, uploadedAadhaar, setUploadedAadhaar)}
+              {renderDocUploadField('PAN Card', docPan, showReplacePan, setShowReplacePan, uploadedPan, setUploadedPan)}
+              {renderDocUploadField('Certificates', docCert, showReplaceCert, setShowReplaceCert, uploadedCertificates, setUploadedCertificates)}
+              {renderDocUploadField('Repair License', docLicense, showReplaceLicense, setShowReplaceLicense, uploadedLicense, setUploadedLicense)}
 
               <Button
                 disabled={!uploadedAadhaar && !uploadedPan && !uploadedCertificates && !uploadedLicense}
