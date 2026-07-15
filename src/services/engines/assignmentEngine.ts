@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { supabase } from '@/lib/supabase';
-import { otpEngine } from './otpEngine';
+import { geoService } from './geoService';
+import { logisticsRegistry } from '../providers/logisticsRegistry';
 
 export interface Coordinate {
   lat: number;
@@ -10,7 +11,7 @@ export interface Coordinate {
 export interface TechnicianProfile {
   userId: string;
   name: string;
-  expertise: string[]; // e.g. ['Apple', 'Dell', 'HP', 'screen', 'motherboard']
+  expertise: string[];
   isApproved: boolean;
   activeJobsCount: number;
   location: Coordinate;
@@ -40,26 +41,10 @@ export const assignmentEngine = {
   },
 
   /**
-   * Distance utility using the Haversine formula to compute distance in km between two coordinates.
+   * Distance utility using GeoService.
    */
   calculateDistance(coord1: Coordinate, coord2: Coordinate): number {
-    const R = 6371; // Earth's radius in km
-    const dLat = this.deg2rad(coord2.lat - coord1.lat);
-    const dLng = this.deg2rad(coord2.lng - coord1.lng);
-    
-    const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(this.deg2rad(coord1.lat)) *
-        Math.cos(this.deg2rad(coord2.lat)) *
-        Math.sin(dLng / 2) *
-        Math.sin(dLng / 2);
-    
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    return R * c;
-  },
-
-  deg2rad(deg: number): number {
-    return deg * (Math.PI / 180);
+    return geoService.calculateDistance(coord1, coord2);
   },
 
   /**
@@ -72,16 +57,12 @@ export const assignmentEngine = {
     technicians: TechnicianProfile[],
     maxDistanceKm: number = 20
   ): TechnicianProfile | null {
-    // 1. Filter by eligibility
     const eligibleTechs = technicians.filter((tech) =>
       this.isEligible(tech, brand, issueCategory)
     );
 
     if (eligibleTechs.length === 0) return null;
 
-    // 2. Score technicians based on proximity and workload
-    // Score = Distance (km) + (Workload * 5)
-    // Lower score is better
     let bestTech: TechnicianProfile | null = null;
     let lowestScore = Infinity;
 
@@ -101,14 +82,12 @@ export const assignmentEngine = {
 
   /**
    * Optimistic job lock preventing concurrency race conditions on request assignments.
-   * Checks if job is locked, sets the lock status, and returns assign state.
    */
   async lockAndAssignJob(
     repairId: string,
     technicianId: string
   ): Promise<{ success: boolean; error?: string }> {
     try {
-      // 1. Check if the repair request is already assigned or locked
       const { data, error: selectError } = await (supabase
         .from('repair_requests') as any)
         .select('repair_status, technician_id')
@@ -131,7 +110,6 @@ export const assignmentEngine = {
         };
       }
 
-      // 2. Perform optimistic assignment update
       const { error: updateError } = await (supabase
         .from('repair_requests') as any)
         .update({
@@ -140,7 +118,7 @@ export const assignmentEngine = {
           updated_at: new Date().toISOString(),
         })
         .eq('id', repairId)
-        .is('technician_id', null); // Atomic check to prevent race condition locks
+        .is('technician_id', null);
 
       if (updateError) throw updateError;
 
@@ -155,11 +133,10 @@ export const assignmentEngine = {
    * Helper checks if technician is qualified for specific repair categories.
    */
   checkEligibility(techProfile: any, _category: string): { eligible: boolean; reason?: string } {
-    console.log('[Assignment Engine] Verifying category:', _category);
+    void _category;
     if (techProfile.availability_status === 'Offline') {
       return { eligible: false, reason: 'Technician is offline.' };
     }
-    // Hard check placeholder (can be expanded)
     return { eligible: true };
   },
 
@@ -167,26 +144,99 @@ export const assignmentEngine = {
    * Estimates travel transit times based on distance km.
    */
   estimateTravelTime(distanceKm: number): string {
-    const mins = Math.round(distanceKm * 4); // assume 15 km/h avg in heavy traffic
+    const mins = geoService.estimateETAMinutes(distanceKm);
     if (mins < 60) return `${mins} Mins`;
     const hrs = Math.floor(mins / 60);
     const remainingMins = mins % 60;
     return `${hrs} Hr ${remainingMins} Mins`;
   },
 
+  /**
+   * Smart Technician Auto Assignment based on Proximity and work metrics.
+   */
   async autoDispatchTechnicians(repairRequest: any, addressId: string): Promise<void> {
     try {
-      console.log('[Assignment Engine] Triggering dispatch for request:', repairRequest?.id, 'at address:', addressId);
-      // Trigger the production-safe database queue processor immediately
-      await supabase.rpc('process_dispatch_queue');
+      console.log('[Assignment Engine] Smart location auto-dispatching technician for request:', repairRequest?.id);
+
+      // 1. Fetch customer address coordinates
+      const { data: address, error: addrErr } = await (supabase
+        .from('customer_addresses') as any)
+        .select('*')
+        .eq('id', addressId)
+        .maybeSingle();
+
+      if (addrErr || !address) {
+        console.warn('[Assignment Engine] Address coordinates not found. Falling back to scheduler queue.');
+        await supabase.rpc('process_dispatch_queue');
+        return;
+      }
+
+      const custLat = address.latitude || 28.6139;
+      const custLng = address.longitude || 77.2090;
+
+      // 2. Perform location-based ranking search
+      const rankedTechs = await geoService.searchNearestEligibleTechnicians({
+        customerLocation: { lat: custLat, lng: custLng },
+        repairCategory: repairRequest.brand
+      });
+
+      if (rankedTechs.length === 0) {
+        console.warn('[Assignment Engine] No nearest eligible technicians found inside operating radius. Enqueuing offer.');
+        await supabase.rpc('process_dispatch_queue');
+        return;
+      }
+
+      const bestTech = rankedTechs[0];
+
+      // 3. Atomically assign the highest ranked technician
+      const lockRes = await this.lockAndAssignJob(repairRequest.id, bestTech.id);
+      if (!lockRes.success) {
+        console.warn('[Assignment Engine] Failed to lock job for nearest tech. Trying database fallback queue.');
+        await supabase.rpc('process_dispatch_queue');
+        return;
+      }
+
+      // 4. Create timeline history logs
+      await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: repairRequest.id,
+          status: 'Accepted',
+          changed_by: bestTech.profile_id,
+          remarks: `Job automatically assigned to nearest technician ${bestTech.shop_name || 'Freelancer'} (Distance: ${bestTech.distance.toFixed(1)} KM).`
+        });
+
+      // 5. Send alerts to customer and technician
+      await Promise.all([
+        (supabase.from('notifications') as any).insert({
+          user_id: bestTech.profile_id,
+          title: 'New Repair Auto-Assigned',
+          message: `A new repair request for ${repairRequest.brand} ${repairRequest.model} has been auto-assigned to you based on proximity.`,
+          notification_type: 'Repair',
+          is_read: false
+        }),
+        (supabase.from('notifications') as any).insert({
+          user_id: repairRequest.customer_id,
+          title: 'Technician Assigned',
+          message: `Technician ${bestTech.shop_name || 'Freelancer'} has been assigned to service your device.`,
+          notification_type: 'Repair',
+          is_read: false
+        })
+      ]);
+
+      console.log(`[Assignment Engine] Successfully auto-assigned technician ${bestTech.profile_id} to job ${repairRequest.id}`);
     } catch (err) {
-      console.error('[Assignment Engine] Auto dispatch technicians failed:', err);
+      console.error('[Assignment Engine] Auto dispatch technicians failed, trying fallback queue:', err);
+      try {
+        await supabase.rpc('process_dispatch_queue');
+      } catch (e) {
+        console.error('Database process_dispatch_queue fallback failed:', e);
+      }
     }
   },
 
   /**
-   * Automatically search for nearby eligible delivery partners, sort by nearest distance,
-   * and notify the nearest 5-10 delivery partners simultaneously.
+   * Provider-Independent Logistics Auto Dispatcher.
    */
   async autoDispatchDeliveryPartners(repairId: string): Promise<void> {
     try {
@@ -194,8 +244,9 @@ export const assignmentEngine = {
         .from('repair_requests') as any)
         .select(`
           *,
-          pickup_address:pickup_address_id(latitude, longitude),
-          technician:technician_id(id, profile_id)
+          pickup_address:pickup_address_id(*),
+          technician:technician_id(*),
+          customer:customer_id(*)
         `)
         .eq('id', repairId)
         .maybeSingle();
@@ -203,157 +254,64 @@ export const assignmentEngine = {
       if (repErr) throw repErr;
       if (!repair) throw new Error('Repair request not found.');
 
-      const customerLat = (repair as any).pickup_address?.latitude || 28.6139;
-      const customerLng = (repair as any).pickup_address?.longitude || 77.2090;
+      // Default dropoff coordinates
+      let techLat = 28.6139;
+      let techLng = 77.2090;
+      let techShopName = 'PCWyse Repair Lab';
 
-      // Query active, online, available and verified delivery partners
-      const { data: partners, error: partErr } = await (supabase
-        .from('delivery_partner_profiles') as any)
-        .select(`
-          id,
-          availability,
-          current_status,
-          latitude,
-          longitude,
-          profile:id(full_name, account_status, is_verified)
-        `)
-        .eq('availability', 'Online')
-        .eq('current_status', 'Available');
-
-      if (partErr) throw partErr;
-      if (!partners || partners.length === 0) {
-        console.warn('[Assignment Engine] No online available delivery partners found.');
-        return;
+      if (repair.technician) {
+        techLat = repair.technician.latitude || 28.6139;
+        techLng = repair.technician.longitude || 77.2090;
+        techShopName = repair.technician.shop_name || 'PCWyse Repair Lab';
       }
 
-      // Filter verified and complete profile partners
-      const eligiblePartners = partners.filter((p: any) => {
-        return (
-          p.profile &&
-          p.profile.is_verified === true &&
-          p.profile.account_status === 'Active' &&
-          p.latitude !== null &&
-          p.longitude !== null
-        );
-      });
-
-      if (eligiblePartners.length === 0) {
-        console.warn('[Assignment Engine] No verified active online delivery partners found.');
-        return;
-      }
-
-      // Calculate nearest distance to pickup
-      const scoredPartners = eligiblePartners
-        .map((p: any) => {
-          const distance = this.calculateDistance(
-            { lat: customerLat, lng: customerLng },
-            { lat: p.latitude, lng: p.longitude }
-          );
-          return { ...p, distance };
-        })
-        .sort((a: any, b: any) => a.distance - b.distance);
-
-      const nearestPartner = scoredPartners[0];
       const isReturnLeg = repair.repair_status === 'Ready for Delivery';
-      const repairNextStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
-      const assignmentNextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
 
-      // Atomic lock/claim update on repair_requests
-      const { data: updatedRepair, error: updateErr } = await (supabase
-        .from('repair_requests') as any)
-        .update({
-          delivery_partner_id: nearestPartner.id,
-          repair_status: repairNextStatus,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', repairId)
-        .is('delivery_partner_id', null)
-        .select()
-        .maybeSingle();
+      // Build LogisticsJobRequest
+      const jobRequest: any = {
+        repairId: repair.id,
+        pickupAddress: {
+          address_line: isReturnLeg ? techShopName : repair.pickup_address?.address_line || '',
+          landmark: isReturnLeg ? '' : repair.pickup_address?.landmark || '',
+          city: isReturnLeg ? '' : repair.pickup_address?.city || '',
+          state: isReturnLeg ? '' : repair.pickup_address?.state || '',
+          pincode: isReturnLeg ? '' : repair.pickup_address?.pincode || '',
+          latitude: isReturnLeg ? techLat : repair.pickup_address?.latitude || 28.6139,
+          longitude: isReturnLeg ? techLng : repair.pickup_address?.longitude || 77.2090
+        },
+        dropoffAddress: {
+          address_line: isReturnLeg ? repair.pickup_address?.address_line || '' : techShopName,
+          landmark: isReturnLeg ? repair.pickup_address?.landmark || '' : '',
+          city: isReturnLeg ? repair.pickup_address?.city || '' : '',
+          state: isReturnLeg ? repair.pickup_address?.state || '' : '',
+          pincode: isReturnLeg ? repair.pickup_address?.pincode || '' : '',
+          latitude: isReturnLeg ? repair.pickup_address?.latitude || 28.6139 : techLat,
+          longitude: isReturnLeg ? repair.pickup_address?.longitude || 77.2090 : techLng
+        },
+        priority: repair.priority_type || 'Normal',
+        brand: repair.brand,
+        model: repair.model,
+        customerId: repair.customer_id,
+        customerName: repair.customer?.full_name || 'Client',
+        customerPhone: repair.customer?.phone_number || '',
+        technicianId: repair.technician_id,
+        technicianShopName: techShopName
+      };
 
-      if (updateErr) throw updateErr;
-      if (!updatedRepair) {
-        console.warn('[Assignment Engine] Job already claimed or locked. Aborting dispatch.');
+      // Select the best provider from registry
+      const provider = await logisticsRegistry.selectBestProvider(jobRequest);
+
+      console.log(`[Logistics Engine] Dispatched job via provider: ${provider.name} (${provider.id})`);
+      const result = await provider.assignJob(jobRequest);
+
+      if (!result.success) {
+        console.warn(`[Logistics Engine] Provider ${provider.name} failed assignment:`, result.error);
         return;
       }
 
-      // Generate secure OTPs
-      const pickupOtpObj = otpEngine.generateOtp();
-      const deliveryOtpObj = otpEngine.generateOtp();
-      const hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
-      const hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
-
-      // Insert delivery_assignments record
-      const { error: insertErr } = await (supabase
-        .from('delivery_assignments') as any)
-        .insert({
-          repair_request_id: repairId,
-          delivery_partner_id: nearestPartner.id,
-          pickup_otp: hashedPickupOtp,
-          delivery_otp: hashedDeliveryOtp,
-          status: assignmentNextStatus,
-          otp_attempts: 0,
-          otp_locked: false,
-          otp_logs: [
-            {
-              event: 'generated',
-              timestamp: new Date().toISOString(),
-              pickup_expires_at: pickupOtpObj.expiresAt,
-              delivery_expires_at: deliveryOtpObj.expiresAt,
-            },
-          ],
-        });
-
-      if (insertErr) throw insertErr;
-
-      // Log status history transition
-      await (supabase
-        .from('repair_status_history') as any)
-        .insert({
-          repair_request_id: repairId,
-          status: assignmentNextStatus,
-          remarks: isReturnLeg
-            ? `Logistics returning leg initiated. Assigned automatically to nearest courier ${nearestPartner.profile.full_name}.`
-            : `Logistics pickup leg initiated. Assigned automatically to nearest courier ${nearestPartner.profile.full_name}.`,
-          changed_by: nearestPartner.id,
-        });
-
-      // Insert notifications for all parties
-      const notifications = [
-        // Courier
-        (supabase.from('notifications') as any).insert({
-          user_id: nearestPartner.id,
-          title: 'New Delivery Assigned',
-          message: `You have been automatically assigned to a new repair delivery. Brand: ${repair.brand}, Model: ${repair.model}.`,
-          notification_type: 'System',
-          is_read: false,
-        }),
-        // Customer
-        (supabase.from('notifications') as any).insert({
-          user_id: repair.customer_id,
-          title: 'Delivery Partner Assigned',
-          message: `Your courier is ${nearestPartner.profile.full_name}. Pickup Verification OTP code is: ${pickupOtpObj.code} (Expires in 10 minutes).`,
-          notification_type: 'System',
-          is_read: false,
-        }),
-      ];
-
-      if (repair.technician_id) {
-        notifications.push(
-          (supabase.from('notifications') as any).insert({
-            user_id: repair.technician.profile_id || repair.technician.id,
-            title: 'Delivery Courier Dispatched',
-            message: `Delivery partner ${nearestPartner.profile.full_name} is incoming to handle device logistics.`,
-            notification_type: 'System',
-            is_read: false,
-          })
-        );
-      }
-
-      await Promise.all(notifications);
-      console.log(`[Assignment Engine] Successfully assigned courier ${nearestPartner.profile.full_name} to repair ${repairId}`);
+      console.log(`[Logistics Engine] Successfully completed dispatch. Order tracking ID: ${result.trackingId}`);
     } catch (err) {
-      console.error('[Assignment Engine] Auto dispatch delivery partners failed:', err);
+      console.error('[Logistics Engine] Auto dispatch delivery partners failed:', err);
     }
   },
 
@@ -393,4 +351,5 @@ export const assignmentEngine = {
     }
   },
 };
+
 export default assignmentEngine;
