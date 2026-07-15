@@ -1,8 +1,5 @@
 BEGIN;
 
--- Enable Row Level Security on storage.objects if not already enabled
-ALTER TABLE storage.objects ENABLE ROW LEVEL SECURITY;
-
 -- Drop existing policies for technician-documents bucket to make it idempotent
 DROP POLICY IF EXISTS "Allow select objects in technician-documents" ON storage.objects;
 DROP POLICY IF EXISTS "Allow insert objects in technician-documents" ON storage.objects;
