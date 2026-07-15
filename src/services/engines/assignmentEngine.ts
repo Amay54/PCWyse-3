@@ -113,9 +113,16 @@ export const assignmentEngine = {
         .from('repair_requests') as any)
         .select('repair_status, technician_id')
         .eq('id', repairId)
-        .single();
+        .maybeSingle();
 
       if (selectError) throw selectError;
+
+      if (!data) {
+        return {
+          success: false,
+          error: 'Repair request not found.',
+        };
+      }
 
       if (data.technician_id || data.repair_status !== 'Submitted') {
         return {
@@ -190,9 +197,10 @@ export const assignmentEngine = {
           pickup_address:pickup_address_id(latitude, longitude)
         `)
         .eq('id', repairId)
-        .single();
+        .maybeSingle();
 
-      if (repErr || !repair) throw repErr || new Error('Repair request not found.');
+      if (repErr) throw repErr;
+      if (!repair) throw new Error('Repair request not found.');
 
       const customerLat = (repair as any).pickup_address?.latitude || 28.6139;
       const customerLng = (repair as any).pickup_address?.longitude || 77.2090;

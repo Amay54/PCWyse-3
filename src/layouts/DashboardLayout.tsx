@@ -31,10 +31,10 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
 
     if (role === 'customer') {
       return [
-        { label: 'My Repairs', path: '/customer', icon: defaultIcon },
+        { label: 'My Repairs', path: '/customer/dashboard', icon: defaultIcon },
         { label: 'Book a Repair', path: '/customer/book', icon: defaultIcon },
-        { label: 'Consultations', path: '/customer/consultations', icon: defaultIcon },
-        { label: 'My Addresses', path: '/customer/addresses', icon: defaultIcon },
+        { label: 'Consultations', path: '/customer/dashboard/consultations', icon: defaultIcon },
+        { label: 'My Addresses', path: '/customer/dashboard/addresses', icon: defaultIcon },
       ];
     }
     if (role === 'technician') {
@@ -85,7 +85,9 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
       </div>
       <nav className="flex-1 px-4 py-6 space-y-1">
         {navItems.map((item) => {
-          const isActive = location.pathname === item.path;
+          const isActive = item.path === '/customer/dashboard'
+            ? (location.pathname === '/customer/dashboard' || location.pathname === '/customer/dashboard/history')
+            : location.pathname === item.path;
           return (
             <Link
               key={item.label}

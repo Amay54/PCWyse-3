@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
 import React, { useState, useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import { toast } from '@/components/ui/Toast';
@@ -28,6 +28,7 @@ import { DashboardLayout } from '@/layouts/DashboardLayout';
 export const CustomerDashboard: React.FC = () => {
   const { user, profile } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const CustomerLiveTrackingMap: React.FC<{ repair: any }> = ({ repair }) => {
     const [courierLocation, setCourierLocation] = useState<{ lat: number; lng: number } | undefined>(undefined);
@@ -208,6 +209,19 @@ export const CustomerDashboard: React.FC = () => {
   
   // State variables
   const [activeTab, setActiveTab] = useState('active-repairs');
+
+  // Synchronize activeTab state with URL path
+  useEffect(() => {
+    if (location.pathname === '/customer/dashboard/consultations') {
+      setActiveTab('consultations');
+    } else if (location.pathname === '/customer/dashboard/addresses') {
+      setActiveTab('settings');
+    } else if (location.pathname === '/customer/dashboard/history') {
+      setActiveTab('history');
+    } else {
+      setActiveTab('active-repairs');
+    }
+  }, [location.pathname]);
   const [repairs, setRepairs] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [consultations, setConsultations] = useState<any[]>([]);
@@ -246,6 +260,8 @@ export const CustomerDashboard: React.FC = () => {
         .select('*')
         .eq('customer_id', user?.id)
         .eq('is_default', true)
+        .order('created_at', { ascending: false })
+        .limit(1)
         .maybeSingle();
 
       if (error) throw error;
@@ -609,7 +625,7 @@ export const CustomerDashboard: React.FC = () => {
         {/* Main Tabs */}
         <div className="flex border-b border-slate-200">
           <button
-            onClick={() => setActiveTab('active-repairs')}
+            onClick={() => navigate('/customer/dashboard')}
             className={`px-4 py-2.5 font-bold text-sm border-b-2 transition-all ${
               activeTab === 'active-repairs'
                 ? 'border-primary text-primary'
@@ -619,7 +635,7 @@ export const CustomerDashboard: React.FC = () => {
             Active Repairs ({activeRepairsList.length})
           </button>
           <button
-            onClick={() => setActiveTab('history')}
+            onClick={() => navigate('/customer/dashboard/history')}
             className={`px-4 py-2.5 font-bold text-sm border-b-2 transition-all ${
               activeTab === 'history'
                 ? 'border-primary text-primary'
@@ -629,7 +645,7 @@ export const CustomerDashboard: React.FC = () => {
             Repair History ({pastRepairsList.length})
           </button>
           <button
-            onClick={() => setActiveTab('consultations')}
+            onClick={() => navigate('/customer/dashboard/consultations')}
             className={`px-4 py-2.5 font-bold text-sm border-b-2 transition-all ${
               activeTab === 'consultations'
                 ? 'border-primary text-primary'
@@ -639,7 +655,7 @@ export const CustomerDashboard: React.FC = () => {
             Consultations ({consultations.length})
           </button>
           <button
-            onClick={() => setActiveTab('settings')}
+            onClick={() => navigate('/customer/dashboard/addresses')}
             className={`px-4 py-2.5 font-bold text-sm border-b-2 transition-all ${
               activeTab === 'settings'
                 ? 'border-primary text-primary'

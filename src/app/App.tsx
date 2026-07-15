@@ -367,6 +367,42 @@ export default function App() {
                 }
               />
               <Route
+                path="/customer/dashboard/consultations"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['customer']}>
+                      <RoleErrorBoundary>
+                        <CustomerDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
+                path="/customer/dashboard/addresses"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['customer']}>
+                      <RoleErrorBoundary>
+                        <CustomerDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
+                path="/customer/dashboard/history"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['customer']}>
+                      <RoleErrorBoundary>
+                        <CustomerDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
                 path="/customer/book"
                 element={
                   <AuthGuard>

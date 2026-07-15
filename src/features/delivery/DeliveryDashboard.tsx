@@ -342,7 +342,7 @@ export const DeliveryDashboard: React.FC = () => {
     try {
       // 1. Perform atomic update on repair_requests setting delivery_partner_id
       const isReturnLeg = job.repair_status === 'Returning';
-      const { error: updateErr } = await (supabase
+      const { data, error: updateErr } = await (supabase
         .from('repair_requests') as any)
         .update({
           delivery_partner_id: user?.id,
@@ -351,9 +351,9 @@ export const DeliveryDashboard: React.FC = () => {
         .eq('id', job.id)
         .is('delivery_partner_id', null)
         .select()
-        .single();
+        .maybeSingle();
 
-      if (updateErr) {
+      if (updateErr || !data) {
         toast.error('This delivery job has already been claimed by another partner.');
         fetchDeliveryAssignments();
         return;
