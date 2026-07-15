@@ -44,19 +44,13 @@ export const CustomerDashboard: React.FC = () => {
       lng: repair.technician.longitude || 77.3272,
     } : undefined;
 
-    const assignment = Array.isArray(repair.delivery_assignment) 
-      ? repair.delivery_assignment[0] 
-      : repair.delivery_assignment;
-
     useEffect(() => {
-      if (!assignment) return;
-
       // 1. Fetch latest coordinate to seed starting position
       const fetchLatestCoords = async () => {
         const { data } = await (supabase
           .from('delivery_tracking') as any)
           .select('latitude, longitude')
-          .eq('assignment_id', assignment.id)
+          .eq('repair_request_id', repair.id)
           .order('timestamp', { ascending: false })
           .limit(1);
 
@@ -66,16 +60,16 @@ export const CustomerDashboard: React.FC = () => {
       };
       fetchLatestCoords();
 
-      // 2. Subscribe to realtime tracking updates
+      // 2. Subscribe to realtime tracking updates by repair_request_id
       const channel = supabase
-        .channel(`customer-tracking-${assignment.id}`)
+        .channel(`customer-tracking-${repair.id}`)
         .on(
           'postgres_changes',
           {
             event: 'INSERT',
             schema: 'public',
             table: 'delivery_tracking',
-            filter: `assignment_id=eq.${assignment.id}`,
+            filter: `repair_request_id=eq.${repair.id}`,
           },
           (payload: any) => {
             if (payload.new && payload.new.latitude && payload.new.longitude) {
@@ -88,7 +82,7 @@ export const CustomerDashboard: React.FC = () => {
       return () => {
         supabase.removeChannel(channel);
       };
-    }, [assignment?.id]);
+    }, [repair.id]);
 
     // Compute distance remaining dynamically when courierLocation updates
     useEffect(() => {
@@ -113,8 +107,12 @@ export const CustomerDashboard: React.FC = () => {
         {courierLocation && distanceRemaining !== null && (
           <div className="bg-slate-50 border rounded-lg p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 shadow-sm animate-fade-in">
             <div>
-              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">Courier Status</p>
-              <p className="text-primary font-black">Live Tracking Active</p>
+              <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">
+                {repair.service_flow === 'OnsiteRepair' ? 'Technician Status' : 'Courier Status'}
+              </p>
+              <p className="text-primary font-black">
+                {repair.service_flow === 'OnsiteRepair' ? 'Onsite Transit Active' : 'Courier Transit Active'}
+              </p>
             </div>
             <div className="text-right">
               <p className="text-slate-800 font-black">{distanceRemaining.toFixed(2)} KM Remaining</p>
@@ -127,56 +125,92 @@ export const CustomerDashboard: React.FC = () => {
   };
 
   const renderTrackingTimelineSteps = (repair: any) => {
-    const steps = [
-      { key: 'Booked', label: 'Booked' },
-      { key: 'Technician Assigned', label: 'Tech' },
-      { key: 'Courier Assigned', label: 'Courier' },
-      { key: 'Picked Up', label: 'Picked' },
-      { key: 'Reached Technician', label: 'Hub' },
-      { key: 'Diagnosis', label: 'Diagnose' },
-      { key: 'Repair Started', label: 'Repair' },
-      { key: 'Repair Completed', label: 'Done' },
-      { key: 'Out For Delivery', label: 'Out' },
-      { key: 'Delivered', label: 'Delivered' }
-    ];
+    const steps = repair.service_flow === 'OnsiteRepair'
+      ? [
+          { key: 'Booked', label: 'Booked' },
+          { key: 'Technician Assigned', label: 'Tech' },
+          { key: 'Travelling', label: 'En Route' },
+          { key: 'Arrived', label: 'Arrived' },
+          { key: 'Diagnosis', label: 'Diagnose' },
+          { key: 'Repairing', label: 'Repair' },
+          { key: 'Completed', label: 'Done' }
+        ]
+      : [
+          { key: 'Booked', label: 'Booked' },
+          { key: 'Technician Assigned', label: 'Tech' },
+          { key: 'Courier Assigned', label: 'Courier' },
+          { key: 'Picked Up', label: 'Picked' },
+          { key: 'Reached Technician', label: 'Hub' },
+          { key: 'Diagnosis', label: 'Diagnose' },
+          { key: 'Repair Started', label: 'Repair' },
+          { key: 'Repair Completed', label: 'Done' },
+          { key: 'Out For Delivery', label: 'Out' },
+          { key: 'Delivered', label: 'Delivered' }
+        ];
 
     let currentIdx = 0;
-    if (repair.repair_status === 'Submitted') {
-      currentIdx = 0;
-    } else if (repair.repair_status === 'Accepted') {
-      currentIdx = 1;
-    } else if (repair.repair_status === 'Pickup Assigned') {
-      currentIdx = 2;
-    } else if (repair.repair_status === 'Laptop Picked') {
-      currentIdx = 3;
-    } else if (repair.repair_status === 'Diagnosis') {
-      currentIdx = 5;
-    } else if (repair.repair_status === 'Repairing') {
-      currentIdx = 6;
-    } else if (repair.repair_status === 'Testing') {
-      currentIdx = 7;
-    } else if (repair.repair_status === 'Returning') {
-      currentIdx = 8;
-    } else if (repair.repair_status === 'Completed' || repair.repair_status === 'Delivered') {
-      currentIdx = 9;
-    }
+    const historyList = repair.history || [];
+    const hasTravelling = historyList.some((h: any) => h.status === 'Travelling');
+    const hasReached = historyList.some((h: any) => h.status === 'Reached');
 
-    const assignment = Array.isArray(repair.delivery_assignment) 
-      ? repair.delivery_assignment[0] 
-      : repair.delivery_assignment;
+    if (repair.service_flow === 'OnsiteRepair') {
+      if (repair.repair_status === 'Submitted') {
+        currentIdx = 0;
+      } else if (repair.repair_status === 'Accepted') {
+        if (hasReached) {
+          currentIdx = 3;
+        } else if (hasTravelling) {
+          currentIdx = 2;
+        } else {
+          currentIdx = 1;
+        }
+      } else if (repair.repair_status === 'Diagnosis') {
+        currentIdx = 4;
+      } else if (repair.repair_status === 'Repairing') {
+        currentIdx = 5;
+      } else if (repair.repair_status === 'Testing') {
+        currentIdx = 5;
+      } else if (repair.repair_status === 'Completed' || repair.repair_status === 'Delivered') {
+        currentIdx = 6;
+      }
+    } else {
+      if (repair.repair_status === 'Submitted') {
+        currentIdx = 0;
+      } else if (repair.repair_status === 'Accepted') {
+        currentIdx = 1;
+      } else if (repair.repair_status === 'Pickup Assigned') {
+        currentIdx = 2;
+      } else if (repair.repair_status === 'Laptop Picked') {
+        currentIdx = 3;
+      } else if (repair.repair_status === 'Diagnosis') {
+        currentIdx = 5;
+      } else if (repair.repair_status === 'Repairing') {
+        currentIdx = 6;
+      } else if (repair.repair_status === 'Testing') {
+        currentIdx = 7;
+      } else if (repair.repair_status === 'Returning') {
+        currentIdx = 8;
+      } else if (repair.repair_status === 'Completed' || repair.repair_status === 'Delivered') {
+        currentIdx = 9;
+      }
 
-    if (assignment) {
-      const dStatus = assignment.status;
-      if (dStatus === 'Assigned') {
-        currentIdx = Math.max(currentIdx, 2);
-      } else if (dStatus === 'Picked') {
-        currentIdx = Math.max(currentIdx, 3);
-      } else if (dStatus === 'Delivered to Technician') {
-        currentIdx = Math.max(currentIdx, 4);
-      } else if (dStatus === 'Picked from Technician') {
-        currentIdx = Math.max(currentIdx, 8);
-      } else if (dStatus === 'Delivered to Customer' || dStatus === 'Completed') {
-        currentIdx = Math.max(currentIdx, 9);
+      const assignment = Array.isArray(repair.delivery_assignment) 
+        ? repair.delivery_assignment[0] 
+        : repair.delivery_assignment;
+
+      if (assignment) {
+        const dStatus = assignment.status;
+        if (dStatus === 'Assigned') {
+          currentIdx = Math.max(currentIdx, 2);
+        } else if (dStatus === 'Picked') {
+          currentIdx = Math.max(currentIdx, 3);
+        } else if (dStatus === 'Delivered to Technician') {
+          currentIdx = Math.max(currentIdx, 4);
+        } else if (dStatus === 'Picked from Technician') {
+          currentIdx = Math.max(currentIdx, 8);
+        } else if (dStatus === 'Delivered to Customer' || dStatus === 'Completed') {
+          currentIdx = Math.max(currentIdx, 9);
+        }
       }
     }
 
@@ -281,10 +315,25 @@ export const CustomerDashboard: React.FC = () => {
         .from('repair_requests') as any)
         .select(`
           *,
-          technician:technician_id(id, shop_name, latitude, longitude),
-          delivery:delivery_partner_id(id, full_name, phone_number),
+          technician:technician_id(
+            id,
+            shop_name,
+            latitude,
+            longitude,
+            experience_years,
+            average_rating,
+            availability_status,
+            profile:profile_id(full_name, phone_number)
+          ),
+          delivery:delivery_partner_id(
+            id,
+            full_name,
+            phone_number,
+            courier_profile:delivery_partner_profiles(vehicle_type, rating)
+          ),
           pickup_address:pickup_address_id(*),
-          delivery_assignment:delivery_assignments(*)
+          delivery_assignment:delivery_assignments(*),
+          history:repair_status_history(*)
         `)
         .eq('customer_id', user?.id)
         .order('created_at', { ascending: false });
@@ -708,26 +757,63 @@ export const CustomerDashboard: React.FC = () => {
                           </div>
 
                           {/* Staff Assignment details */}
-                          <div className="grid grid-cols-2 gap-4 border-t pt-4 mb-4 text-xs">
+                          <div className="grid grid-cols-2 gap-4 border-t pt-4 mb-4 text-xs border-slate-100">
                             <div>
-                              <p className="text-slate-400 font-semibold mb-1">Technician Shop</p>
+                              <p className="text-slate-400 font-bold mb-1 uppercase tracking-wider text-[10px]">Technician Details</p>
                               {repair.technician ? (
-                                <div>
-                                  <p className="font-bold text-slate-700">{repair.technician.shop_name || 'Assigned Tech'}</p>
+                                <div className="space-y-1 bg-white p-2.5 rounded-lg border border-slate-150 shadow-sm">
+                                  <p className="font-extrabold text-slate-800">{repair.technician.profile?.full_name || 'Service Technician'}</p>
+                                  <p className="text-slate-500 font-medium">{repair.technician.shop_name || 'Freelancer'}</p>
+                                  <div className="flex flex-wrap items-center gap-x-2 text-[10px] text-slate-450 mt-1 pt-1 border-t border-slate-50">
+                                    <span>⭐ {repair.technician.average_rating || '5.00'}</span>
+                                    <span>•</span>
+                                    <span>{repair.technician.experience_years || '5'}+ Yrs Exp</span>
+                                  </div>
+                                  <div className="text-[10px] text-primary font-bold mt-1">
+                                    Distance: {(() => {
+                                      const techDistance = deliveryRouteEngine.calculateDistance(
+                                        { lat: repair.pickup_address?.latitude || 28.6139, lng: repair.pickup_address?.longitude || 77.2090 },
+                                        { lat: repair.technician.latitude, lng: repair.technician.longitude }
+                                      );
+                                      const techEta = deliveryRouteEngine.calculateETA(techDistance);
+                                      return `${techDistance} KM (Est. ${techEta} mins)`;
+                                    })()}
+                                  </div>
                                 </div>
                               ) : (
-                                <p className="text-slate-400 italic">Assigning staff...</p>
+                                <div className="flex items-center gap-2 text-slate-400 italic font-semibold p-2 bg-slate-50 border rounded-lg">
+                                  <span className="w-2 h-2 rounded-full bg-primary animate-ping" />
+                                  <span>Assigning technician...</span>
+                                </div>
                               )}
                             </div>
                             <div>
-                              <p className="text-slate-400 font-semibold mb-1">Delivery Dispatch</p>
-                              {repair.delivery ? (
-                                <div>
-                                  <p className="font-bold text-slate-700">{repair.delivery.full_name}</p>
-                                  <p className="text-slate-500">{repair.delivery.phone_number}</p>
+                              <p className="text-slate-400 font-bold mb-1 uppercase tracking-wider text-[10px]">Delivery Courier</p>
+                              {repair.service_flow === 'OnsiteRepair' ? (
+                                <div className="bg-emerald-50/50 border border-emerald-100 p-2.5 rounded-lg text-emerald-700 font-bold text-[10px]">
+                                  🚗 Delivery Not Required (Onsite Repair Flow Selected)
                                 </div>
+                              ) : repair.service_flow === 'PickupRequired' ? (
+                                repair.delivery ? (
+                                  <div className="space-y-1 bg-white p-2.5 rounded-lg border border-slate-150 shadow-sm">
+                                    <p className="font-extrabold text-slate-800">{repair.delivery.full_name}</p>
+                                    <p className="text-slate-500 font-semibold">{repair.delivery.phone_number}</p>
+                                    <div className="flex items-center gap-x-2 text-[10px] text-slate-450 mt-1 pt-1 border-t border-slate-50">
+                                      <span>⭐ {repair.delivery.courier_profile?.rating || '5.00'}</span>
+                                      <span>•</span>
+                                      <span className="capitalize">{repair.delivery.courier_profile?.vehicle_type || 'Motorcycle'}</span>
+                                    </div>
+                                  </div>
+                                ) : repair.delivery_assignment_status === 'Searching' ? (
+                                  <div className="flex items-center gap-2 text-primary italic font-semibold p-2 bg-primary/5 border border-primary/10 rounded-lg animate-pulse">
+                                    <span className="w-2 h-2 rounded-full bg-primary animate-ping" />
+                                    <span>Searching nearby courier...</span>
+                                  </div>
+                                ) : (
+                                  <p className="text-slate-400 italic p-2 bg-slate-50 border rounded-lg font-semibold">Awaiting courier dispatch...</p>
+                                )
                               ) : (
-                                <p className="text-slate-400 italic">Assigning partner...</p>
+                                <p className="text-slate-400 italic p-2 bg-slate-50 border rounded-lg font-semibold">Awaiting service flow decision...</p>
                               )}
                             </div>
                           </div>

@@ -9,11 +9,13 @@ export interface Coordinate {
 export interface SmartTechnicianParams {
   customerLocation: Coordinate;
   repairCategory: string;
+  maxDistanceKm?: number;
 }
 
 export interface SmartDeliveryParams {
   sourceLocation: Coordinate; // Technician shop or pickup
   targetLocation: Coordinate; // Customer
+  maxDistanceKm?: number;
 }
 
 export const geoService = {
@@ -63,6 +65,7 @@ export const geoService = {
 
       const customerLat = params.customerLocation.lat;
       const customerLng = params.customerLocation.lng;
+      const searchRadius = params.maxDistanceKm || 10.0;
 
       // 2. Filter using smart parameters: skills, KYC, and operating radius
       const eligible = technicians.filter((tech: any) => {
@@ -78,13 +81,14 @@ export const geoService = {
         
         if (!hasSkill || !isProfileActive || !hasGeo) return false;
 
-        // Radius constraint check
-        const radius = tech.service_radius || 10.0; // default 10km
-        return this.isWithinRadius(
+        const distance = this.calculateDistance(
           { lat: customerLat, lng: customerLng },
-          { lat: tech.latitude, lng: tech.longitude },
-          radius
+          { lat: tech.latitude, lng: tech.longitude }
         );
+
+        // Must be within BOTH technician's operating radius and current search radius
+        const techRadius = tech.service_radius || 10.0;
+        return distance <= techRadius && distance <= searchRadius;
       });
 
       // 3. Compute distances and map scores
@@ -94,29 +98,32 @@ export const geoService = {
           { lat: tech.latitude, lng: tech.longitude }
         );
         
-        // Load metric counts: workload (active jobs count), rating, etc.
         const workload = tech.active_jobs_count || 0;
-        const rating = tech.rating || 4.0;
-        const speed = tech.avg_response_minutes || 60; // in minutes
+        const rating = Number(tech.average_rating) || Number(tech.rating) || 4.0;
+        const speed = tech.avg_response_minutes || 60;
+        const exp = tech.experience_years || 0;
         
         return {
           ...tech,
           distance,
           workload,
           rating,
-          speed
+          speed,
+          exp
         };
       });
 
-      // 4. Sort using priority rank rules:
+      // 4. Sort using weighted assignment priority rules:
       //  - Shortest Distance (1st priority)
       //  - Lowest Workload (2nd priority)
       //  - Highest Rating (3rd priority)
-      //  - Fastest Response Time (4th priority)
+      //  - Experience (4th priority)
+      //  - Response Speed (5th priority)
       scoredTechs.sort((a: any, b: any) => {
         if (Math.abs(a.distance - b.distance) > 0.1) return a.distance - b.distance;
         if (a.workload !== b.workload) return a.workload - b.workload;
         if (b.rating !== a.rating) return b.rating - a.rating;
+        if (b.exp !== a.exp) return b.exp - a.exp;
         return a.speed - b.speed;
       });
 
@@ -144,6 +151,8 @@ export const geoService = {
       if (error) throw error;
       if (!partners) return [];
 
+      const searchRadius = params.maxDistanceKm || 10.0;
+
       // Filter verified and geographically active couriers
       const eligible = partners.filter((p: any) => {
         const isVerified =
@@ -154,13 +163,14 @@ export const geoService = {
         const hasGeo = p.latitude !== null && p.longitude !== null;
         if (!isVerified || !hasGeo) return false;
 
-        // Radius check from source location
-        const radius = p.operating_radius || 10.0;
-        return this.isWithinRadius(
+        const distance = this.calculateDistance(
           params.sourceLocation,
-          { lat: p.latitude, lng: p.longitude },
-          radius
+          { lat: p.latitude, lng: p.longitude }
         );
+
+        // Must be within BOTH operating radius and search radius
+        const pRadius = p.operating_radius || 10.0;
+        return distance <= pRadius && distance <= searchRadius;
       });
 
       // Map distances from partner to pickup source location

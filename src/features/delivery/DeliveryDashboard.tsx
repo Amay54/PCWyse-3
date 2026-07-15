@@ -13,6 +13,7 @@ import { Map } from '@/components/ui/Map';
 import { otpEngine } from '@/services/engines/otpEngine';
 import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
 import { trackingEngine } from '@/services/engines/trackingEngine';
+import { assignmentEngine } from '@/services/engines/assignmentEngine';
 import { DeliveryProfile } from './DeliveryProfile';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
@@ -28,6 +29,7 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   'DeliveredToTechnician': ['WaitingForRepair'],
   'WaitingForRepair': ['CollectFromTechnician'],
   'CollectFromTechnician': ['TravellingToCustomer'],
+  'TravellingToCustomerForDelivery': ['ReachedCustomerForDelivery'],
   'ReachedCustomerForDelivery': ['DeliveryOTPVerified'],
   'DeliveryOTPVerified': ['Delivered'],
   'Delivered': ['Completed'],
@@ -55,7 +57,6 @@ export const DeliveryDashboard: React.FC = () => {
   const [isVerifying, setIsVerifying] = useState(false);
 
   // Profile status check
-  const [deliveryProfile, setDeliveryProfile] = useState<any | null>(null);
   const [gpsPermissionDenied, setGpsPermissionDenied] = useState(false);
   const [gpsLost, setGpsLost] = useState(false);
 
@@ -81,7 +82,6 @@ export const DeliveryDashboard: React.FC = () => {
         .maybeSingle();
 
       if (error) throw error;
-      setDeliveryProfile(data || null);
 
       if (data && data.latitude && data.longitude) {
         setCourierLocation({ lat: data.latitude, lng: data.longitude });
@@ -123,22 +123,38 @@ export const DeliveryDashboard: React.FC = () => {
       setActiveJobs(active);
       setCompletedJobs(completed);
 
-      // Query available delivery jobs (Technician assigned, Delivery partner not assigned)
-      const { data: availData, error: availErr } = await (supabase
-        .from('repair_requests') as any)
+      // Query available delivery jobs from active offers
+      const { data: offersData, error: offersErr } = await (supabase
+        .from('delivery_offers') as any)
         .select(`
           *,
-          pickup_address:pickup_address_id(*),
-          customer:customer_id(full_name, phone_number),
-          technician:technician_id(shop_name, shop_address, latitude, longitude, profile:profile_id(phone_number))
+          repair:repair_request_id(
+            *,
+            pickup_address:pickup_address_id(*),
+            customer:customer_id(full_name, phone_number),
+            technician:technician_id(shop_name, shop_address, latitude, longitude, profile:profile_id(phone_number))
+          )
         `)
-        .is('delivery_partner_id', null)
-        .not('technician_id', 'is', null)
-        .in('repair_status', ['Accepted', 'Ready for Delivery', 'Returning'])
+        .eq('delivery_partner_id', user.id)
+        .eq('status', 'Pending')
+        .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false });
 
-      if (availErr) throw availErr;
-      setAvailableJobs(availData || []);
+      if (offersErr) throw offersErr;
+
+      const activeOffers = (offersData || [])
+        .map((off: any) => {
+          if (!off.repair) return null;
+          return {
+            ...off.repair,
+            offer_id: off.id,
+            expires_at: off.expires_at,
+            secondsLeft: Math.max(0, Math.floor((new Date(off.expires_at).getTime() - Date.now()) / 1000))
+          };
+        })
+        .filter((r: any) => r !== null && r.secondsLeft > 0);
+
+      setAvailableJobs(activeOffers);
 
       // Default active selected job
       if (active.length > 0) {
@@ -335,6 +351,23 @@ export const DeliveryDashboard: React.FC = () => {
     };
   }, [user]);
 
+  // Real-time dispatch offer countdown tick & escalation watcher
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setAvailableJobs((prev) => {
+        return prev
+          .map((job) => {
+            const secs = Math.max(0, Math.floor((new Date(job.expires_at).getTime() - Date.now()) / 1000));
+            return { ...job, secondsLeft: secs };
+          })
+          .filter((job) => job.secondsLeft > 0);
+      });
+      assignmentEngine.checkAndEscalateOffers();
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, []);
+
   // Stop tracking on complete or unmount
   useEffect(() => {
     if (selectedJob && ['Completed', 'Cancelled', 'Rejected'].includes(selectedJob.status)) {
@@ -471,85 +504,115 @@ export const DeliveryDashboard: React.FC = () => {
 
   const handleClaimJob = async (job: any) => {
     if (!user) return;
-    if (!deliveryProfile || !profile?.is_verified) {
+    if (!profile?.is_verified) {
       toast.warning('Operating Profile and KYC approvals must be verified before claiming jobs.');
       return;
     }
 
     try {
-      const isReturnLeg = job.repair_status === 'Ready for Delivery';
-      const repairNextStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
-      const assignmentNextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
+      if (job.offer_id) {
+        const res = await assignmentEngine.claimDeliveryOffer(job.offer_id);
+        if (!res.success) {
+          toast.error(res.error || 'Logistics job claim failed.');
+          fetchDeliveryAssignments();
+          return;
+        }
+      } else {
+        const isReturnLeg = job.repair_status === 'Ready for Delivery';
+        const repairNextStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
+        const assignmentNextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
 
-      // Atomic lock setting delivery partner id
-      const { data: updatedRepair, error: updateErr } = await (supabase
-        .from('repair_requests') as any)
-        .update({
-          delivery_partner_id: user.id,
-          repair_status: repairNextStatus,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', job.id)
-        .is('delivery_partner_id', null)
-        .select()
-        .maybeSingle();
+        // Atomic lock setting delivery partner id
+        const { data: updatedRepair, error: updateErr } = await (supabase
+          .from('repair_requests') as any)
+          .update({
+            delivery_partner_id: user.id,
+            repair_status: repairNextStatus,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', job.id)
+          .is('delivery_partner_id', null)
+          .select()
+          .maybeSingle();
 
-      if (updateErr) throw updateErr;
-      if (!updatedRepair) {
-        toast.error('This logistics job was already claimed by another driver.');
-        fetchDeliveryAssignments();
-        return;
-      }
+        if (updateErr) throw updateErr;
+        if (!updatedRepair) {
+          toast.error('This logistics job was already claimed by another driver.');
+          fetchDeliveryAssignments();
+          return;
+        }
 
-      // Generate OTPs and HASH them using SubtleCrypto
-      const pickupOtpObj = otpEngine.generateOtp();
-      const deliveryOtpObj = otpEngine.generateOtp();
-      const hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
-      const hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
+        // Generate OTPs and HASH them using SubtleCrypto
+        const pickupOtpObj = otpEngine.generateOtp();
+        const deliveryOtpObj = otpEngine.generateOtp();
+        const hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
+        const hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
 
-      // Insert delivery assignment
-      const { error: insertErr } = await (supabase
-        .from('delivery_assignments') as any)
-        .insert({
+        // Insert delivery assignment
+        const { error: insertErr } = await (supabase
+          .from('delivery_assignments') as any)
+          .insert({
+            repair_request_id: job.id,
+            delivery_partner_id: user.id,
+            pickup_otp: hashedPickupOtp,
+            delivery_otp: hashedDeliveryOtp,
+            status: assignmentNextStatus,
+            otp_attempts: 0,
+            otp_locked: false,
+            otp_logs: [{
+              event: 'generated',
+              timestamp: new Date().toISOString(),
+              pickup_expires_at: pickupOtpObj.expiresAt,
+              delivery_expires_at: deliveryOtpObj.expiresAt
+            }]
+          });
+
+        if (insertErr) throw insertErr;
+
+        // History log
+        await (supabase.from('repair_status_history') as any).insert({
           repair_request_id: job.id,
-          delivery_partner_id: user.id,
-          pickup_otp: hashedPickupOtp,
-          delivery_otp: hashedDeliveryOtp,
           status: assignmentNextStatus,
-          otp_attempts: 0,
-          otp_locked: false,
-          otp_logs: [{
-            event: 'generated',
-            timestamp: new Date().toISOString(),
-            pickup_expires_at: pickupOtpObj.expiresAt,
-            delivery_expires_at: deliveryOtpObj.expiresAt
-          }]
+          remarks: `Logistics offer claimed by delivery partner ${profile.full_name}.`,
+          changed_by: user.id
         });
 
-      if (insertErr) throw insertErr;
-
-      // History log
-      await (supabase.from('repair_status_history') as any).insert({
-        repair_request_id: job.id,
-        status: assignmentNextStatus,
-        remarks: `Logistics offer claimed by delivery partner ${profile.full_name}.`,
-        changed_by: user.id
-      });
-
-      // Notification
-      await (supabase.from('notifications') as any).insert({
-        user_id: job.customer_id,
-        title: 'Courier Claimed Order',
-        message: `Logistics courier ${profile.full_name} is arriving to handle device transfer. OTP code is: ${pickupOtpObj.code}`,
-        notification_type: 'System',
-        is_read: false
-      });
+        // Notification
+        await (supabase.from('notifications') as any).insert({
+          user_id: job.customer_id,
+          title: 'Courier Claimed Order',
+          message: `Logistics courier ${profile.full_name} is arriving to handle device transfer. OTP code is: ${pickupOtpObj.code}`,
+          notification_type: 'System',
+          is_read: false
+        });
+      }
 
       toast.success('Logistics offer claimed successfully!');
       fetchDeliveryAssignments();
       navigate('/delivery/dashboard/sheet');
     } catch (err: any) {
       toast.error(err.message || 'Logistics job claim failed.');
+    }
+  };
+
+  const handleRejectJob = async (job: any) => {
+    if (!user) return;
+    try {
+      if (job.offer_id) {
+        await (supabase
+          .from('delivery_offers') as any)
+          .update({
+            status: 'Rejected',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', job.offer_id);
+
+        await assignmentEngine.dispatchNextDeliveryOffer(job.id);
+      }
+      toast.success('Logistics job offer rejected.');
+      fetchDeliveryAssignments();
+    } catch (err: any) {
+      console.error('Reject delivery job failed:', err);
     }
   };
 
@@ -796,14 +859,24 @@ export const DeliveryDashboard: React.FC = () => {
                           <span>Est. Transit: <strong>{eta} Mins</strong></span>
                         </div>
                       </div>
-                      <div className="pt-2 border-t flex justify-between items-center">
+                      <div className="pt-2 border-t flex justify-between items-center text-xs">
                         <div>
                           <p className="text-[9px] font-bold text-slate-400 uppercase">Payout Split</p>
                           <p className="font-black text-success text-sm">$15.00 + Bonus</p>
+                          {job.secondsLeft !== undefined && (
+                            <p className="text-[10px] text-rose-550 font-bold animate-pulse mt-0.5">
+                              Auto-rejects in {job.secondsLeft}s
+                            </p>
+                          )}
                         </div>
-                        <Button size="sm" onClick={() => handleClaimJob(job)}>
-                          Claim Delivery
-                        </Button>
+                        <div className="flex gap-2">
+                          <Button size="sm" variant="outline" onClick={() => handleRejectJob(job)}>
+                            Reject
+                          </Button>
+                          <Button size="sm" onClick={() => handleClaimJob(job)}>
+                            Claim Delivery
+                          </Button>
+                        </div>
                       </div>
                     </Card>
                   );

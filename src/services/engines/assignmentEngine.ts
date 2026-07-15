@@ -2,6 +2,7 @@
 import { supabase } from '@/lib/supabase';
 import { geoService } from './geoService';
 import { logisticsRegistry } from '../providers/logisticsRegistry';
+import { otpEngine } from './otpEngine';
 
 export interface Coordinate {
   lat: number;
@@ -48,40 +49,29 @@ export const assignmentEngine = {
   },
 
   /**
-   * Workload balancer finding the most eligible technician based on location proximity and queue load.
+   * Estimates travel transit times based on distance km.
    */
-  findOptimalTechnician(
-    customerLoc: Coordinate,
-    brand: string,
-    issueCategory: string,
-    technicians: TechnicianProfile[],
-    maxDistanceKm: number = 20
-  ): TechnicianProfile | null {
-    const eligibleTechs = technicians.filter((tech) =>
-      this.isEligible(tech, brand, issueCategory)
-    );
-
-    if (eligibleTechs.length === 0) return null;
-
-    let bestTech: TechnicianProfile | null = null;
-    let lowestScore = Infinity;
-
-    for (const tech of eligibleTechs) {
-      const dist = this.calculateDistance(customerLoc, tech.location);
-      if (dist > maxDistanceKm) continue;
-
-      const score = dist + tech.activeJobsCount * 5;
-      if (score < lowestScore) {
-        lowestScore = score;
-        bestTech = tech;
-      }
-    }
-
-    return bestTech;
+  estimateTravelTime(distanceKm: number): string {
+    const mins = geoService.estimateETAMinutes(distanceKm);
+    if (mins < 60) return `${mins} Mins`;
+    const hrs = Math.floor(mins / 60);
+    const remainingMins = mins % 60;
+    return `${hrs} Hr ${remainingMins} Mins`;
   },
 
   /**
-   * Optimistic job lock preventing concurrency race conditions on request assignments.
+   * Helper checks if technician is qualified for specific repair categories.
+   */
+  checkEligibility(techProfile: any, _category: string): { eligible: boolean; reason?: string } {
+    void _category;
+    if (techProfile.availability_status === 'Offline') {
+      return { eligible: false, reason: 'Technician is offline.' };
+    }
+    return { eligible: true };
+  },
+
+  /**
+   * Lock and atomically bind a technician to a repair request.
    */
   async lockAndAssignJob(
     repairId: string,
@@ -115,6 +105,7 @@ export const assignmentEngine = {
         .update({
           technician_id: technicianId,
           repair_status: 'Accepted',
+          assignment_status: 'Accepted',
           updated_at: new Date().toISOString(),
         })
         .eq('id', repairId)
@@ -130,108 +121,255 @@ export const assignmentEngine = {
   },
 
   /**
-   * Helper checks if technician is qualified for specific repair categories.
+   * Claim and atomically bind a technician offer to a repair request.
    */
-  checkEligibility(techProfile: any, _category: string): { eligible: boolean; reason?: string } {
-    void _category;
-    if (techProfile.availability_status === 'Offline') {
-      return { eligible: false, reason: 'Technician is offline.' };
-    }
-    return { eligible: true };
-  },
-
-  /**
-   * Estimates travel transit times based on distance km.
-   */
-  estimateTravelTime(distanceKm: number): string {
-    const mins = geoService.estimateETAMinutes(distanceKm);
-    if (mins < 60) return `${mins} Mins`;
-    const hrs = Math.floor(mins / 60);
-    const remainingMins = mins % 60;
-    return `${hrs} Hr ${remainingMins} Mins`;
-  },
-
-  /**
-   * Smart Technician Auto Assignment based on Proximity and work metrics.
-   */
-  async autoDispatchTechnicians(repairRequest: any, addressId: string): Promise<void> {
+  async claimTechnicianOffer(offerId: string): Promise<{ success: boolean; error?: string }> {
     try {
-      console.log('[Assignment Engine] Smart location auto-dispatching technician for request:', repairRequest?.id);
-
-      // 1. Fetch customer address coordinates
-      const { data: address, error: addrErr } = await (supabase
-        .from('customer_addresses') as any)
+      // 1. Fetch offer details
+      const { data: offer, error: offErr } = await (supabase
+        .from('technician_offers') as any)
         .select('*')
-        .eq('id', addressId)
+        .eq('id', offerId)
         .maybeSingle();
 
-      if (addrErr || !address) {
-        console.warn('[Assignment Engine] Address coordinates not found. Falling back to scheduler queue.');
-        await supabase.rpc('process_dispatch_queue');
-        return;
+      if (offErr || !offer) throw new Error('Offer not found.');
+      if (offer.status !== 'Pending') throw new Error('Offer is no longer active.');
+
+      // 2. Query technician details to log profile
+      const { data: tech } = await (supabase
+        .from('technician_profiles') as any)
+        .select('*, profile:profile_id(full_name)')
+        .eq('id', offer.technician_id)
+        .maybeSingle();
+
+      const techName = tech?.profile?.full_name || 'Technician';
+
+      // 3. Perform atomic assignment update on repair_requests
+      const { data: repair, error: updateError } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          technician_id: offer.technician_id,
+          repair_status: 'Accepted',
+          assignment_status: 'Accepted',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', offer.repair_request_id)
+        .is('technician_id', null)
+        .select()
+        .maybeSingle();
+
+      if (updateError) throw updateError;
+      if (!repair) {
+        throw new Error('Repair request already claimed by another technician.');
       }
 
-      const custLat = address.latitude || 28.6139;
-      const custLng = address.longitude || 77.2090;
+      // 4. Mark offer as accepted
+      await (supabase
+        .from('technician_offers') as any)
+        .update({
+          status: 'Accepted',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', offerId);
 
-      // 2. Perform location-based ranking search
-      const rankedTechs = await geoService.searchNearestEligibleTechnicians({
-        customerLocation: { lat: custLat, lng: custLng },
-        repairCategory: repairRequest.brand
-      });
+      // 5. Mark all other pending offers for this repair request as expired
+      await (supabase
+        .from('technician_offers') as any)
+        .update({
+          status: 'Expired',
+          updated_at: new Date().toISOString()
+        })
+        .eq('repair_request_id', offer.repair_request_id)
+        .eq('status', 'Pending')
+        .neq('id', offerId);
 
-      if (rankedTechs.length === 0) {
-        console.warn('[Assignment Engine] No nearest eligible technicians found inside operating radius. Enqueuing offer.');
-        await supabase.rpc('process_dispatch_queue');
-        return;
-      }
-
-      const bestTech = rankedTechs[0];
-
-      // 3. Atomically assign the highest ranked technician
-      const lockRes = await this.lockAndAssignJob(repairRequest.id, bestTech.id);
-      if (!lockRes.success) {
-        console.warn('[Assignment Engine] Failed to lock job for nearest tech. Trying database fallback queue.');
-        await supabase.rpc('process_dispatch_queue');
-        return;
-      }
-
-      // 4. Create timeline history logs
+      // 6. Create timeline history logs
       await (supabase
         .from('repair_status_history') as any)
         .insert({
-          repair_request_id: repairRequest.id,
+          repair_request_id: offer.repair_request_id,
           status: 'Accepted',
-          changed_by: bestTech.profile_id,
-          remarks: `Job automatically assigned to nearest technician ${bestTech.shop_name || 'Freelancer'} (Distance: ${bestTech.distance.toFixed(1)} KM).`
+          changed_by: offer.technician_id,
+          remarks: `Job accepted by technician ${techName}. Status updated to Accepted.`
         });
 
-      // 5. Send alerts to customer and technician
+      // 7. Send alerts to customer and technician
       await Promise.all([
         (supabase.from('notifications') as any).insert({
-          user_id: bestTech.profile_id,
-          title: 'New Repair Auto-Assigned',
-          message: `A new repair request for ${repairRequest.brand} ${repairRequest.model} has been auto-assigned to you based on proximity.`,
+          user_id: tech.profile_id,
+          title: 'Repair Job Confirmed',
+          message: `You have successfully accepted the repair request for ${repair.brand} ${repair.model}.`,
           notification_type: 'Repair',
           is_read: false
         }),
         (supabase.from('notifications') as any).insert({
-          user_id: repairRequest.customer_id,
+          user_id: repair.customer_id,
           title: 'Technician Assigned',
-          message: `Technician ${bestTech.shop_name || 'Freelancer'} has been assigned to service your device.`,
+          message: `Technician ${tech.shop_name || 'Freelancer'} has been assigned to service your device.`,
           notification_type: 'Repair',
           is_read: false
         })
       ]);
 
-      console.log(`[Assignment Engine] Successfully auto-assigned technician ${bestTech.profile_id} to job ${repairRequest.id}`);
+      return { success: true };
+    } catch (err: any) {
+      console.error('[Assignment Engine] Claim offer failed:', err);
+      return { success: false, error: err.message || 'Claim request failed.' };
+    }
+  },
+
+  /**
+   * Initialize intelligent technician auto-dispatch loop.
+   */
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  async autoDispatchTechnicians(repairRequest: any, _addressId: string): Promise<void> {
+    try {
+      console.log('[Assignment Engine] Starting smart location technician dispatch for request:', repairRequest?.id);
+
+      // Update repair request status
+      await (supabase
+        .from('repair_requests') as any)
+        .update({
+          search_radius: 10,
+          assignment_status: 'Searching',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', repairRequest.id);
+
+      // Trigger first round of matching
+      await this.dispatchNextTechnicianOffer(repairRequest.id);
     } catch (err) {
-      console.error('[Assignment Engine] Auto dispatch technicians failed, trying fallback queue:', err);
-      try {
-        await supabase.rpc('process_dispatch_queue');
-      } catch (e) {
-        console.error('Database process_dispatch_queue fallback failed:', e);
+      console.error('[Assignment Engine] Auto dispatch technicians failed:', err);
+    }
+  },
+
+  /**
+   * Searches and dispatches a realtime job request offer to the next ranked technician.
+   */
+  async dispatchNextTechnicianOffer(repairId: string): Promise<void> {
+    try {
+      // 1. Fetch current repair details
+      const { data: repair, error: repErr } = await (supabase
+        .from('repair_requests') as any)
+        .select(`
+          *,
+          pickup_address:pickup_address_id(*)
+        `)
+        .eq('id', repairId)
+        .maybeSingle();
+
+      if (repErr || !repair) throw new Error('Repair request not found.');
+
+      const custLat = repair.pickup_address?.latitude || 28.6139;
+      const custLng = repair.pickup_address?.longitude || 77.2090;
+      const currentRadius = repair.search_radius || 10;
+
+      // 2. Fetch existing offers to exclude previously attempted technicians
+      const { data: existingOffers } = await (supabase
+        .from('technician_offers') as any)
+        .select('technician_id')
+        .eq('repair_request_id', repairId);
+
+      const attemptedTechIds = (existingOffers || []).map((o: any) => o.technician_id);
+
+      // 3. Search eligible technicians in the current radius step
+      const rankedTechs = await geoService.searchNearestEligibleTechnicians({
+        customerLocation: { lat: custLat, lng: custLng },
+        repairCategory: repair.brand,
+        maxDistanceKm: currentRadius
+      });
+
+      // Filter out attempted technicians
+      const nextEligible = rankedTechs.filter((t: any) => !attemptedTechIds.includes(t.id));
+
+      if (nextEligible.length > 0) {
+        const targetTech = nextEligible[0];
+
+        // Create pending offer record
+        const { error: offErr } = await (supabase
+          .from('technician_offers') as any)
+          .insert({
+            repair_request_id: repairId,
+            technician_id: targetTech.id,
+            status: 'Pending',
+            expires_at: new Date(Date.now() + 30000).toISOString() // 30s timeout
+          });
+
+        if (offErr) throw offErr;
+
+        // Log status history transition
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: 'Submitted',
+            remarks: `Repair offer dispatched to technician ${targetTech.shop_name || 'Freelancer'} within ${currentRadius} KM (Proximity: ${targetTech.distance.toFixed(1)} KM). Waiting for acceptance.`,
+            changed_by: targetTech.profile_id
+          });
+
+        // Send alert
+        await (supabase.from('notifications') as any).insert({
+          user_id: targetTech.profile_id,
+          title: 'New Repair Offer Available',
+          message: `Job Offer: ${repair.brand} ${repair.model}. Estimated earnings: $40. Distance: ${targetTech.distance.toFixed(1)} KM. Response required in 30s. [Repair ID: ${repairId.slice(0, 8)}]`,
+          notification_type: 'System',
+          is_read: false
+        });
+
+        console.log(`[Assignment Engine] Sent offer to technician ${targetTech.profile_id} for repair ${repairId}`);
+        return;
       }
+
+      // 4. Radius expansion loop
+      const radiusSteps = [10, 20, 30, 40, 50, 75, 100];
+      const nextStepIndex = radiusSteps.indexOf(currentRadius) + 1;
+
+      if (nextStepIndex < radiusSteps.length) {
+        const nextRadius = radiusSteps[nextStepIndex];
+        console.log(`[Assignment Engine] No technicians found within ${currentRadius} KM. Expanding radius to ${nextRadius} KM.`);
+
+        await (supabase
+          .from('repair_requests') as any)
+          .update({
+            search_radius: nextRadius,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repairId);
+
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: 'Submitted',
+            remarks: `No technicians available within ${currentRadius} KM. Expanding search radius to ${nextRadius} KM.`,
+            changed_by: repair.customer_id
+          });
+
+        // Recurse assignment search
+        await this.dispatchNextTechnicianOffer(repairId);
+      } else {
+        // Exceeded max search radius
+        console.warn(`[Assignment Engine] No technicians accepted after reaching maximum search radius of 100 KM.`);
+
+        await (supabase
+          .from('repair_requests') as any)
+          .update({
+            assignment_status: 'WaitingForManualAssignment',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repairId);
+
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: 'Submitted',
+            remarks: `No technicians accepted repair request within the maximum search radius of 100 KM. Assigned to queue for manual intervention.`,
+            changed_by: repair.customer_id
+          });
+      }
+    } catch (err) {
+      console.error('[Assignment Engine] Dispatch technician offer failed:', err);
     }
   },
 
@@ -240,6 +378,176 @@ export const assignmentEngine = {
    */
   async autoDispatchDeliveryPartners(repairId: string): Promise<void> {
     try {
+      console.log('[Logistics Engine] Starting intelligent delivery partner auto-dispatch loop for repair:', repairId);
+
+      await (supabase
+        .from('repair_requests') as any)
+        .update({
+          delivery_search_radius: 10,
+          delivery_assignment_status: 'Searching',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', repairId);
+
+      await this.dispatchNextDeliveryOffer(repairId);
+    } catch (err) {
+      console.error('[Logistics Engine] Auto dispatch delivery partners failed:', err);
+    }
+  },
+
+  /**
+   * Searches and dispatches a realtime delivery offer to the next ranked courier.
+   */
+  async dispatchNextDeliveryOffer(repairId: string): Promise<void> {
+    try {
+      // 1. Fetch current repair details
+      const { data: repair, error: repErr } = await (supabase
+        .from('repair_requests') as any)
+        .select(`
+          *,
+          pickup_address:pickup_address_id(*),
+          technician:technician_id(*)
+        `)
+        .eq('id', repairId)
+        .maybeSingle();
+
+      if (repErr || !repair) throw new Error('Repair request not found.');
+
+      // Source location depends on the leg direction
+      const isReturnLeg = repair.repair_status === 'Ready for Delivery';
+      
+      const sourceLat = isReturnLeg
+        ? (repair.technician?.latitude || 28.6139)
+        : (repair.pickup_address?.latitude || 28.6139);
+
+      const sourceLng = isReturnLeg
+        ? (repair.technician?.longitude || 77.2090)
+        : (repair.pickup_address?.longitude || 77.2090);
+
+      const currentRadius = repair.delivery_search_radius || 10;
+
+      // 2. Fetch existing offers to exclude previously attempted partners
+      const { data: existingOffers } = await (supabase
+        .from('delivery_offers') as any)
+        .select('delivery_partner_id')
+        .eq('repair_request_id', repairId);
+
+      const attemptedPartnerIds = (existingOffers || []).map((o: any) => o.delivery_partner_id);
+
+      // 3. Search eligible delivery partners in current radius step
+      const rankedPartners = await geoService.searchNearestEligibleDeliveryPartners({
+        sourceLocation: { lat: sourceLat, lng: sourceLng },
+        targetLocation: {
+          lat: isReturnLeg ? (repair.pickup_address?.latitude || 28.6139) : (repair.technician?.latitude || 28.6139),
+          lng: isReturnLeg ? (repair.pickup_address?.longitude || 77.2090) : (repair.technician?.longitude || 77.2090)
+        },
+        maxDistanceKm: currentRadius
+      });
+
+      // Filter out attempted partners
+      const nextEligible = rankedPartners.filter((p: any) => !attemptedPartnerIds.includes(p.id));
+
+      if (nextEligible.length > 0) {
+        const targetPartner = nextEligible[0];
+
+        // Create pending delivery offer record
+        const { error: offErr } = await (supabase
+          .from('delivery_offers') as any)
+          .insert({
+            repair_request_id: repairId,
+            delivery_partner_id: targetPartner.id,
+            status: 'Pending',
+            expires_at: new Date(Date.now() + 30000).toISOString() // 30s timeout
+          });
+
+        if (offErr) throw offErr;
+
+        const assignmentNextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
+
+        // Log status history transition
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: assignmentNextStatus,
+            remarks: `Delivery offer dispatched to courier ${targetPartner.profile.full_name} within ${currentRadius} KM (Proximity: ${targetPartner.distance.toFixed(1)} KM). Waiting for acceptance.`,
+            changed_by: targetPartner.id
+          });
+
+        // Send alert
+        await (supabase.from('notifications') as any).insert({
+          user_id: targetPartner.id,
+          title: 'New Delivery Offer Available',
+          message: `Delivery Offer: ${repair.brand} ${repair.model}. Distance: ${targetPartner.distance.toFixed(1)} KM. Response required in 30s. [Repair ID: ${repairId.slice(0, 8)}]`,
+          notification_type: 'System',
+          is_read: false
+        });
+
+        console.log(`[Logistics Engine] Sent delivery offer to courier ${targetPartner.id} for repair ${repairId}`);
+        return;
+      }
+
+      // 4. Radius expansion loop
+      const radiusSteps = [10, 20, 30, 40, 50, 75, 100];
+      const nextStepIndex = radiusSteps.indexOf(currentRadius) + 1;
+
+      if (nextStepIndex < radiusSteps.length) {
+        const nextRadius = radiusSteps[nextStepIndex];
+        console.log(`[Logistics Engine] No couriers found within ${currentRadius} KM. Expanding radius to ${nextRadius} KM.`);
+
+        await (supabase
+          .from('repair_requests') as any)
+          .update({
+            delivery_search_radius: nextRadius,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repairId);
+
+        // Recurse assignment search
+        await this.dispatchNextDeliveryOffer(repairId);
+      } else {
+        // Exceeded max search radius
+        console.warn(`[Logistics Engine] No couriers accepted after reaching maximum search radius of 100 KM.`);
+
+        await (supabase
+          .from('repair_requests') as any)
+          .update({
+            delivery_assignment_status: 'WaitingForManualAssignment',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repairId);
+
+        const nextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: nextStatus,
+            remarks: `No delivery partners accepted logistics offer within the maximum search radius of 100 KM. Pending manual intervention.`,
+            changed_by: repair.customer_id
+          });
+      }
+    } catch (err) {
+      console.error('[Logistics Engine] Dispatch delivery offer failed:', err);
+    }
+  },
+
+  /**
+   * Claim and atomically bind a delivery partner offer to a repair request assignment.
+   */
+  async claimDeliveryOffer(offerId: string): Promise<{ success: boolean; error?: string }> {
+    try {
+      // 1. Fetch offer details
+      const { data: offer, error: offErr } = await (supabase
+        .from('delivery_offers') as any)
+        .select('*')
+        .eq('id', offerId)
+        .maybeSingle();
+
+      if (offErr || !offer) throw new Error('Offer not found.');
+      if (offer.status !== 'Pending') throw new Error('Offer is no longer active.');
+
+      // 2. Fetch repair details
       const { data: repair, error: repErr } = await (supabase
         .from('repair_requests') as any)
         .select(`
@@ -248,70 +556,228 @@ export const assignmentEngine = {
           technician:technician_id(*),
           customer:customer_id(*)
         `)
-        .eq('id', repairId)
+        .eq('id', offer.repair_request_id)
         .maybeSingle();
 
-      if (repErr) throw repErr;
-      if (!repair) throw new Error('Repair request not found.');
+      if (repErr || !repair) throw new Error('Repair request not found.');
 
-      // Default dropoff coordinates
-      let techLat = 28.6139;
-      let techLng = 77.2090;
-      let techShopName = 'PCWyse Repair Lab';
+      // 3. Query partner profile to get name
+      const { data: partnerProfile } = await (supabase
+        .from('profiles') as any)
+        .select('full_name')
+        .eq('id', offer.delivery_partner_id)
+        .maybeSingle();
 
-      if (repair.technician) {
-        techLat = repair.technician.latitude || 28.6139;
-        techLng = repair.technician.longitude || 77.2090;
-        techShopName = repair.technician.shop_name || 'PCWyse Repair Lab';
+      const partnerName = partnerProfile?.full_name || 'Courier';
+
+      // 4. Perform atomic update on repair_requests
+      const isReturnLeg = repair.repair_status === 'Ready for Delivery';
+      const repairNextStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
+      const assignmentNextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
+
+      const { data: updatedRepair, error: updateErr } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          delivery_partner_id: offer.delivery_partner_id,
+          repair_status: repairNextStatus,
+          delivery_assignment_status: 'Accepted',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', offer.repair_request_id)
+        .is('delivery_partner_id', null)
+        .select()
+        .maybeSingle();
+
+      if (updateErr) throw updateErr;
+      if (!updatedRepair) {
+        throw new Error('Logistics job already assigned or claimed.');
       }
 
-      const isReturnLeg = repair.repair_status === 'Ready for Delivery';
+      // 5. Generate secure OTPs and hashes
+      const pickupOtpObj = otpEngine.generateOtp();
+      const deliveryOtpObj = otpEngine.generateOtp();
+      const hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
+      const hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
 
-      // Build LogisticsJobRequest
-      const jobRequest: any = {
+      // Estimate distance and cost
+      const sourceLat = isReturnLeg ? (repair.technician?.latitude || 28.6139) : (repair.pickup_address?.latitude || 28.6139);
+      const sourceLng = isReturnLeg ? (repair.technician?.longitude || 77.2090) : (repair.pickup_address?.longitude || 77.2090);
+      const destLat = isReturnLeg ? (repair.pickup_address?.latitude || 28.6139) : (repair.technician?.latitude || 28.6139);
+      const destLng = isReturnLeg ? (repair.pickup_address?.longitude || 77.2090) : (repair.technician?.longitude || 77.2090);
+
+      const distance = geoService.calculateDistance(
+        { lat: sourceLat, lng: sourceLng },
+        { lat: destLat, lng: destLng }
+      );
+      const eta = geoService.estimateETAMinutes(distance);
+      
+      const provider = logisticsRegistry.getProvider('internal');
+      const { cost, providerFee, tax } = await provider.estimateCost({
         repairId: repair.id,
-        pickupAddress: {
-          address_line: isReturnLeg ? techShopName : repair.pickup_address?.address_line || '',
-          landmark: isReturnLeg ? '' : repair.pickup_address?.landmark || '',
-          city: isReturnLeg ? '' : repair.pickup_address?.city || '',
-          state: isReturnLeg ? '' : repair.pickup_address?.state || '',
-          pincode: isReturnLeg ? '' : repair.pickup_address?.pincode || '',
-          latitude: isReturnLeg ? techLat : repair.pickup_address?.latitude || 28.6139,
-          longitude: isReturnLeg ? techLng : repair.pickup_address?.longitude || 77.2090
-        },
-        dropoffAddress: {
-          address_line: isReturnLeg ? repair.pickup_address?.address_line || '' : techShopName,
-          landmark: isReturnLeg ? repair.pickup_address?.landmark || '' : '',
-          city: isReturnLeg ? repair.pickup_address?.city || '' : '',
-          state: isReturnLeg ? repair.pickup_address?.state || '' : '',
-          pincode: isReturnLeg ? repair.pickup_address?.pincode || '' : '',
-          latitude: isReturnLeg ? repair.pickup_address?.latitude || 28.6139 : techLat,
-          longitude: isReturnLeg ? repair.pickup_address?.longitude || 77.2090 : techLng
-        },
+        pickupAddress: { latitude: sourceLat, longitude: sourceLng } as any,
+        dropoffAddress: { latitude: destLat, longitude: destLng } as any,
         priority: repair.priority_type || 'Normal',
         brand: repair.brand,
         model: repair.model,
         customerId: repair.customer_id,
-        customerName: repair.customer?.full_name || 'Client',
-        customerPhone: repair.customer?.phone_number || '',
-        technicianId: repair.technician_id,
-        technicianShopName: techShopName
-      };
+        customerName: repair.customer?.full_name || '',
+        customerPhone: repair.customer?.phone_number || ''
+      });
 
-      // Select the best provider from registry
-      const provider = await logisticsRegistry.selectBestProvider(jobRequest);
+      // 6. Insert delivery assignment
+      await (supabase
+        .from('delivery_assignments') as any)
+        .insert({
+          repair_request_id: repair.id,
+          delivery_partner_id: offer.delivery_partner_id,
+          provider: 'internal',
+          pickup_otp: hashedPickupOtp,
+          delivery_otp: hashedDeliveryOtp,
+          status: assignmentNextStatus,
+          otp_attempts: 0,
+          otp_locked: false,
+          pickup_eta: new Date(Date.now() + eta * 60000).toISOString(),
+          shipping_cost: cost,
+          provider_fee: providerFee,
+          platform_margin: cost - providerFee - tax,
+          customer_charge: cost,
+          otp_logs: [
+            {
+              event: 'generated',
+              timestamp: new Date().toISOString(),
+              pickup_expires_at: pickupOtpObj.expiresAt,
+              delivery_expires_at: deliveryOtpObj.expiresAt
+            }
+          ]
+        });
 
-      console.log(`[Logistics Engine] Dispatched job via provider: ${provider.name} (${provider.id})`);
-      const result = await provider.assignJob(jobRequest);
+      // 7. Mark offer as accepted
+      await (supabase
+        .from('delivery_offers') as any)
+        .update({
+          status: 'Accepted',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', offerId);
 
-      if (!result.success) {
-        console.warn(`[Logistics Engine] Provider ${provider.name} failed assignment:`, result.error);
-        return;
+      // 8. Mark other delivery offers as expired
+      await (supabase
+        .from('delivery_offers') as any)
+        .update({
+          status: 'Expired',
+          updated_at: new Date().toISOString()
+        })
+        .eq('repair_request_id', offer.repair_request_id)
+        .eq('status', 'Pending')
+        .neq('id', offerId);
+
+      // 9. Create history log
+      await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: repair.id,
+          status: assignmentNextStatus,
+          remarks: isReturnLeg
+            ? `Logistics returning leg accepted by courier ${partnerName}.`
+            : `Logistics pickup leg accepted by courier ${partnerName}.`,
+          changed_by: offer.delivery_partner_id
+        });
+
+      // 10. Notifications
+      const notifications = [
+        (supabase.from('notifications') as any).insert({
+          user_id: offer.delivery_partner_id,
+          title: 'Delivery Confirmed',
+          message: `You have successfully accepted delivery for ${repair.brand} ${repair.model}.`,
+          notification_type: 'System',
+          is_read: false
+        }),
+        (supabase.from('notifications') as any).insert({
+          user_id: repair.customer_id,
+          title: 'Delivery Partner Assigned',
+          message: `Your courier is ${partnerName}. Pickup Verification OTP code is: ${pickupOtpObj.code} (Expires in 10 minutes).`,
+          notification_type: 'System',
+          is_read: false
+        })
+      ];
+
+      if (repair.technician_id) {
+        const { data: techProf } = await (supabase
+          .from('technician_profiles') as any)
+          .select('profile_id')
+          .eq('id', repair.technician_id)
+          .maybeSingle();
+
+        if (techProf) {
+          notifications.push(
+            (supabase.from('notifications') as any).insert({
+              user_id: techProf.profile_id,
+              title: 'Delivery Courier Dispatched',
+              message: `Delivery partner ${partnerName} is incoming to handle device logistics.`,
+              notification_type: 'System',
+              is_read: false
+            })
+          );
+        }
       }
 
-      console.log(`[Logistics Engine] Successfully completed dispatch. Order tracking ID: ${result.trackingId}`);
+      await Promise.all(notifications);
+
+      return { success: true };
+    } catch (err: any) {
+      console.error('[Assignment Engine] Claim delivery offer failed:', err);
+      return { success: false, error: err.message || 'Claim request failed.' };
+    }
+  },
+
+  /**
+   * Periodically scans and escalates expired dispatch offers (called by frontend clients).
+   */
+  async checkAndEscalateOffers(): Promise<void> {
+    try {
+      const nowStr = new Date().toISOString();
+
+      // 1. Scan expired technician offers
+      const { data: expiredTechOffers } = await (supabase
+        .from('technician_offers') as any)
+        .select('*')
+        .eq('status', 'Pending')
+        .lte('expires_at', nowStr);
+
+      if (expiredTechOffers && expiredTechOffers.length > 0) {
+        for (const offer of expiredTechOffers) {
+          console.log(`[Assignment Engine] Offer ${offer.id} expired. Escalating...`);
+          
+          await (supabase
+            .from('technician_offers') as any)
+            .update({ status: 'Expired', updated_at: nowStr })
+            .eq('id', offer.id);
+
+          await this.dispatchNextTechnicianOffer(offer.repair_request_id);
+        }
+      }
+
+      // 2. Scan expired delivery offers
+      const { data: expiredDeliveryOffers } = await (supabase
+        .from('delivery_offers') as any)
+        .select('*')
+        .eq('status', 'Pending')
+        .lte('expires_at', nowStr);
+
+      if (expiredDeliveryOffers && expiredDeliveryOffers.length > 0) {
+        for (const offer of expiredDeliveryOffers) {
+          console.log(`[Logistics Engine] Delivery offer ${offer.id} expired. Escalating...`);
+
+          await (supabase
+            .from('delivery_offers') as any)
+            .update({ status: 'Expired', updated_at: nowStr })
+            .eq('id', offer.id);
+
+          await this.dispatchNextDeliveryOffer(offer.repair_request_id);
+        }
+      }
     } catch (err) {
-      console.error('[Logistics Engine] Auto dispatch delivery partners failed:', err);
+      console.error('[Assignment Engine] Check and escalate offers failed:', err);
     }
   },
 

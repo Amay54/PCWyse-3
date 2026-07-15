@@ -103,6 +103,23 @@ export const TechnicianDashboard: React.FC = () => {
     };
   }, [activeRepairs, techProfile]);
 
+  // Real-time dispatch offer countdown tick & escalation watcher
+  useEffect(() => {
+    const timer = setInterval(() => {
+      setAvailableJobs((prev) => {
+        return prev
+          .map((job) => {
+            const secs = Math.max(0, Math.floor((new Date(job.expires_at).getTime() - Date.now()) / 1000));
+            return { ...job, secondsLeft: secs };
+          })
+          .filter((job) => job.secondsLeft > 0);
+      });
+      assignmentEngine.checkAndEscalateOffers();
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, []);
+
   const startGpsTracking = () => {
     if (!navigator.geolocation) {
       console.warn('Geolocation is not supported by this browser.');
@@ -187,19 +204,37 @@ export const TechnicianDashboard: React.FC = () => {
 
   async function fetchDashboardJobs(techId: string) {
     try {
-      // 1. Fetch available jobs (Submitted repairs without technician)
-      const { data: availData, error: availErr } = await (supabase
-        .from('repair_requests') as any)
+      // 1. Fetch available jobs from technician_offers where status is Pending
+      const { data: offersData, error: offersErr } = await (supabase
+        .from('technician_offers') as any)
         .select(`
           *,
-          customer:customer_id(full_name, email, phone_number)
+          repair:repair_request_id(
+            *,
+            customer:customer_id(full_name, email, phone_number),
+            pickup_address:pickup_address_id(*)
+          )
         `)
-        .eq('repair_status', 'Submitted')
-        .is('technician_id', null)
+        .eq('technician_id', techId)
+        .eq('status', 'Pending')
+        .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false });
 
-      if (availErr) throw availErr;
-      setAvailableJobs(availData || []);
+      if (offersErr) throw offersErr;
+
+      const activeOffers = (offersData || [])
+        .map((off: any) => {
+          if (!off.repair) return null;
+          return {
+            ...off.repair,
+            offer_id: off.id,
+            expires_at: off.expires_at,
+            secondsLeft: Math.max(0, Math.floor((new Date(off.expires_at).getTime() - Date.now()) / 1000))
+          };
+        })
+        .filter((r: any) => r !== null && r.secondsLeft > 0);
+
+      setAvailableJobs(activeOffers);
 
       // 2. Fetch assigned active repairs (Accepted, Pickup Assigned, Laptop Picked, Diagnosis, Repairing, Testing, Returning, Delivered)
       const { data: activeData, error: activeErr } = await (supabase
@@ -272,33 +307,42 @@ export const TechnicianDashboard: React.FC = () => {
     setAcceptingJobId(job.id);
     
     try {
-      const lockRes = await assignmentEngine.lockAndAssignJob(job.id, techProfile.id);
-      if (!lockRes.success) {
-        toast.error(lockRes.error || 'This job has already been accepted by another technician.');
-        fetchDashboardJobs(techProfile.id);
-        return;
+      if (job.offer_id) {
+        const res = await assignmentEngine.claimTechnicianOffer(job.offer_id);
+        if (!res.success) {
+          toast.error(res.error || 'This job has already been claimed or accepted by another technician.');
+          fetchDashboardJobs(techProfile.id);
+          return;
+        }
+      } else {
+        const lockRes = await assignmentEngine.lockAndAssignJob(job.id, techProfile.id);
+        if (!lockRes.success) {
+          toast.error(lockRes.error || 'This job has already been accepted by another technician.');
+          fetchDashboardJobs(techProfile.id);
+          return;
+        }
+
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: job.id,
+            status: 'Accepted',
+            changed_by: user?.id,
+            remarks: `Job accepted by technician ${techProfile.shop_name || 'Freelancer'}.`,
+          });
+
+        await (supabase
+          .from('notifications') as any)
+          .insert({
+            user_id: job.customer_id,
+            title: 'Repair Request Accepted',
+            message: `Your repair request for ${job.brand} ${job.model} has been accepted by technician. Status updated to Accepted.`,
+            notification_type: 'Repair',
+            is_read: false,
+          });
       }
 
-      await (supabase
-        .from('repair_status_history') as any)
-        .insert({
-          repair_request_id: job.id,
-          status: 'Accepted',
-          changed_by: user?.id,
-          remarks: `Job accepted by technician ${techProfile.shop_name || 'Freelancer'}.`,
-        });
-
-      await (supabase
-        .from('notifications') as any)
-        .insert({
-          user_id: job.customer_id,
-          title: 'Repair Request Accepted',
-          message: `Your repair request for ${job.brand} ${job.model} has been accepted by technician. Status updated to Accepted.`,
-          notification_type: 'Repair',
-          is_read: false,
-        });
-
-      toast.success('Repair request accepted! Moving to your active workspace.');
+      toast.success('Repair request accepted! Moving to your active workbench.');
       fetchDashboardJobs(techProfile.id);
       navigate('/technician/dashboard/workbench');
     } catch (err: any) {
@@ -311,38 +355,109 @@ export const TechnicianDashboard: React.FC = () => {
   const handleRejectJob = async (job: any) => {
     if (!techProfile) return;
     try {
-      await supabase
-        .from('notifications')
-        .delete()
-        .eq('user_id', techProfile.profile_id)
-        .like('message', `%${job.id.slice(0, 8)}%`);
+      if (job.offer_id) {
+        await (supabase
+          .from('technician_offers') as any)
+          .update({
+            status: 'Rejected',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', job.offer_id);
 
-      const { data: queueData } = await (supabase
-        .from('dispatch_queue') as any)
-        .select('*')
-        .eq('repair_request_id', job.id)
-        .eq('processed', true)
-        .order('round', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        await assignmentEngine.dispatchNextTechnicianOffer(job.id);
+      } else {
+        await supabase
+          .from('notifications')
+          .delete()
+          .eq('user_id', techProfile.profile_id)
+          .like('message', `%${job.id.slice(0, 8)}%`);
 
-      const currentRound = queueData ? queueData.round : 1;
+        const { data: queueData } = await (supabase
+          .from('dispatch_queue') as any)
+          .select('*')
+          .eq('repair_request_id', job.id)
+          .eq('processed', true)
+          .order('round', { ascending: false })
+          .limit(1)
+          .maybeSingle();
 
-      await (supabase
-        .from('dispatch_queue') as any)
-        .insert({
-          repair_request_id: job.id,
-          round: currentRound + 1,
-          escalate_at: new Date().toISOString(),
-          processed: false,
-        });
+        const currentRound = queueData ? queueData.round : 1;
 
-      await supabase.rpc('process_dispatch_queue');
+        await (supabase
+          .from('dispatch_queue') as any)
+          .insert({
+            repair_request_id: job.id,
+            round: currentRound + 1,
+            escalate_at: new Date().toISOString(),
+            processed: false,
+          });
+
+        await supabase.rpc('process_dispatch_queue');
+      }
 
       toast.success('Job offer rejected. Re-routing to next available technician.');
       fetchDashboardJobs(techProfile.id);
     } catch (err: any) {
       console.error('Reject job failed:', err);
+    }
+  };
+
+  const handleSelectServiceFlow = async (repair: any, choice: 'OnsiteRepair' | 'PickupRequired') => {
+    if (!techProfile) return;
+    try {
+      if (choice === 'OnsiteRepair') {
+        const { error } = await (supabase
+          .from('repair_requests') as any)
+          .update({
+            service_flow: 'OnsiteRepair',
+            delivery_assignment_status: 'None',
+            delivery_required: false,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repair.id);
+
+        if (error) throw error;
+
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repair.id,
+            status: 'Accepted',
+            remarks: 'Technician selected Onsite Service Flow. Device will be serviced at customer location.',
+            changed_by: user!.id
+          });
+
+        toast.success('Onsite service flow selected.');
+      } else {
+        const { error } = await (supabase
+          .from('repair_requests') as any)
+          .update({
+            service_flow: 'PickupRequired',
+            delivery_assignment_status: 'Searching',
+            delivery_required: true,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repair.id);
+
+        if (error) throw error;
+
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repair.id,
+            status: 'Accepted',
+            remarks: 'Technician requested Device Pickup Service Flow. Dispatched logistics request for courier matching.',
+            changed_by: user!.id
+          });
+
+        toast.success('Device pickup requested. Matching courier...');
+        
+        // Dispatch logistics immediately
+        await assignmentEngine.autoDispatchDeliveryPartners(repair.id);
+      }
+      fetchDashboardJobs(techProfile.id);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to select service flow.');
     }
   };
 
@@ -699,6 +814,11 @@ export const TechnicianDashboard: React.FC = () => {
                       <div>
                         <p className="text-[10px] font-bold text-slate-400 uppercase">Payout Split (80%)</p>
                         <p className="font-extrabold text-success text-base">₹{payoutSplits.technicianAmount.toFixed(2)}</p>
+                        {job.secondsLeft !== undefined && (
+                          <p className="text-[10px] text-rose-550 font-bold animate-pulse mt-0.5">
+                            Auto-rejects in {job.secondsLeft}s
+                          </p>
+                        )}
                       </div>
                       <div className="flex gap-2">
                         <Button
@@ -921,8 +1041,35 @@ export const TechnicianDashboard: React.FC = () => {
                     </Button>
                   )}
 
-                  {/* Accept -> Travelling */}
-                  {activeSelected.repair_status === 'Accepted' && (
+                  {/* Service Flow Selector: Technician Choice */}
+                  {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'PendingSelection' && (
+                    <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 w-full space-y-3">
+                      <div>
+                        <h4 className="font-bold text-slate-800 text-xs">Determine Service Delivery Model</h4>
+                        <p className="text-[10px] text-slate-500 mt-0.5">
+                          Choose whether you will service this device onsite at the client's address, or if it requires a courier delivery partner pickup.
+                        </p>
+                      </div>
+                      <div className="flex gap-3">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleSelectServiceFlow(activeSelected, 'OnsiteRepair')}
+                        >
+                          Onsite Repair (Visit Client Location)
+                        </Button>
+                        <Button
+                          size="sm"
+                          onClick={() => handleSelectServiceFlow(activeSelected, 'PickupRequired')}
+                        >
+                          Request Courier (Pickup Device)
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Onsite Travelling / Reached controls */}
+                  {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
                     <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Travelling')}>
                       Begin Journey (Travelling)
                     </Button>
@@ -931,14 +1078,14 @@ export const TechnicianDashboard: React.FC = () => {
                   {/* Travelling -> Reached */}
                   {activeRepairs.some(r => r.id === activeSelected.id) && (
                     <>
-                      {activeSelected.repair_status === 'Accepted' && (
+                      {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
                         <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Reached')}>
                           Arrived at Location (Reached)
                         </Button>
                       )}
 
                       {/* Reached -> Diagnosis Started */}
-                      {activeSelected.repair_status === 'Accepted' && (
+                      {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
                         <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
                           Begin Diagnostics
                         </Button>
