@@ -1093,7 +1093,7 @@ export const TechnicianDashboard: React.FC = () => {
     );
   }
 
-  if (!techProfile) {
+  if (!techProfile && activeTab !== 'kyc') {
     return (
       <DashboardLayout>
         <div className="max-w-md mx-auto text-center space-y-4 py-16">
