@@ -194,8 +194,8 @@ export const assignmentEngine = {
 
       if (repErr || !repair) throw repErr || new Error('Repair request not found.');
 
-      const customerLat = (repair as any).pickup_address?.latitude || 12.9716;
-      const customerLng = (repair as any).pickup_address?.longitude || 77.5946;
+      const customerLat = (repair as any).pickup_address?.latitude || 28.6139;
+      const customerLng = (repair as any).pickup_address?.longitude || 77.2090;
 
       const { data: partners, error: partErr } = await (supabase
         .from('profiles') as any)

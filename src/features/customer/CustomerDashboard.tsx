@@ -34,13 +34,13 @@ export const CustomerDashboard: React.FC = () => {
     const [distanceRemaining, setDistanceRemaining] = useState<number | null>(null);
 
     const customerLoc = {
-      lat: repair.pickup_address?.latitude || 12.9716,
-      lng: repair.pickup_address?.longitude || 77.5946,
+      lat: repair.pickup_address?.latitude || 28.6139,
+      lng: repair.pickup_address?.longitude || 77.2090,
     };
 
     const techLoc = repair.technician ? {
-      lat: repair.technician.latitude || 12.9279,
-      lng: repair.technician.longitude || 77.6271,
+      lat: repair.technician.latitude || 28.5706,
+      lng: repair.technician.longitude || 77.3272,
     } : undefined;
 
     const assignment = Array.isArray(repair.delivery_assignment) 

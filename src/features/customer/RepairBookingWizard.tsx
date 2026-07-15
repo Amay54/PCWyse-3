@@ -45,6 +45,10 @@ const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: numbe
   return R * c; // Distance in km
 };
 
+const SERVICE_CENTER_LAT = parseFloat(import.meta.env.VITE_SERVICE_CENTER_LAT || '28.6139');
+const SERVICE_CENTER_LNG = parseFloat(import.meta.env.VITE_SERVICE_CENTER_LNG || '77.2090');
+const SERVICE_CENTER_RADIUS_KM = parseFloat(import.meta.env.VITE_SERVICE_CENTER_RADIUS_KM || '50');
+
 const parseAddressLabel = (landmarkStr: string): string => {
   if (landmarkStr && landmarkStr.startsWith('[')) {
     const match = landmarkStr.match(/^\[(.*?)\]/);
@@ -107,12 +111,16 @@ export const RepairBookingWizard: React.FC = () => {
   const [gpsAccuracy, setGpsAccuracy] = useState('Approximate (drag pin to refine)');
 
   // Geocoding & Geolocation states
-  const [latitude, setLatitude] = useState(12.9716);
-  const [longitude, setLongitude] = useState(77.5946);
+  const [latitude, setLatitude] = useState(28.6139);
+  const [longitude, setLongitude] = useState(77.2090);
   const [searchQuery, setSearchQuery] = useState('');
   const [isSearching, setIsSearching] = useState(false);
 
   const reverseGeocode = async (lat: number, lng: number) => {
+    // Always update coordinates first to keep UI and map in sync
+    setLatitude(lat);
+    setLongitude(lng);
+
     try {
       const response = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1`, {
         headers: {
@@ -128,12 +136,45 @@ export const RepairBookingWizard: React.FC = () => {
         const line = [house, street, addr.amenity].filter(Boolean).join(', ') || data.display_name.split(',')[0];
         
         setAddressLine(line || '');
-        setCity(addr.city || addr.town || addr.village || 'Bengaluru');
-        setStateName(addr.state || 'Karnataka');
+        
+        // Resolve city
+        let parsedCity = addr.city || addr.town || addr.village || addr.municipality || addr.county || '';
+        
+        // Resolve state
+        let parsedState = addr.state || '';
+        const iso = addr['ISO3166-2-lvl4'] || '';
+        if (iso === 'IN-DL') {
+          parsedState = 'Delhi';
+        } else if (iso === 'IN-KA') {
+          parsedState = 'Karnataka';
+        } else if (iso === 'IN-HR') {
+          parsedState = 'Haryana';
+        } else if (iso === 'IN-UP') {
+          parsedState = 'Uttar Pradesh';
+        }
+
+        if (data.display_name) {
+          const parts = data.display_name.split(',').map((p: string) => p.trim());
+          if (parts.includes('Delhi')) {
+            parsedState = 'Delhi';
+            if (!parsedCity || parsedCity.toLowerCase() === 'bengaluru') {
+              parsedCity = 'Delhi';
+            }
+          }
+        }
+
+        // Fallbacks for Delhi NCR
+        if (!parsedState) {
+          parsedState = 'Delhi';
+        }
+        if (!parsedCity) {
+          parsedCity = parsedState === 'Delhi' ? 'Delhi' : 'New Delhi';
+        }
+
+        setCity(parsedCity);
+        setStateName(parsedState);
         setPostalCode(addr.postcode || '');
       }
-      setLatitude(lat);
-      setLongitude(lng);
     } catch (err) {
       console.error('Reverse geocoding failed:', err);
     }
@@ -143,7 +184,7 @@ export const RepairBookingWizard: React.FC = () => {
     if (!searchQuery.trim()) return;
     setIsSearching(true);
     try {
-      const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=1`, {
+      const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(searchQuery)}&limit=1&addressdetails=1`, {
         headers: {
           'Accept-Language': 'en',
           'User-Agent': 'PCWyseApp/1.0'
@@ -155,7 +196,61 @@ export const RepairBookingWizard: React.FC = () => {
         const lat = parseFloat(result.lat);
         const lng = parseFloat(result.lon);
         setGpsAccuracy('Search Located Address');
-        await reverseGeocode(lat, lng);
+        
+        // Always update coordinates first
+        setLatitude(lat);
+        setLongitude(lng);
+
+        if (result.address) {
+          const addr = result.address;
+          const street = addr.road || addr.suburb || addr.neighbourhood || '';
+          const house = addr.house_number || addr.building || '';
+          const line = [house, street, addr.amenity].filter(Boolean).join(', ') || result.display_name.split(',')[0];
+          
+          setAddressLine(line || '');
+          
+          // Resolve city
+          let parsedCity = addr.city || addr.town || addr.village || addr.municipality || addr.county || '';
+          
+          // Resolve state
+          let parsedState = addr.state || '';
+          const iso = addr['ISO3166-2-lvl4'] || '';
+          if (iso === 'IN-DL') {
+            parsedState = 'Delhi';
+          } else if (iso === 'IN-KA') {
+            parsedState = 'Karnataka';
+          } else if (iso === 'IN-HR') {
+            parsedState = 'Haryana';
+          } else if (iso === 'IN-UP') {
+            parsedState = 'Uttar Pradesh';
+          }
+
+          if (result.display_name) {
+            const parts = result.display_name.split(',').map((p: string) => p.trim());
+            if (parts.includes('Delhi')) {
+              parsedState = 'Delhi';
+              if (!parsedCity || parsedCity.toLowerCase() === 'bengaluru') {
+                parsedCity = 'Delhi';
+              }
+            }
+          }
+
+          // Fallbacks for Delhi NCR
+          if (!parsedState) {
+            parsedState = 'Delhi';
+          }
+          if (!parsedCity) {
+            parsedCity = parsedState === 'Delhi' ? 'Delhi' : 'New Delhi';
+          }
+
+          setCity(parsedCity);
+          setStateName(parsedState);
+          setPostalCode(addr.postcode || '');
+        } else {
+          // If no address field directly on search result, reverse geocode
+          await reverseGeocode(lat, lng);
+        }
+
         toast.success('Address located successfully!');
       } else {
         toast.warning('Location not found. Try entering coordinates or a broader search.');
@@ -441,8 +536,8 @@ export const RepairBookingWizard: React.FC = () => {
     gpsAccuracy,
   ]);
 
-  const distanceKm = calculateDistance(latitude, longitude, 12.9716, 77.5946);
-  const isServiceable = distanceKm <= 50;
+  const distanceKm = calculateDistance(latitude, longitude, SERVICE_CENTER_LAT, SERVICE_CENTER_LNG);
+  const isServiceable = distanceKm <= SERVICE_CENTER_RADIUS_KM;
 
   // Pricing breakdown computed by pricingEngine
   const pricingBreakdown = pricingEngine.calculatePrice({
@@ -460,7 +555,7 @@ export const RepairBookingWizard: React.FC = () => {
     }
     if (currentStep === 2) {
       if (!isServiceable) {
-        toast.error('Selected location is not serviceable. Max service limit is 50 KM from Bangalore Hub.');
+        toast.error(`Selected location is not serviceable. Max service limit is ${SERVICE_CENTER_RADIUS_KM} KM from Hub.`);
         return;
       }
       if (useNewAddress && (!addressLine || !city || !stateName || !postalCode)) {
@@ -545,11 +640,12 @@ export const RepairBookingWizard: React.FC = () => {
       setIsSubmitting(false);
       return;
     }
-
     try {
       let finalAddressId = selectedAddressId;
+      let finalLat = latitude;
+      let finalLng = longitude;
 
-      // 2. Insert new address if chosen
+      // 1. Customer Address
       if (useNewAddress) {
         const finalLandmark = landmark ? `[${addressLabel}] ${landmark}` : `[${addressLabel}]`;
         const { data: addrData, error: addrError } = await (supabase
@@ -568,8 +664,33 @@ export const RepairBookingWizard: React.FC = () => {
           .select()
           .single();
 
-        if (addrError) throw addrError;
+        if (addrError) {
+          console.error('[DIAGNOSTIC] customer_addresses INSERT failed:', {
+            code: addrError.code,
+            message: addrError.message,
+            details: addrError.details,
+          });
+          throw addrError;
+        }
         finalAddressId = addrData.id;
+        finalLat = addrData.latitude;
+        finalLng = addrData.longitude;
+      } else {
+        const savedAddr = savedAddresses.find((a) => a.id === selectedAddressId);
+        if (savedAddr) {
+          finalLat = savedAddr.latitude;
+          finalLng = savedAddr.longitude;
+        }
+      }
+
+      // 2. Map Validation
+      if (finalLat === null || finalLng === null || isNaN(finalLat) || isNaN(finalLng) || finalLat === 0 || finalLng === 0) {
+        throw new Error('Invalid coordinates. Please pin a valid location on the map.');
+      }
+      
+      const checkDist = calculateDistance(finalLat, finalLng, SERVICE_CENTER_LAT, SERVICE_CENTER_LNG);
+      if (checkDist > SERVICE_CENTER_RADIUS_KM) {
+        throw new Error(`Selected location is not serviceable. Max service limit is ${SERVICE_CENTER_RADIUS_KM} KM from Hub.`);
       }
 
       // 3. Map priority string
@@ -601,7 +722,14 @@ export const RepairBookingWizard: React.FC = () => {
         .select()
         .single();
 
-      if (repError) throw repError;
+      if (repError) {
+        console.error('[DIAGNOSTIC] repair_requests INSERT failed:', {
+          code: repError.code,
+          message: repError.message,
+          details: repError.details,
+        });
+        throw repError;
+      }
 
       const repairId = repairData.id;
 
@@ -615,7 +743,14 @@ export const RepairBookingWizard: React.FC = () => {
           changed_by: user?.id,
         });
 
-      if (histError) throw histError;
+      if (histError) {
+        console.error('[DIAGNOSTIC] repair_status_history INSERT failed:', {
+          code: histError.code,
+          message: histError.message,
+          details: histError.details,
+        });
+        throw histError;
+      }
 
       // 6. Create payment invoice entry in payments table
       const { error: payError } = await (supabase
@@ -628,24 +763,46 @@ export const RepairBookingWizard: React.FC = () => {
           payment_status: 'Pending',
         });
 
-      if (payError) throw payError;
+      if (payError) {
+        console.error('[DIAGNOSTIC] payments INSERT failed:', {
+          code: payError.code,
+          message: payError.message,
+          details: payError.details,
+        });
+        throw payError;
+      }
 
       // 7. Trigger notifications and audit logs
-      await auditEngine.logRepairCreated(repairId, {
-        userId: user!.id,
-        role: 'customer',
-        metadata: { brand, model },
-      });
+      try {
+        await auditEngine.logRepairCreated(repairId, {
+          userId: user!.id,
+          role: 'customer',
+          metadata: { brand, model },
+        });
+      } catch (auditErr) {
+        console.error('[DIAGNOSTIC] audit log write failed:', auditErr);
+      }
 
-      await notificationEngine.triggerExtended({
-        userId: user!.id,
-        role: 'customer',
-        templateName: 'repairSubmitted',
-        entityId: repairId,
-      });
+      try {
+        const notifRes = await notificationEngine.triggerExtended({
+          userId: user!.id,
+          role: 'customer',
+          templateName: 'repairSubmitted',
+          entityId: repairId,
+        });
+        if (notifRes && !notifRes.success) {
+          console.error('[DIAGNOSTIC] notifications trigger returned failure:', notifRes.error);
+        }
+      } catch (notifErr) {
+        console.error('[DIAGNOSTIC] notifications trigger failed:', notifErr);
+      }
 
       // 8. Auto-dispatch: find nearby eligible technicians and notify them
-      await assignmentEngine.autoDispatchTechnicians(repairData, finalAddressId);
+      try {
+        await assignmentEngine.autoDispatchTechnicians(repairData, finalAddressId);
+      } catch (dispErr) {
+        console.error('[DIAGNOSTIC] autoDispatchTechnicians RPC call failed:', dispErr);
+      }
 
       localStorage.removeItem('booking_draft_v1');
       toast.success('Laptop repair request booked successfully!');
@@ -882,7 +1039,7 @@ export const RepairBookingWizard: React.FC = () => {
                   <div className="text-[10px] text-slate-500 font-semibold border-t pt-2 flex justify-between">
                     <span>Coordinates: {latitude.toFixed(5)}, {longitude.toFixed(5)}</span>
                     {!isServiceable && (
-                      <span className="text-danger font-bold">⚠️ Maximum serviceable range: 50 KM from Bangalore Hub</span>
+                      <span className="text-danger font-bold">⚠️ Maximum serviceable range: {SERVICE_CENTER_RADIUS_KM} KM from Hub</span>
                     )}
                   </div>
                 </div>
@@ -932,7 +1089,7 @@ export const RepairBookingWizard: React.FC = () => {
                       <label className="text-xs font-bold text-slate-700">City</label>
                       <Input
                         required
-                        placeholder="e.g. Bengaluru"
+                        placeholder="e.g. New Delhi"
                         value={city}
                         onChange={(e) => setCity(e.target.value)}
                       />

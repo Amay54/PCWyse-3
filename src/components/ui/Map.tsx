@@ -132,8 +132,8 @@ export const Map: React.FC<MapProps> = ({
   // Animate delivery partner movement smoothly
   const animatedDeliveryLoc = useAnimatedCoords(deliveryLocation, 1200);
 
-  // Compute map center (prioritize delivery partner -> customer -> technician -> Bangalore default)
-  const defaultCenter: [number, number] = [12.9716, 77.5946];
+  // Compute map center (prioritize delivery partner -> customer -> technician -> Delhi NCR default)
+  const defaultCenter: [number, number] = [28.6139, 77.2090];
   let center: [number, number] = defaultCenter;
 
   if (deliveryLocation) {
