@@ -112,7 +112,7 @@ BEGIN
     JOIN pg_namespace nsp ON nsp.oid = rel.relnamespace
     WHERE rel.relname = 'delivery_assignments' 
       AND con.contype = 'c' 
-      AND (con.consrc LIKE '%status%' OR pg_get_constraintdef(con.oid) LIKE '%status%');
+      AND pg_get_constraintdef(con.oid) LIKE '%status%';
       
     IF constraint_name IS NOT NULL THEN
         EXECUTE 'ALTER TABLE public.delivery_assignments DROP CONSTRAINT ' || constraint_name;
