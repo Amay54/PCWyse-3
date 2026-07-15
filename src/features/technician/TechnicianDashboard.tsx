@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
 import { toast } from '@/components/ui/Toast';
@@ -13,19 +13,529 @@ import { Textarea } from '@/components/ui/Textarea';
 import { TableSkeleton } from '@/components/ui/Loaders';
 import { NoJobs } from '@/components/ui/EmptyStates';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
-import { repairEngine } from '@/services/engines/repairEngine';
 import { assignmentEngine } from '@/services/engines/assignmentEngine';
 import { pricingEngine } from '@/services/engines/pricingEngine';
 import { videoEngine } from '@/services/engines/videoEngine';
-import { auditEngine } from '@/utils/auditEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { paymentEngine } from '@/services/engines/paymentEngine';
 import { Map } from '@/components/ui/Map';
 import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
+import { trackingEngine } from '@/services/engines/trackingEngine';
+import { cn } from '@/lib/utils';
+import { TechnicianProfile } from './TechnicianProfile';
 
 export const TechnicianDashboard: React.FC = () => {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  // Tab mapping derived synchronously from pathname to avoid effect side-effects
+  const activeTab = location.pathname.split('/').pop() || 'jobs';
+
+  // Dashboard data lists
+  const [techProfile, setTechProfile] = useState<any | null>(null);
+  const [availableJobs, setAvailableJobs] = useState<any[]>([]);
+  const [activeRepairs, setActiveRepairs] = useState<any[]>([]);
+  const [completedRepairs, setCompletedRepairs] = useState<any[]>([]);
+  const [consultations, setConsultations] = useState<any[]>([]);
+  const [payments, setPayments] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // Active modal/selection operations
+  const [selectedRepair, setSelectedRepair] = useState<any | null>(null);
+  const [showDiagnosisModal, setShowDiagnosisModal] = useState(false);
+  
+  // Quote diagnosis form state
+  const [diagnosticNotes, setDiagnosticNotes] = useState('');
+  const [partCost, setPartCost] = useState(0);
+  const [laborCost, setLaborCost] = useState(0);
+  const [submittingQuote, setSubmittingQuote] = useState(false);
+  const [acceptingJobId, setAcceptingJobId] = useState<string | null>(null);
+
+  // Geolocation tracking state
+  const [gpsTrackingActive, setGpsTrackingActive] = useState(false);
+  const watchIdRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (user) {
+      loadTechnicianData();
+    }
+  }, [user]);
+
+  useEffect(() => {
+    if (techProfile) {
+      const repairsChannel = supabase
+        .channel(`tech-dashboard-${techProfile.id}`)
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'repair_requests',
+          },
+          () => {
+            fetchDashboardJobs(techProfile.id);
+          }
+        )
+        .subscribe();
+
+      return () => {
+        supabase.removeChannel(repairsChannel);
+      };
+    }
+  }, [techProfile]);
+
+  // GPS geolocation automatic tracking effect
+  useEffect(() => {
+    const hasTrackableRepair = activeRepairs.some((r) =>
+      ['Accepted', 'Travelling', 'Reached'].includes(r.repair_status)
+    );
+
+    if (hasTrackableRepair && !watchIdRef.current) {
+      startGpsTracking();
+    } else if (!hasTrackableRepair && watchIdRef.current) {
+      stopGpsTracking();
+    }
+
+    return () => {
+      stopGpsTracking();
+    };
+  }, [activeRepairs, techProfile]);
+
+  const startGpsTracking = () => {
+    if (!navigator.geolocation) {
+      console.warn('Geolocation is not supported by this browser.');
+      return;
+    }
+
+    setGpsTrackingActive(true);
+    watchIdRef.current = navigator.geolocation.watchPosition(
+      async (position) => {
+        const { latitude, longitude, speed, heading } = position.coords;
+        
+        // Update technician's profile coords
+        if (techProfile) {
+          await (supabase
+            .from('technician_profiles') as any)
+            .update({
+              latitude,
+              longitude,
+              updated_at: new Date().toISOString(),
+            })
+            .eq('id', techProfile.id);
+        }
+
+        // Log coordinate ping to delivery_tracking db
+        const trackableRepair = activeRepairs.find((r) =>
+          ['Accepted', 'Travelling', 'Reached'].includes(r.repair_status)
+        );
+
+        if (trackableRepair) {
+          await (supabase.from('delivery_tracking') as any).insert({
+            latitude,
+            longitude,
+            speed: speed || 0,
+            heading: heading || 0,
+            repair_request_id: trackableRepair.id,
+            delivery_partner_id: user?.id,
+            timestamp: new Date().toISOString(),
+          });
+        }
+      },
+      (error) => {
+        console.error('watchPosition error:', error);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
+
+  const stopGpsTracking = () => {
+    if (watchIdRef.current !== null) {
+      navigator.geolocation.clearWatch(watchIdRef.current);
+      watchIdRef.current = null;
+    }
+    setGpsTrackingActive(false);
+  };
+
+  async function loadTechnicianData() {
+    setLoading(true);
+    try {
+      const { data: profileData, error: profError } = await (supabase
+        .from('technician_profiles') as any)
+        .select('*')
+        .eq('profile_id', profile?.id || user?.id)
+        .maybeSingle();
+
+      if (profError) throw profError;
+
+      if (!profileData) {
+        setTechProfile(null);
+        setLoading(false);
+        return;
+      }
+
+      setTechProfile(profileData);
+      await fetchDashboardJobs(profileData.id);
+      
+    } catch {
+      toast.error('Failed to load dashboard parameters.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function fetchDashboardJobs(techId: string) {
+    try {
+      // 1. Fetch available jobs (Submitted repairs without technician)
+      const { data: availData, error: availErr } = await (supabase
+        .from('repair_requests') as any)
+        .select(`
+          *,
+          customer:customer_id(full_name, email, phone_number)
+        `)
+        .eq('repair_status', 'Submitted')
+        .is('technician_id', null)
+        .order('created_at', { ascending: false });
+
+      if (availErr) throw availErr;
+      setAvailableJobs(availData || []);
+
+      // 2. Fetch assigned active repairs (Accepted, Pickup Assigned, Laptop Picked, Diagnosis, Repairing, Testing, Returning, Delivered)
+      const { data: activeData, error: activeErr } = await (supabase
+        .from('repair_requests') as any)
+        .select(`
+          *,
+          customer:customer_id(full_name, email, phone_number),
+          pickup_address:pickup_address_id(*),
+          delivery:delivery_partner_id(id, full_name, phone_number),
+          delivery_assignment:delivery_assignments(*)
+        `)
+        .eq('technician_id', techId)
+        .not('repair_status', 'in', '("Completed","Cancelled")')
+        .order('updated_at', { ascending: false });
+
+      if (activeErr) throw activeErr;
+      setActiveRepairs(activeData || []);
+
+      // 3. Fetch completed repairs
+      const { data: compData, error: compErr } = await (supabase
+        .from('repair_requests') as any)
+        .select(`
+          *,
+          customer:customer_id(full_name)
+        `)
+        .eq('technician_id', techId)
+        .eq('repair_status', 'Completed')
+        .order('updated_at', { ascending: false });
+
+      if (compErr) throw compErr;
+      setCompletedRepairs(compData || []);
+
+      // 4. Fetch consultation calendar bookings
+      const { data: conData, error: conErr } = await (supabase
+        .from('consultation_bookings') as any)
+        .select(`
+          *,
+          customer:customer_id(full_name),
+          repair:repair_request_id(brand, model)
+        `)
+        .eq('technician_id', techId)
+        .order('scheduled_date', { ascending: false });
+
+      if (conErr) throw conErr;
+      setConsultations(conData || []);
+
+      // 5. Fetch payment records to calculate earnings splits directly associated with technician's repairs
+      const techRepairIds = (activeData || []).concat(compData || []).map((r: any) => r.id);
+      
+      let payData: any[] = [];
+      if (techRepairIds.length > 0) {
+        const { data, error: payErr } = await (supabase
+          .from('payments') as any)
+          .select('*')
+          .in('repair_request_id', techRepairIds)
+          .eq('payment_status', 'Paid');
+
+        if (payErr) throw payErr;
+        payData = data || [];
+      }
+      setPayments(payData);
+
+    } catch (err: any) {
+      console.error(err);
+    }
+  }
+
+  const handleAcceptJob = async (job: any) => {
+    if (!techProfile) return;
+    setAcceptingJobId(job.id);
+    
+    try {
+      const lockRes = await assignmentEngine.lockAndAssignJob(job.id, techProfile.id);
+      if (!lockRes.success) {
+        toast.error(lockRes.error || 'This job has already been accepted by another technician.');
+        fetchDashboardJobs(techProfile.id);
+        return;
+      }
+
+      await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: job.id,
+          status: 'Accepted',
+          changed_by: user?.id,
+          remarks: `Job accepted by technician ${techProfile.shop_name || 'Freelancer'}.`,
+        });
+
+      await (supabase
+        .from('notifications') as any)
+        .insert({
+          user_id: job.customer_id,
+          title: 'Repair Request Accepted',
+          message: `Your repair request for ${job.brand} ${job.model} has been accepted by technician. Status updated to Accepted.`,
+          notification_type: 'Repair',
+          is_read: false,
+        });
+
+      toast.success('Repair request accepted! Moving to your active workspace.');
+      fetchDashboardJobs(techProfile.id);
+      navigate('/technician/dashboard/workbench');
+    } catch (err: any) {
+      toast.error(err.message || 'Acceptance failed.');
+    } finally {
+      setAcceptingJobId(null);
+    }
+  };
+
+  const handleRejectJob = async (job: any) => {
+    if (!techProfile) return;
+    try {
+      await supabase
+        .from('notifications')
+        .delete()
+        .eq('user_id', techProfile.profile_id)
+        .like('message', `%${job.id.slice(0, 8)}%`);
+
+      const { data: queueData } = await (supabase
+        .from('dispatch_queue') as any)
+        .select('*')
+        .eq('repair_request_id', job.id)
+        .eq('processed', true)
+        .order('round', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const currentRound = queueData ? queueData.round : 1;
+
+      await (supabase
+        .from('dispatch_queue') as any)
+        .insert({
+          repair_request_id: job.id,
+          round: currentRound + 1,
+          escalate_at: new Date().toISOString(),
+          processed: false,
+        });
+
+      await supabase.rpc('process_dispatch_queue');
+
+      toast.success('Job offer rejected. Re-routing to next available technician.');
+      fetchDashboardJobs(techProfile.id);
+    } catch (err: any) {
+      console.error('Reject job failed:', err);
+    }
+  };
+
+  const handleOpenDiagnosis = (repair: any) => {
+    setSelectedRepair(repair);
+    setDiagnosticNotes(repair.diagnostic_notes || '');
+    setPartCost(repair.part_cost || 0);
+    setLaborCost(repair.labor_cost || 0);
+    setShowDiagnosisModal(true);
+  };
+
+  const handleSubmitRevisedQuote = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRepair || !techProfile) return;
+
+    setSubmittingQuote(true);
+    try {
+      const pricingBreakdown = pricingEngine.calculatePrice({
+        issueCategory: selectedRepair.problem_category,
+        priority: selectedRepair.priority_type === 'Emergency' ? 'urgent' : selectedRepair.priority_type === 'Express' ? 'express' : 'standard',
+      });
+
+      const totalRevisedAmount = pricingBreakdown.totalPrice + Number(partCost) + Number(laborCost);
+
+      const { error: updateErr } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          diagnostic_notes: diagnosticNotes,
+          part_cost: Number(partCost),
+          labor_cost: Number(laborCost),
+          estimated_price: totalRevisedAmount,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', selectedRepair.id);
+
+      if (updateErr) throw updateErr;
+
+      const { data: existingPayment } = await (supabase
+        .from('payments') as any)
+        .select('id')
+        .eq('repair_request_id', selectedRepair.id)
+        .eq('payment_status', 'Pending')
+        .maybeSingle();
+
+      if (existingPayment) {
+        const { error: payUpdateErr } = await (supabase
+          .from('payments') as any)
+          .update({
+            amount: totalRevisedAmount,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', existingPayment.id);
+
+        if (payUpdateErr) throw payUpdateErr;
+      }
+
+      await notificationEngine.triggerExtended({
+        userId: selectedRepair.customer_id,
+        role: 'customer',
+        templateName: 'quoteReady',
+        entityId: selectedRepair.id,
+      });
+
+      toast.success('Revised diagnostic quotation dispatched to customer for approval.');
+      setShowDiagnosisModal(false);
+      fetchDashboardJobs(techProfile.id);
+    } catch (err: any) {
+      toast.error(err.message || 'Quotation submission failed.');
+    } finally {
+      setSubmittingQuote(false);
+    }
+  };
+
+  const handleProgressRepair = async (repair: any, nextSubStatus: string) => {
+    if (!techProfile) return;
+    
+    let parentStatus: any = repair.repair_status;
+    let remarks = `Repair progressed to ${nextSubStatus} stage by technician.`;
+
+    if (nextSubStatus === 'Travelling') {
+      parentStatus = 'Accepted';
+      remarks = 'Technician is en route to the customer location.';
+    } else if (nextSubStatus === 'Reached') {
+      parentStatus = 'Accepted';
+      remarks = 'Technician has arrived at the customer location.';
+    } else if (nextSubStatus === 'Diagnosis Started') {
+      parentStatus = 'Diagnosis';
+      remarks = 'Technician has started diagnosing the device.';
+    } else if (nextSubStatus === 'Repair In Progress') {
+      parentStatus = 'Repairing';
+      remarks = 'Technician has started the physical repair process.';
+    } else if (nextSubStatus === 'Waiting Parts') {
+      parentStatus = 'Diagnosis';
+      remarks = 'Repair on hold awaiting component part procurement.';
+    } else if (nextSubStatus === 'Repair Completed') {
+      parentStatus = 'Testing';
+      remarks = 'Repair finished. Device is undergoing quality control tests.';
+    } else if (nextSubStatus === 'Ready for Delivery') {
+      parentStatus = repair.delivery_required ? 'Returning' : 'Completed';
+      remarks = 'Device is fully serviced and prepared for final delivery.';
+    }
+
+    try {
+      const { error: updateErr } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          repair_status: parentStatus,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', repair.id);
+
+      if (updateErr) throw updateErr;
+
+      const { error: historyErr } = await (supabase
+        .from('repair_status_history') as any)
+        .insert({
+          repair_request_id: repair.id,
+          status: nextSubStatus,
+          remarks,
+          changed_by: user!.id,
+        });
+
+      if (historyErr) throw historyErr;
+
+      await (supabase
+        .from('notifications') as any)
+        .insert({
+          user_id: repair.customer_id,
+          title: `Status Updated: ${nextSubStatus}`,
+          message: `Your repair request status has been updated: ${remarks}`,
+          notification_type: 'Repair',
+          is_read: false,
+        });
+
+      if (nextSubStatus === 'Ready for Delivery' && repair.delivery_required) {
+        await assignmentEngine.autoDispatchDeliveryPartners(repair.id);
+      }
+
+      toast.success(`Job progressed to: ${nextSubStatus}`);
+      fetchDashboardJobs(techProfile.id);
+    } catch (err: any) {
+      console.error(err);
+      toast.error(err.message || 'Failed to update repair progress.');
+    }
+  };
+
+  // Payout splits: 80% technician share, 20% platform share
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const startOfWeek = new Date(now.setDate(now.getDate() - now.getDay())); // Sunday
+  const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+
+  let todayEarnings = 0;
+  let weeklyEarnings = 0;
+  let monthlyEarnings = 0;
+  let totalEarnings = 0;
+  let commissionAmount = 0;
+  let platformDeductions = 0;
+
+  payments.forEach((pay) => {
+    const matchingRepair = completedRepairs.find((r) => r.id === pay.repair_request_id);
+    if (!matchingRepair) return;
+
+    const subtotal = pay.amount / 1.18; // exclude 18% GST
+    const splits = paymentEngine.calculatePayout(subtotal, 0); 
+    const techAmount = splits.technicianAmount;
+    const platAmount = splits.platformAmount;
+
+    totalEarnings += techAmount;
+    commissionAmount += techAmount;
+    platformDeductions += platAmount;
+
+    const payDate = new Date(pay.created_at);
+    if (payDate >= startOfToday) {
+      todayEarnings += techAmount;
+    }
+    if (payDate >= startOfWeek) {
+      weeklyEarnings += techAmount;
+    }
+    if (payDate >= startOfMonth) {
+      monthlyEarnings += techAmount;
+    }
+  });
+
+  const pendingPayout = activeRepairs.reduce((acc, r) => {
+    const matchingPayment = payments.find((p) => p.repair_request_id === r.id);
+    if (matchingPayment) {
+      const subtotal = matchingPayment.amount / 1.18;
+      const splits = paymentEngine.calculatePayout(subtotal, 0);
+      return acc + splits.technicianAmount;
+    }
+    return acc;
+  }, 0);
 
   const TechnicianLiveTrackingMap: React.FC<{ repair: any }> = ({ repair }) => {
     const [courierLocation, setCourierLocation] = useState<{ lat: number; lng: number } | undefined>(undefined);
@@ -118,384 +628,18 @@ export const TechnicianDashboard: React.FC = () => {
       </div>
     );
   };
-  
-  // Dashboard data lists
-  const [techProfile, setTechProfile] = useState<any | null>(null);
-  const [availableJobs, setAvailableJobs] = useState<any[]>([]);
-  const [activeRepairs, setActiveRepairs] = useState<any[]>([]);
-  const [completedRepairs, setCompletedRepairs] = useState<any[]>([]);
-  const [consultations, setConsultations] = useState<any[]>([]);
-  const [payments, setPayments] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
 
-  // Active modal operations
-  const [selectedRepair, setSelectedRepair] = useState<any | null>(null);
-  const [showDiagnosisModal, setShowDiagnosisModal] = useState(false);
-  
-  // Quote diagnosis form state
-  const [diagnosticNotes, setDiagnosticNotes] = useState('');
-  const [partCost, setPartCost] = useState(0);
-  const [laborCost, setLaborCost] = useState(0);
-  const [submittingQuote, setSubmittingQuote] = useState(false);
-  const [acceptingJobId, setAcceptingJobId] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (user) {
-      loadTechnicianData();
-    }
-  }, [user]);
-
-  useEffect(() => {
-    if (techProfile) {
-      // Setup Realtime listeners for available jobs & active repairs updates
-      const repairsChannel = supabase
-        .channel(`tech-dashboard-${techProfile.id}`)
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'repair_requests',
-          },
-          () => {
-            fetchDashboardJobs(techProfile.id);
-          }
-        )
-        .subscribe();
-
-      return () => {
-        supabase.removeChannel(repairsChannel);
-      };
-    }
-  }, [techProfile]);
-
-  async function loadTechnicianData() {
-    setLoading(true);
-    try {
-      // 1. Fetch technician profile
-      const { data: profileData, error: profError } = await (supabase
-        .from('technician_profiles') as any)
-        .select('*')
-        .eq('profile_id', user?.id)
-        .maybeSingle();
-
-      if (profError) throw profError;
-
-      if (!profileData) {
-        // Redirect to setup profile or show setup alert
-        setTechProfile(null);
-        setLoading(false);
-        return;
-      }
-
-      setTechProfile(profileData);
-      await fetchDashboardJobs(profileData.id);
-      
-    } catch {
-      toast.error('Failed to load dashboard parameters.');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  async function fetchDashboardJobs(techId: string) {
-    try {
-      // 1. Fetch available jobs (Submitted repairs without technician)
-      const { data: availData, error: availErr } = await (supabase
-        .from('repair_requests') as any)
-        .select(`
-          *,
-          customer:customer_id(full_name, email, phone_number)
-        `)
-        .eq('repair_status', 'Submitted')
-        .is('technician_id', null)
-        .order('created_at', { ascending: false });
-
-      if (availErr) throw availErr;
-      setAvailableJobs(availData || []);
-
-      // 2. Fetch assigned active repairs (Accepted, Pickup Assigned, Laptop Picked, Diagnosis, Repairing, Testing, Returning, Delivered)
-      const { data: activeData, error: activeErr } = await (supabase
-        .from('repair_requests') as any)
-        .select(`
-          *,
-          customer:customer_id(full_name, email, phone_number),
-          pickup_address:pickup_address_id(*),
-          delivery:delivery_partner_id(id, full_name, phone_number),
-          delivery_assignment:delivery_assignments(*)
-        `)
-        .eq('technician_id', techId)
-        .not('repair_status', 'in', '("Completed","Cancelled")')
-        .order('updated_at', { ascending: false });
-
-      if (activeErr) throw activeErr;
-      setActiveRepairs(activeData || []);
-
-      // 3. Fetch completed repairs
-      const { data: compData, error: compErr } = await (supabase
-        .from('repair_requests') as any)
-        .select(`
-          *,
-          customer:customer_id(full_name)
-        `)
-        .eq('technician_id', techId)
-        .eq('repair_status', 'Completed')
-        .order('updated_at', { ascending: false });
-
-      if (compErr) throw compErr;
-      setCompletedRepairs(compData || []);
-
-      // 4. Fetch consultation calendar bookings
-      const { data: conData, error: conErr } = await (supabase
-        .from('consultation_bookings') as any)
-        .select(`
-          *,
-          customer:customer_id(full_name),
-          repair:repair_request_id(brand, model)
-        `)
-        .eq('technician_id', techId)
-        .order('scheduled_date', { ascending: false });
-
-      if (conErr) throw conErr;
-      setConsultations(conData || []);
-
-      // 5. Fetch payment records to calculate earnings splits
-      const { data: payData, error: payErr } = await (supabase
-        .from('payments') as any)
-        .select('*')
-        .eq('payment_status', 'Paid');
-
-      if (payErr) throw payErr;
-      setPayments(payData || []);
-
-    } catch (err: any) {
-      console.error(err);
-    }
-  }
-
-  const handleAcceptJob = async (job: any) => {
-    if (!techProfile) return;
-    setAcceptingJobId(job.id);
-    
-    try {
-      // 1. Perform job locking check and assignment
-      const lockRes = await assignmentEngine.lockAndAssignJob(job.id, techProfile.id);
-      if (!lockRes.success) {
-        toast.error(lockRes.error || 'This job has already been accepted by another technician.');
-        fetchDashboardJobs(techProfile.id);
-        return;
-      }
-
-      // 2. Perform technician profile qualification checks
-      const eligibility = assignmentEngine.checkEligibility(techProfile, job.problem_category);
-      if (!eligibility.eligible) {
-        toast.warning(`Eligibility Warning: ${eligibility.reason}`);
-      }
-
-      // 3. Insert milestone history log
-      const { error: histError } = await (supabase
-        .from('repair_status_history') as any)
-        .insert({
-          repair_request_id: job.id,
-          status: 'Accepted',
-          remarks: `Job accepted by technician shop: ${techProfile.shop_name || 'Freelancer'}`,
-          changed_by: user?.id,
-        });
-
-      if (histError) throw histError;
-
-      // 4. Log audit action
-      await auditEngine.logAssignment(job.id, {
-        userId: user!.id,
-        role: 'technician',
-      });
-
-      // 6. Trigger client in-app notification alerts
-      await notificationEngine.triggerExtended({
-        userId: job.customer_id,
-        role: 'customer',
-        templateName: 'technicianAssigned',
-        entityId: job.id,
-      });
-
-      // Expire other technician notifications
-      await assignmentEngine.expireOtherTechnicianNotifications(job.id, techProfile.id);
-
-      // Auto-dispatch nearby delivery partners automatically
-      await assignmentEngine.autoDispatchDeliveryPartners(job.id);
-
-      toast.success('Job accepted successfully! Awaiting pickup logistics.');
-      fetchDashboardJobs(techProfile.id);
-    } catch (err: any) {
-      toast.error(err.message || 'Job acceptance failed.');
-    } finally {
-      setAcceptingJobId(null);
-    }
-  };
-
-  const handleOpenDiagnosis = (repair: any) => {
-    setSelectedRepair(repair);
-    setDiagnosticNotes(repair.diagnostic_notes || '');
-    setPartCost(repair.part_cost || 0);
-    setLaborCost(repair.labor_cost || 0);
-    setShowDiagnosisModal(true);
-  };
-
-  const handleSubmitRevisedQuote = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedRepair || !techProfile) return;
-
-    setSubmittingQuote(true);
-    try {
-      // 1. Calculate revised quote price including multipliers & surcharges
-      const pricingBreakdown = pricingEngine.calculatePrice({
-        issueCategory: selectedRepair.problem_category,
-        priority: selectedRepair.priority_type === 'Emergency' ? 'urgent' : selectedRepair.priority_type === 'Express' ? 'express' : 'standard',
-      });
-
-      const totalRevisedAmount = pricingBreakdown.totalPrice + Number(partCost) + Number(laborCost);
-
-      // 2. Update repair_requests fields
-      const { error: updateErr } = await (supabase
-        .from('repair_requests') as any)
-        .update({
-          diagnostic_notes: diagnosticNotes,
-          part_cost: Number(partCost),
-          labor_cost: Number(laborCost),
-          estimated_price: totalRevisedAmount,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', selectedRepair.id);
-
-      if (updateErr) throw updateErr;
-
-      // 3. Update or create the pending payment invoice amount
-      const { data: existingPayment } = await (supabase
-        .from('payments') as any)
-        .select('id')
-        .eq('repair_request_id', selectedRepair.id)
-        .eq('payment_status', 'Pending')
-        .maybeSingle();
-
-      if (existingPayment) {
-        const { error: payUpdateErr } = await (supabase
-          .from('payments') as any)
-          .update({
-            amount: totalRevisedAmount,
-            updated_at: new Date().toISOString(),
-          })
-          .eq('id', existingPayment.id);
-
-        if (payUpdateErr) throw payUpdateErr;
-      }
-
-      // 4. Dispatch quote alerts to customer
-      await notificationEngine.triggerExtended({
-        userId: selectedRepair.customer_id,
-        role: 'customer',
-        templateName: 'quoteReady',
-        entityId: selectedRepair.id,
-      });
-
-      toast.success('Revised diagnostic quotation dispatched to customer for approval.');
-      setShowDiagnosisModal(false);
-      fetchDashboardJobs(techProfile.id);
-    } catch (err: any) {
-      toast.error(err.message || 'Quotation submission failed.');
-    } finally {
-      setSubmittingQuote(false);
-    }
-  };
-
-  const handleProgressRepair = async (repair: any, nextStatus: any) => {
-    if (!techProfile) return;
-    try {
-      const res = await repairEngine.transitionStatus(
-        repair.id,
-        repair.repair_status,
-        nextStatus,
-        user!.id,
-        `Repairs progressed to ${nextStatus} stage by technician.`
-      );
-
-      if (!res.success) throw new Error(res.error);
-
-      await auditEngine.logRepairStatus(repair.id, repair.repair_status, nextStatus, {
-        userId: user!.id,
-        role: 'technician',
-      });
-
-      toast.success(`Job status updated to: ${nextStatus}`);
-      if (nextStatus === 'Returning') {
-        await assignmentEngine.autoDispatchDeliveryPartners(repair.id);
-      }
-      fetchDashboardJobs(techProfile.id);
-    } catch (err: any) {
-      toast.error(err.message || 'Failed to update repair progress.');
-    }
-  };
-
-  // Calculate earnings split summary: technician receives 80% split of payment subtotal
-  const totalEarnings = payments.reduce((acc, pay) => {
-    const isThisTech = activeRepairs.concat(completedRepairs).some((r) => r.id === pay.repair_request_id);
-    if (!isThisTech) return acc;
-    // Calculate 80% technician share
-    const splits = paymentEngine.calculatePayout(pay.amount / 1.18, 0); // exclude 18% GST share
-    return acc + splits.technicianAmount;
-  }, 0);
-
-  if (loading) {
+  const renderJobsTab = () => {
     return (
-      <DashboardLayout>
-        <TableSkeleton rows={4} cols={5} />
-      </DashboardLayout>
-    );
-  }
-
-  if (!techProfile) {
-    return (
-      <DashboardLayout>
-        <div className="max-w-md mx-auto text-center space-y-4 py-16">
-          <h2 className="text-2xl font-bold text-slate-800">Profile Setup Required</h2>
-          <p className="text-xs text-neutral leading-relaxed">
-            You must configure your operating shop/freelancer details and upload Aadhaar credentials before accepting jobs.
-          </p>
-          <Link to="/technician/profile">
-            <Button>Configure Operating Profile</Button>
-          </Link>
-        </div>
-      </DashboardLayout>
-    );
-  }
-
-  return (
-    <DashboardLayout>
       <div className="space-y-8">
-        {/* Header Panel */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-5">
-          <div>
-            <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Technician Console</h1>
-            <p className="text-sm text-neutral mt-1">
-              Manage incoming repair requests, construct diagnostic quote breakdowns, and track wallet balances.
-            </p>
-          </div>
-          <div className="flex items-center gap-3">
-            <Link to="/technician/profile">
-              <Button variant="outline" size="sm">
-                Profile & Settings
-              </Button>
-            </Link>
-          </div>
-        </div>
-
         {/* Stats widgets */}
         <div className="grid gap-4 sm:grid-cols-3">
           <Card className="p-5 border-slate-200 shadow-sm flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Earnings Wallet</p>
-              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">${totalEarnings.toFixed(2)}</h3>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">₹{totalEarnings.toFixed(2)}</h3>
             </div>
-            <span className="p-2.5 rounded-full bg-success/10 text-success text-sm font-bold">$</span>
+            <span className="p-2.5 rounded-full bg-success/10 text-success text-sm font-bold">₹</span>
           </Card>
           <Card className="p-5 border-slate-200 shadow-sm flex items-center justify-between">
             <div>
@@ -507,7 +651,7 @@ export const TechnicianDashboard: React.FC = () => {
           <Card className="p-5 border-slate-200 shadow-sm flex items-center justify-between">
             <div>
               <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Average Rating</p>
-              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{techProfile.average_rating || '5.00'} / 5</h3>
+              <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{techProfile?.average_rating || '5.00'} / 5</h3>
             </div>
             <span className="p-2.5 rounded-full bg-warning/10 text-warning text-sm font-bold">★</span>
           </Card>
@@ -521,10 +665,9 @@ export const TechnicianDashboard: React.FC = () => {
           ) : (
             <div className="grid gap-6 md:grid-cols-2">
               {availableJobs.map((job) => {
-                // Calculate travel & difficulty estimations
                 const dist = assignmentEngine.calculateDistance(
-                  { lat: techProfile.latitude || 12.9716, lng: techProfile.longitude || 77.5946 }, // Bengaluru hub
-                  { lat: 12.9279, lng: 77.6271 }
+                  { lat: techProfile?.latitude || 28.6139, lng: techProfile?.longitude || 77.2090 },
+                  { lat: job.pickup_address?.latitude || 28.6139, lng: job.pickup_address?.longitude || 77.2090 }
                 );
                 
                 const timeText = assignmentEngine.estimateTravelTime(dist);
@@ -545,123 +688,38 @@ export const TechnicianDashboard: React.FC = () => {
                       </p>
 
                       <div className="grid grid-cols-2 gap-3 text-[11px] border-t pt-3 mb-4 text-slate-500 font-semibold">
-                        <div>Pickup Distance: <span className="font-bold text-slate-700">{dist} KM</span></div>
+                        <div>Pickup Distance: <span className="font-bold text-slate-700">{dist.toFixed(1)} KM</span></div>
                         <div>Estimated Travel: <span className="font-bold text-slate-700">{timeText}</span></div>
                         <div>Duration Estimate: <span className="font-bold text-slate-700">2-3 Hours</span></div>
                         <div>Difficulty Level: <span className="font-bold text-slate-700">Medium</span></div>
                       </div>
                     </div>
 
-                    <div className="border-t pt-3 flex items-center justify-between mt-3">
+                    <div className="border-t pt-3 flex items-center justify-between mt-3 gap-2">
                       <div>
                         <p className="text-[10px] font-bold text-slate-400 uppercase">Payout Split (80%)</p>
-                        <p className="font-extrabold text-success text-base">${payoutSplits.technicianAmount}</p>
+                        <p className="font-extrabold text-success text-base">₹{payoutSplits.technicianAmount.toFixed(2)}</p>
                       </div>
-                      <Button
-                        size="sm"
-                        loading={acceptingJobId === job.id}
-                        onClick={() => handleAcceptJob(job)}
-                      >
-                        Accept Job Request
-                      </Button>
+                      <div className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => handleRejectJob(job)}
+                        >
+                          Reject
+                        </Button>
+                        <Button
+                          size="sm"
+                          loading={acceptingJobId === job.id}
+                          onClick={() => handleAcceptJob(job)}
+                        >
+                          Accept Job Request
+                        </Button>
+                      </div>
                     </div>
                   </Card>
                 );
               })}
-            </div>
-          )}
-        </div>
-
-        {/* Active repairs queue */}
-        <div>
-          <h2 className="text-lg font-bold text-slate-800 mb-4">Active Repairs Queue ({activeRepairs.length})</h2>
-          {activeRepairs.length === 0 ? (
-            <div className="text-center py-10 bg-white border border-slate-200 rounded-lg">
-              <p className="text-xs text-slate-400 font-bold">No active repairs in progress. Accept pool jobs above to start.</p>
-            </div>
-          ) : (
-            <div className="grid gap-6 md:grid-cols-2">
-              {activeRepairs.map((repair) => (
-                <Card key={repair.id} className="p-5 border-slate-200 shadow-md flex flex-col justify-between">
-                  <div>
-                    <div className="flex items-center justify-between mb-2">
-                      <h4 className="font-bold text-slate-800 text-base">{repair.brand} {repair.model}</h4>
-                      <StatusBadge status={repair.repair_status} type="repair" />
-                    </div>
-                    <p className="text-xs text-slate-500 mb-2">Request ID: #{repair.id.slice(0, 8)}</p>
-                    <p className="text-xs text-slate-600 mb-2">
-                      <strong>Client:</strong> {repair.customer?.full_name || 'PCWyse Customer'} ({repair.customer?.phone_number})
-                    </p>
-
-                    {/* Geolocation Details & Address */}
-                    <div className="text-xs text-slate-500 space-y-1 mb-3 bg-slate-50 p-2.5 rounded border font-semibold">
-                      <p className="truncate">📍 <strong>Customer Address:</strong> {repair.pickup_address?.address_line || 'Customer Address'}, {repair.pickup_address?.city || ''}</p>
-                      {repair.delivery && (
-                        <p>🚚 <strong>Courier Partner:</strong> {repair.delivery.full_name} ({repair.delivery.phone_number})</p>
-                      )}
-                    </div>
-
-                    {/* Live Courier Tracking Map */}
-                    {repair.delivery_assignment && (
-                      <TechnicianLiveTrackingMap repair={repair} />
-                    )}
-
-                    {/* Operational alerts */}
-                    {repair.repair_status === 'Diagnosis' && !repair.diagnostic_notes && (
-                      <div className="bg-warning/5 border border-warning/20 p-2.5 rounded text-[11px] text-warning font-bold mb-4 animate-pulse">
-                        ⚠ Diagnostics & part quotes setup required to proceed with repair.
-                      </div>
-                    )}
-
-                    {repair.repair_status === 'Diagnosis' && repair.diagnostic_notes && (
-                      <div className="bg-slate-50 border p-2.5 rounded text-[11px] text-slate-600 font-semibold mb-4">
-                        ℹ Revised quote sent. Awaiting Customer approval checklist.
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="border-t pt-3 flex items-center justify-end gap-2 mt-4">
-                    {/* Diagnosis trigger */}
-                    {repair.repair_status === 'Diagnosis' && (
-                      <Button size="sm" onClick={() => handleOpenDiagnosis(repair)}>
-                        {repair.diagnostic_notes ? 'Edit Quote Details' : 'Configure Diagnostics Sheet'}
-                      </Button>
-                    )}
-
-                    {/* Repairing status triggers */}
-                    {repair.repair_status === 'Repairing' && (
-                      <Button size="sm" onClick={() => handleProgressRepair(repair, 'Testing')}>
-                        Repairs Done (Begin QC Test)
-                      </Button>
-                    )}
-
-                    {/* Testing status trigger */}
-                    {repair.repair_status === 'Testing' && (
-                      <Button
-                        size="sm"
-                        disabled={repair.payment_status !== 'Paid'}
-                        onClick={() => handleProgressRepair(repair, 'Returning')}
-                      >
-                        {repair.payment_status === 'Paid' ? 'QC Passed (Dispatch Return)' : 'Awaiting Payment Settlement'}
-                      </Button>
-                    )}
-
-                    {/* Returning transit status triggers */}
-                    {repair.repair_status === 'Returning' && (
-                      <Button size="sm" onClick={() => handleProgressRepair(repair, 'Delivered')}>
-                        Mark Returned
-                      </Button>
-                    )}
-
-                    {/* Delivered status trigger */}
-                    {repair.repair_status === 'Delivered' && (
-                      <Button size="sm" onClick={() => handleProgressRepair(repair, 'Completed')}>
-                        Close Order
-                      </Button>
-                    )}
-                  </div>
-                </Card>
-              ))}
             </div>
           )}
         </div>
@@ -706,6 +764,376 @@ export const TechnicianDashboard: React.FC = () => {
           )}
         </div>
       </div>
+    );
+  };
+
+  const renderWorkbenchTab = () => {
+    if (activeRepairs.length === 0) {
+      return (
+        <div className="text-center py-12 bg-white border border-slate-200 rounded-lg">
+          <p className="text-xs text-slate-400 font-bold">No active repairs in progress. Accept pool jobs in the Jobs Board to start.</p>
+        </div>
+      );
+    }
+
+    const activeSelected = selectedRepair && activeRepairs.some(r => r.id === selectedRepair.id)
+      ? activeRepairs.find(r => r.id === selectedRepair.id)
+      : activeRepairs[0];
+
+    const customerLoc = activeSelected?.pickup_address ? {
+      lat: activeSelected.pickup_address.latitude || 28.6139,
+      lng: activeSelected.pickup_address.longitude || 77.2090,
+    } : undefined;
+
+    const timelineSteps = activeSelected
+      ? trackingEngine.generateTimeline(activeSelected.repair_status, activeSelected.delivery_assignment?.status, activeSelected.updated_at)
+      : [];
+
+    return (
+      <div className="grid gap-6 lg:grid-cols-3">
+        {/* Left Side: Active Queue list */}
+        <div className="lg:col-span-1 space-y-4">
+          <h3 className="font-bold text-slate-850 text-sm border-b pb-2">Active Queue</h3>
+          <div className="space-y-3">
+            {activeRepairs.map((repair) => {
+              const isSelected = repair.id === activeSelected?.id;
+              return (
+                <div
+                  key={repair.id}
+                  onClick={() => setSelectedRepair(repair)}
+                  className={cn(
+                    "p-4 border rounded-lg shadow-sm cursor-pointer transition-all flex flex-col justify-between hover:bg-slate-50",
+                    isSelected ? "bg-primary/5 border-primary ring-1 ring-primary" : "bg-white border-slate-200"
+                  )}
+                >
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <h4 className="font-bold text-slate-800 text-sm">{repair.brand} {repair.model}</h4>
+                      <p className="text-[10px] text-slate-400 font-bold mt-0.5">#{repair.id.slice(0, 8)}</p>
+                    </div>
+                    <StatusBadge status={repair.repair_status} type="repair" />
+                  </div>
+                  <p className="text-xs text-slate-500 mt-2 truncate font-semibold">
+                    📍 {repair.pickup_address?.address_line || 'Customer Address'}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Right Side: Detailed Workspace Panel */}
+        {activeSelected && (
+          <div className="lg:col-span-2 space-y-6">
+            <Card className="p-6 border-slate-200 shadow-md space-y-6 bg-white">
+              {/* Workspace Header */}
+              <div className="flex justify-between items-start border-b pb-4">
+                <div>
+                  <h3 className="text-xl font-extrabold text-slate-800">{activeSelected.brand} {activeSelected.model}</h3>
+                  <p className="text-xs text-slate-400 font-semibold mt-1">Request ID: {activeSelected.id}</p>
+                </div>
+                <StatusBadge status={activeSelected.repair_status} type="repair" />
+              </div>
+
+              {/* Grid detail sections */}
+              <div className="grid gap-6 sm:grid-cols-2 text-xs">
+                {/* Customer Details */}
+                <div className="space-y-2 border-r pr-4">
+                  <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Customer Details</h4>
+                  <p className="font-semibold text-slate-600"><strong>Name:</strong> {activeSelected.customer?.full_name || 'PCWyse Customer'}</p>
+                  <p className="font-semibold text-slate-600"><strong>Phone:</strong> {activeSelected.customer?.phone_number || ''}</p>
+                  <p className="font-semibold text-slate-600"><strong>Email:</strong> {activeSelected.customer?.email || ''}</p>
+                  <p className="font-semibold text-slate-600 leading-relaxed">
+                    <strong>Pickup Address:</strong> {activeSelected.pickup_address?.address_line || 'Address line'}, {activeSelected.pickup_address?.area || ''}, {activeSelected.pickup_address?.city || ''}
+                  </p>
+                </div>
+
+                {/* Device & Status Details */}
+                <div className="space-y-2 pl-2">
+                  <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Service Parameter</h4>
+                  <p className="font-semibold text-slate-600"><strong>Priority Category:</strong> <Badge variant="primary">{activeSelected.priority_type}</Badge></p>
+                  <p className="font-semibold text-slate-600"><strong>Appointment Date:</strong> {activeSelected.preferred_date}</p>
+                  <p className="font-semibold text-slate-600"><strong>Time Window:</strong> {activeSelected.preferred_time}</p>
+                  <p className="font-semibold text-slate-600"><strong>Estimated Bill:</strong> <span className="font-extrabold text-success">₹{activeSelected.estimated_price}</span></p>
+                </div>
+              </div>
+
+              {/* Map of customer location */}
+              {customerLoc && (
+                <div className="space-y-2">
+                  <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Location Coordinates</h4>
+                  <Map customerLocation={customerLoc} className="h-[220px] rounded-lg border shadow-inner" />
+                </div>
+              )}
+
+              {/* Live Courier Tracking Map */}
+              {activeSelected.delivery_assignment && (
+                <div className="space-y-2">
+                  <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Courier Live Tracking</h4>
+                  <TechnicianLiveTrackingMap repair={activeSelected} />
+                </div>
+              )}
+
+              {/* Timeline Steps progress list */}
+              <div className="space-y-3">
+                <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Service Timeline Tracking</h4>
+                <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-5 text-[10px] text-slate-500 font-bold border-t pt-3">
+                  {timelineSteps.map((step, idx) => (
+                    <div
+                      key={idx}
+                      className={cn(
+                        "p-2 border rounded-lg text-center flex flex-col justify-between h-[80px]",
+                        step.status === 'completed' ? "bg-success/5 border-success/30 text-success" :
+                        step.status === 'current' ? "bg-primary/5 border-primary text-primary" :
+                        "bg-slate-50 border-slate-200 text-slate-400"
+                      )}
+                    >
+                      <p className="truncate font-extrabold uppercase">{step.title}</p>
+                      <p className="text-[8px] font-semibold leading-tight line-clamp-2 mt-0.5">{step.description}</p>
+                      {step.timestamp && <span className="text-[8px] mt-1 font-bold">{step.timestamp}</span>}
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* GPS status */}
+              <div className="flex justify-between items-center bg-slate-50 border rounded-lg p-3 text-xs">
+                <div>
+                  <h4 className="font-bold text-slate-800">Live GPS tracking broadcast</h4>
+                  <p className="text-[10px] text-slate-500 mt-0.5">Sends active location logs to customer dashboard</p>
+                </div>
+                <span className={cn(
+                  "px-3 py-1 font-extrabold rounded-full border text-[10px]",
+                  gpsTrackingActive ? "bg-emerald-50 text-emerald-600 border-emerald-250 animate-pulse" : "bg-slate-100 text-slate-450 border-slate-200"
+                )}>
+                  {gpsTrackingActive ? "GPS ACTIVE" : "GPS STANDBY"}
+                </span>
+              </div>
+
+              {/* Action transitions board */}
+              <div className="border-t pt-5 space-y-4">
+                <h4 className="font-extrabold text-slate-850 uppercase tracking-wider text-[11px]">Lifecycle Progress Control Panel</h4>
+                <div className="flex flex-wrap items-center gap-3">
+                  {/* Diagnosis quote config trigger */}
+                  {activeSelected.repair_status === 'Diagnosis' && (
+                    <Button size="sm" onClick={() => handleOpenDiagnosis(activeSelected)}>
+                      {activeSelected.diagnostic_notes ? 'Edit Quote Details' : 'Configure Diagnostics Sheet'}
+                    </Button>
+                  )}
+
+                  {/* Accept -> Travelling */}
+                  {activeSelected.repair_status === 'Accepted' && (
+                    <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Travelling')}>
+                      Begin Journey (Travelling)
+                    </Button>
+                  )}
+
+                  {/* Travelling -> Reached */}
+                  {activeRepairs.some(r => r.id === activeSelected.id) && (
+                    <>
+                      {activeSelected.repair_status === 'Accepted' && (
+                        <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Reached')}>
+                          Arrived at Location (Reached)
+                        </Button>
+                      )}
+
+                      {/* Reached -> Diagnosis Started */}
+                      {activeSelected.repair_status === 'Accepted' && (
+                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
+                          Begin Diagnostics
+                        </Button>
+                      )}
+
+                      {/* Diagnosis Approved -> Repairing */}
+                      {activeSelected.repair_status === 'Diagnosis' && activeSelected.diagnostic_notes && (
+                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
+                          Start Servicing (Repair In Progress)
+                        </Button>
+                      )}
+
+                      {/* Repairing -> Waiting Parts */}
+                      {activeSelected.repair_status === 'Repairing' && (
+                        <Button size="sm" variant="outline" onClick={() => handleProgressRepair(activeSelected, 'Waiting Parts')}>
+                          Hold (Waiting Parts)
+                        </Button>
+                      )}
+
+                      {/* Waiting Parts -> Repairing */}
+                      {activeSelected.repair_status === 'Diagnosis' && (
+                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
+                          Resume Repairing
+                        </Button>
+                      )}
+
+                      {/* Repairing -> Repair Completed */}
+                      {activeSelected.repair_status === 'Repairing' && (
+                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair Completed')}>
+                          Repair Finished (Begin QC Test)
+                        </Button>
+                      )}
+
+                      {/* QC Testing -> Ready for Delivery */}
+                      {activeSelected.repair_status === 'Testing' && (
+                        <Button
+                          size="sm"
+                          disabled={activeSelected.payment_status !== 'Paid'}
+                          onClick={() => handleProgressRepair(activeSelected, 'Ready for Delivery')}
+                        >
+                          {activeSelected.payment_status === 'Paid' ? 'QC Passed (Ready for Delivery)' : 'Awaiting Payment Settlement'}
+                        </Button>
+                      )}
+
+                      {/* Ready for Delivery / Returning -> Delivered */}
+                      {activeSelected.repair_status === 'Returning' && (
+                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Delivered')}>
+                          Mark Returned to Client
+                        </Button>
+                      )}
+
+                      {/* Delivered -> Completed */}
+                      {activeSelected.repair_status === 'Delivered' && (
+                        <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Completed')}>
+                          Close Repair Order
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            </Card>
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const renderWalletTab = () => {
+    return (
+      <div className="space-y-6">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <Card className="p-5 border-slate-200 shadow-sm">
+            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Today's Earnings</p>
+            <h3 className="text-3xl font-extrabold text-slate-800 mt-1">₹{todayEarnings.toFixed(2)}</h3>
+          </Card>
+          <Card className="p-5 border-slate-200 shadow-sm">
+            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Weekly Earnings</p>
+            <h3 className="text-3xl font-extrabold text-slate-800 mt-1">₹{weeklyEarnings.toFixed(2)}</h3>
+          </Card>
+          <Card className="p-5 border-slate-200 shadow-sm">
+            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Monthly Earnings</p>
+            <h3 className="text-3xl font-extrabold text-slate-800 mt-1">₹{monthlyEarnings.toFixed(2)}</h3>
+          </Card>
+          <Card className="p-5 border-slate-200 shadow-sm">
+            <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">Pending Payout</p>
+            <h3 className="text-3xl font-extrabold text-slate-800 mt-1">₹{pendingPayout.toFixed(2)}</h3>
+          </Card>
+        </div>
+
+        <div className="grid gap-6 md:grid-cols-3">
+          <Card className="p-6 border-slate-200 shadow-sm space-y-4 md:col-span-1">
+            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">Financial Breakdown</h3>
+            <div className="space-y-3 text-xs text-slate-600 font-semibold">
+              <div className="flex justify-between">
+                <span>Total Jobs Completed:</span>
+                <span className="text-slate-850 font-extrabold">{completedRepairs.length}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Commission (80% split):</span>
+                <span className="text-success font-extrabold">₹{commissionAmount.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>Platform Deductions (20%):</span>
+                <span className="text-rose-600 font-extrabold">₹{platformDeductions.toFixed(2)}</span>
+              </div>
+              <div className="flex justify-between border-t pt-3 font-bold text-slate-800">
+                <span>Net Credited Balance:</span>
+                <span className="text-emerald-600 font-extrabold">₹{totalEarnings.toFixed(2)}</span>
+              </div>
+            </div>
+          </Card>
+
+          <Card className="p-6 border-slate-200 shadow-sm md:col-span-2 space-y-4">
+            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">Completed Jobs Payout History</h3>
+            {completedRepairs.length === 0 ? (
+              <p className="text-xs text-slate-400 font-bold text-center py-6">No completed job payouts to display.</p>
+            ) : (
+              <div className="divide-y divide-slate-100 max-h-[300px] overflow-y-auto text-xs pr-2">
+                {completedRepairs.map((repair) => {
+                  const matchingPay = payments.find((p) => p.repair_request_id === repair.id);
+                  const baseAmt = matchingPay ? matchingPay.amount : repair.estimated_price;
+                  const splits = paymentEngine.calculatePayout(baseAmt / 1.18, 0);
+                  return (
+                    <div key={repair.id} className="py-3 flex justify-between items-center">
+                      <div>
+                        <p className="font-bold text-slate-800">{repair.brand} {repair.model}</p>
+                        <p className="text-[10px] text-slate-400 font-semibold">
+                          ID: #{repair.id.slice(0, 8)} | Completed: {new Date(repair.updated_at).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-black text-emerald-600">₹{splits.technicianAmount.toFixed(2)}</p>
+                        <p className="text-[10px] text-slate-400">Total Charged: ₹{baseAmt.toFixed(2)}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </Card>
+        </div>
+      </div>
+    );
+  };
+
+  if (loading) {
+    return (
+      <DashboardLayout>
+        <TableSkeleton rows={4} cols={5} />
+      </DashboardLayout>
+    );
+  }
+
+  if (!techProfile) {
+    return (
+      <DashboardLayout>
+        <div className="max-w-md mx-auto text-center space-y-4 py-16">
+          <h2 className="text-2xl font-bold text-slate-800">Profile Setup Required</h2>
+          <p className="text-xs text-neutral leading-relaxed">
+            You must configure your operating shop/freelancer details and upload Aadhaar credentials before accepting jobs.
+          </p>
+          <Link to="/technician/dashboard/kyc">
+            <Button>Configure Operating Profile</Button>
+          </Link>
+        </div>
+      </DashboardLayout>
+    );
+  }
+
+  return (
+    <DashboardLayout>
+      <div className="space-y-8">
+        {/* Header Panel */}
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-5">
+          <div>
+            <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Technician Console</h1>
+            <p className="text-sm text-neutral mt-1">
+              Manage incoming repair requests, construct diagnostic quote breakdowns, and track wallet balances.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <Link to="/technician/dashboard/kyc">
+              <Button variant="outline" size="sm">
+                Profile & Settings
+              </Button>
+            </Link>
+          </div>
+        </div>
+
+        {activeTab === 'jobs' && renderJobsTab()}
+        {activeTab === 'workbench' && renderWorkbenchTab()}
+        {activeTab === 'kyc' && <TechnicianProfile />}
+        {activeTab === 'wallet' && renderWalletTab()}
+      </div>
 
       {/* DIAGNOSIS MODAL: revision quote worksheet */}
       <Dialog
@@ -732,7 +1160,7 @@ export const TechnicianDashboard: React.FC = () => {
 
             <div className="grid grid-cols-2 gap-4">
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Part Replacements Cost ($)</label>
+                <label className="text-xs font-bold text-slate-700">Part Replacements Cost (₹)</label>
                 <Input
                   type="number"
                   min="0"
@@ -741,7 +1169,7 @@ export const TechnicianDashboard: React.FC = () => {
                 />
               </div>
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Labor Charge ($)</label>
+                <label className="text-xs font-bold text-slate-700">Labor Charge (₹)</label>
                 <Input
                   type="number"
                   min="0"

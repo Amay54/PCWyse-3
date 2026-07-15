@@ -38,6 +38,8 @@ export const TechnicianProfile: React.FC = () => {
   // Document upload state
   const [uploadedAadhaar, setUploadedAadhaar] = useState<File | null>(null);
   const [uploadedPan, setUploadedPan] = useState<File | null>(null);
+  const [uploadedCertificates, setUploadedCertificates] = useState<File | null>(null);
+  const [uploadedLicense, setUploadedLicense] = useState<File | null>(null);
   const [documents, setDocuments] = useState<any[]>([]);
 
   const [loading, setLoading] = useState(true);
@@ -53,7 +55,7 @@ export const TechnicianProfile: React.FC = () => {
       const { data, error } = await (supabase
         .from('technician_profiles') as any)
         .select('*')
-        .eq('profile_id', user.id)
+        .eq('profile_id', profile?.id || user.id)
         .maybeSingle();
 
       if (error) throw error;
@@ -93,7 +95,16 @@ export const TechnicianProfile: React.FC = () => {
         .eq('technician_id', techId);
 
       if (error) throw error;
-      setDocuments(data || []);
+
+      const docsWithUrls = await Promise.all((data || []).map(async (doc: any) => {
+        const urlRes = await fileEngine.getSignedUrl('technician-documents', doc.file_url);
+        return {
+          ...doc,
+          previewUrl: urlRes.url || null
+        };
+      }));
+
+      setDocuments(docsWithUrls || []);
     } catch (err: any) {
       console.error(err);
     }
@@ -115,7 +126,7 @@ export const TechnicianProfile: React.FC = () => {
 
     setSaving(true);
     const payload = {
-      profile_id: user.id,
+      profile_id: profile?.id || user.id,
       freelancer,
       shop_name: freelancer ? null : shopName,
       shop_address: freelancer ? null : shopAddress,
@@ -134,12 +145,27 @@ export const TechnicianProfile: React.FC = () => {
 
     try {
       let techId = techProfileId;
-      if (techProfileId) {
+      
+      // Prevent duplicates by checking profile_id unique key on first save
+      if (!techId) {
+        const { data: existingTech } = await (supabase
+          .from('technician_profiles') as any)
+          .select('id')
+          .eq('profile_id', payload.profile_id)
+          .maybeSingle();
+
+        if (existingTech) {
+          techId = existingTech.id;
+          setTechProfileId(techId);
+        }
+      }
+
+      if (techId) {
         // Update profile
         const { error } = await (supabase
           .from('technician_profiles') as any)
           .update(payload)
-          .eq('id', techProfileId);
+          .eq('id', techId);
 
         if (error) throw error;
       } else {
@@ -172,6 +198,55 @@ export const TechnicianProfile: React.FC = () => {
     }
   };
 
+  const handleUploadSingleDocument = async (file: File, docType: string) => {
+    const valRes = fileEngine.validateFile(file, ['image/*', 'application/pdf'], 5);
+    if (!valRes.isValid) {
+      throw new Error(`[${docType}] Validation failed: ${valRes.error}`);
+    }
+
+    const ext = file.name.split('.').pop() || 'dat';
+    const path = `${user?.id}/${docType.toLowerCase()}_${Date.now()}.${ext}`;
+    const uploadRes = await fileEngine.uploadFile('technician-documents', path, file);
+    if (!uploadRes.success) {
+      throw new Error(`[${docType}] Upload failed: ${uploadRes.error}`);
+    }
+
+    const { data: existingDoc } = await (supabase
+      .from('technician_documents') as any)
+      .select('id, file_url')
+      .eq('technician_id', techProfileId)
+      .eq('document_type', docType)
+      .maybeSingle();
+
+    if (existingDoc) {
+      if (existingDoc.file_url) {
+        fileEngine.deleteFile('technician-documents', [existingDoc.file_url]).catch(console.error);
+      }
+
+      const { error } = await (supabase
+        .from('technician_documents') as any)
+        .update({
+          file_url: uploadRes.filePath,
+          verification_status: 'Pending',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', existingDoc.id);
+
+      if (error) throw error;
+    } else {
+      const { error } = await (supabase
+        .from('technician_documents') as any)
+        .insert({
+          technician_id: techProfileId,
+          document_type: docType,
+          file_url: uploadRes.filePath,
+          verification_status: 'Pending',
+        });
+
+      if (error) throw error;
+    }
+  };
+
   const handleUploadDocuments = async () => {
     if (!techProfileId) {
       toast.warning('Please save your profile information first before uploading credentials.');
@@ -181,39 +256,20 @@ export const TechnicianProfile: React.FC = () => {
     setUploadingDocs(true);
     try {
       if (uploadedAadhaar) {
-        const path = `${user?.id}/aadhaar_${Date.now()}_${uploadedAadhaar.name}`;
-        const uploadRes = await fileEngine.uploadFile('technician-documents', path, uploadedAadhaar);
-        if (!uploadRes.success) throw new Error(uploadRes.error);
-
-        const { error } = await (supabase
-          .from('technician_documents') as any)
-          .insert({
-            technician_id: techProfileId,
-            document_type: 'Aadhaar',
-            file_url: uploadRes.filePath,
-            verification_status: 'Pending',
-          });
-
-        if (error) throw error;
+        await handleUploadSingleDocument(uploadedAadhaar, 'Aadhaar');
         setUploadedAadhaar(null);
       }
-
       if (uploadedPan) {
-        const path = `${user?.id}/pan_${Date.now()}_${uploadedPan.name}`;
-        const uploadRes = await fileEngine.uploadFile('technician-documents', path, uploadedPan);
-        if (!uploadRes.success) throw new Error(uploadRes.error);
-
-        const { error } = await (supabase
-          .from('technician_documents') as any)
-          .insert({
-            technician_id: techProfileId,
-            document_type: 'PAN',
-            file_url: uploadRes.filePath,
-            verification_status: 'Pending',
-          });
-
-        if (error) throw error;
+        await handleUploadSingleDocument(uploadedPan, 'PAN');
         setUploadedPan(null);
+      }
+      if (uploadedCertificates) {
+        await handleUploadSingleDocument(uploadedCertificates, 'Certificate');
+        setUploadedCertificates(null);
+      }
+      if (uploadedLicense) {
+        await handleUploadSingleDocument(uploadedLicense, 'Qualification');
+        setUploadedLicense(null);
       }
 
       toast.success('KYC documents submitted for verification review.');
@@ -462,8 +518,20 @@ export const TechnicianProfile: React.FC = () => {
                 {uploadedPan && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedPan.name}</p>}
               </div>
 
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-700 uppercase">Certificates (PDF/Image)</label>
+                <FileUpload accept="image/*,application/pdf" onFileSelect={(file) => setUploadedCertificates(file)} />
+                {uploadedCertificates && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedCertificates.name}</p>}
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-700 uppercase">Repair License (PDF/Image)</label>
+                <FileUpload accept="image/*,application/pdf" onFileSelect={(file) => setUploadedLicense(file)} />
+                {uploadedLicense && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedLicense.name}</p>}
+              </div>
+
               <Button
-                disabled={!uploadedAadhaar && !uploadedPan}
+                disabled={!uploadedAadhaar && !uploadedPan && !uploadedCertificates && !uploadedLicense}
                 loading={uploadingDocs}
                 onClick={handleUploadDocuments}
                 className="w-full mt-2"
@@ -481,7 +549,19 @@ export const TechnicianProfile: React.FC = () => {
                 {documents.map((doc) => (
                   <div key={doc.id} className="py-2.5 flex items-center justify-between">
                     <div>
-                      <p className="font-bold text-slate-700">{doc.document_type}</p>
+                      <div className="flex items-center gap-2">
+                        <p className="font-bold text-slate-700">{doc.document_type === 'Qualification' ? 'Repair License' : doc.document_type}</p>
+                        {doc.previewUrl && (
+                          <a
+                            href={doc.previewUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[10px] text-primary font-bold hover:underline"
+                          >
+                            Preview ↗
+                          </a>
+                        )}
+                      </div>
                       <span className="text-[10px] text-slate-400">
                         Uploaded: {new Date(doc.created_at).toLocaleDateString()}
                       </span>

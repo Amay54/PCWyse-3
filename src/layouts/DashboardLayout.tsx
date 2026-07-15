@@ -39,10 +39,10 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
     }
     if (role === 'technician') {
       return [
-        { label: 'Jobs Board', path: '/technician', icon: defaultIcon },
-        { label: 'Workbench', path: '/technician/workbench', icon: defaultIcon },
-        { label: 'Credentials & KYC', path: '/technician/kyc', icon: defaultIcon },
-        { label: 'Wallet & Earnings', path: '/technician/wallet', icon: defaultIcon },
+        { label: 'Jobs Board', path: '/technician/dashboard/jobs', icon: defaultIcon },
+        { label: 'Workbench', path: '/technician/dashboard/workbench', icon: defaultIcon },
+        { label: 'Credentials & KYC', path: '/technician/dashboard/kyc', icon: defaultIcon },
+        { label: 'Wallet & Earnings', path: '/technician/dashboard/wallet', icon: defaultIcon },
       ];
     }
     if (role === 'delivery_partner') {

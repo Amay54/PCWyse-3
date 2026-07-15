@@ -20,7 +20,6 @@ import { CustomerDashboard } from '@/features/customer/CustomerDashboard';
 import { RepairBookingWizard } from '@/features/customer/RepairBookingWizard';
 import { ConsultationBooking } from '@/features/customer/ConsultationBooking';
 import { TechnicianDashboard } from '@/features/technician/TechnicianDashboard';
-import { TechnicianProfile } from '@/features/technician/TechnicianProfile';
 import { DeliveryDashboard } from '@/features/delivery/DeliveryDashboard';
 import { AdminDashboard } from '@/features/admin/AdminDashboard';
 
@@ -433,7 +432,19 @@ export default function App() {
 
               {/* Guarded Technician Routes */}
               <Route
+                path="/technician"
+                element={<Navigate to="/technician/dashboard/jobs" replace />}
+              />
+              <Route
                 path="/technician/dashboard"
+                element={<Navigate to="/technician/dashboard/jobs" replace />}
+              />
+              <Route
+                path="/technician/profile"
+                element={<Navigate to="/technician/dashboard/kyc" replace />}
+              />
+              <Route
+                path="/technician/dashboard/jobs"
                 element={
                   <AuthGuard>
                     <RoleGuard allowedRoles={['technician']}>
@@ -445,20 +456,40 @@ export default function App() {
                 }
               />
               <Route
-                path="/technician/profile"
+                path="/technician/dashboard/workbench"
                 element={
                   <AuthGuard>
                     <RoleGuard allowedRoles={['technician']}>
                       <RoleErrorBoundary>
-                        <TechnicianProfile />
+                        <TechnicianDashboard />
                       </RoleErrorBoundary>
                     </RoleGuard>
                   </AuthGuard>
                 }
               />
               <Route
-                path="/technician"
-                element={<Navigate to="/technician/dashboard" replace />}
+                path="/technician/dashboard/kyc"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['technician']}>
+                      <RoleErrorBoundary>
+                        <TechnicianDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
+                path="/technician/dashboard/wallet"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['technician']}>
+                      <RoleErrorBoundary>
+                        <TechnicianDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
               />
 
               {/* Guarded Delivery Routes */}
