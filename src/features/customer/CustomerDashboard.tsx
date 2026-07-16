@@ -335,7 +335,7 @@ export const CustomerDashboard: React.FC = () => {
             id,
             full_name,
             phone_number,
-            courier_profile:delivery_partner_profiles(vehicle_type, rating)
+            courier_profile:delivery_partner_profiles(vehicle_type)
           ),
           pickup_address:pickup_address_id(*),
           delivery_assignment:delivery_assignments(*),

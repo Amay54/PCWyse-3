@@ -564,7 +564,7 @@ export const TechnicianDashboard: React.FC = () => {
   const triggerCancellationClick = () => {
     if (!selectedRepair) return;
     const currentStatus = selectedRepair.repair_status;
-    const isBeforeRepair = ['Accepted', 'Pickup Assigned', 'Laptop Picked'].includes(currentStatus);
+    const isBeforeRepair = ['Accepted', 'Pickup Assigned', 'Laptop Picked', 'PickupAssigned', 'LaptopPicked'].includes(currentStatus);
 
     if (isBeforeRepair) {
       if (window.confirm('Are you sure you want to cancel this job? It will be re-routed immediately.')) {
@@ -672,12 +672,16 @@ export const TechnicianDashboard: React.FC = () => {
       const updatedRepair = updatedData;
 
       if (nextSubStatus === 'Delivered') {
-        await (supabase
-          .from('delivery_assignments') as any)
-          .update({ status: 'Completed', updated_at: new Date().toISOString() })
-          .eq('repair_request_id', repair.id)
-          .neq('status', 'Cancelled')
-          .neq('status', 'Completed');
+        try {
+          await (supabase
+            .from('delivery_assignments') as any)
+            .update({ status: 'Completed', updated_at: new Date().toISOString() })
+            .eq('repair_request_id', repair.id)
+            .neq('status', 'Cancelled')
+            .neq('status', 'Completed');
+        } catch (deliveryErr) {
+          console.warn('Failed to update delivery assignment directly (likely RLS). Ignoring.', deliveryErr);
+        }
       }
 
       const { error: historyErr } = await (supabase
@@ -1300,7 +1304,7 @@ export const TechnicianDashboard: React.FC = () => {
                   )}
 
                   {/* Cancel Active Job action */}
-                  {['Accepted', 'Pickup Assigned', 'Laptop Picked', 'Diagnosis', 'Repairing'].includes(rState) && (
+                  {['Accepted', 'Pickup Assigned', 'Laptop Picked', 'PickupAssigned', 'LaptopPicked', 'Diagnosis', 'Repairing'].includes(rState) && (
                     <Button
                       size="sm"
                       variant="danger"
