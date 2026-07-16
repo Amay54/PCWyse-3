@@ -23,6 +23,7 @@ I have successfully resolved all remaining runtime inconsistencies, race conditi
 - **Delivered Transition**: Added missing `'Delivered'` transition handler inside `handleProgressRepair` to process `"Mark Returned to Client"` button actions and successfully progress database records to `'Delivered'`.
 - **Logistics Completion Synchronization**: Integrated direct `delivery_assignments` updates inside `handleProgressRepair` to mark the active courier task as `'Completed'` when the technician hands back the device.
 - **Immediate State Synchronization**: Wired immediate `selectedRepair` updates inside `fetchDashboardJobs` to prevent state closures from retaining old records, updating control panels immediately.
+- **Array Normalization**: Extracted active assignment records from `delivery_assignment` lists to prevent truthy check errors on empty arrays (`[]` evaluates to true in JS) and resolve undefined property warnings on timeline generation rendering.
 
 ### 5. Cancellation Synchronization & Cleanup
 - **Technician Workbench controls**: Installed `"Cancel Active Job"` buttons in the workbench card governed by business rules (instant release if before repair, mandatory reasons in Diagnosis, pending admin approval in Repairing).

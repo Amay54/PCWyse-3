@@ -652,15 +652,24 @@ export const TechnicianDashboard: React.FC = () => {
     }
 
     try {
-      const { error: updateErr } = await (supabase
+      const { data: updatedData, error: updateErr } = await (supabase
         .from('repair_requests') as any)
         .update({
           repair_status: parentStatus,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', repair.id);
+        .eq('id', repair.id)
+        .select(`
+          *,
+          customer:customer_id(full_name, email, phone_number),
+          pickup_address:pickup_address_id(*),
+          delivery:delivery_partner_id(id, full_name, phone_number),
+          delivery_assignment:delivery_assignments(*)
+        `)
+        .single();
 
       if (updateErr) throw updateErr;
+      const updatedRepair = updatedData;
 
       if (nextSubStatus === 'Delivered') {
         await (supabase
@@ -701,6 +710,15 @@ export const TechnicianDashboard: React.FC = () => {
           .from('technician_profiles') as any)
           .update({ availability_status: 'Available', updated_at: new Date().toISOString() })
           .eq('id', techProfile.id);
+      }
+
+      // Update local state immediately with exact DB values to prevent race conditions
+      if (nextSubStatus === 'Completed') {
+        setSelectedRepair(null);
+        setActiveRepairs(prev => prev.filter(r => r.id !== repair.id));
+      } else {
+        setSelectedRepair(updatedRepair);
+        setActiveRepairs(prev => prev.map(r => r.id === repair.id ? updatedRepair : r));
       }
 
       toast.success(`Job progressed to: ${nextSubStatus}`);
@@ -1015,8 +1033,14 @@ export const TechnicianDashboard: React.FC = () => {
       lng: activeSelected.pickup_address.longitude || 77.2090,
     } : undefined;
 
+    const activeAssignment = activeSelected
+      ? (Array.isArray(activeSelected.delivery_assignment)
+          ? activeSelected.delivery_assignment[0]
+          : activeSelected.delivery_assignment)
+      : null;
+
     const timelineSteps = activeSelected
-      ? trackingEngine.generateTimeline(activeSelected.repair_status, activeSelected.delivery_assignment?.status, activeSelected.updated_at)
+      ? trackingEngine.generateTimeline(activeSelected.repair_status, activeAssignment?.status, activeSelected.updated_at)
       : [];
 
     return (
@@ -1097,7 +1121,7 @@ export const TechnicianDashboard: React.FC = () => {
               )}
 
               {/* Live Courier Tracking Map */}
-              {activeSelected.delivery_assignment && (
+              {activeAssignment && (
                 <div className="space-y-2">
                   <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Courier Live Tracking</h4>
                   <TechnicianLiveTrackingMap repair={activeSelected} />

@@ -15,6 +15,6 @@
 - [x] Commit and push to GitHub remote repository
 
 ## Critical Bug Fixes (July 16)
-- [x] **Bug 1 (Technician Workbench)**: Fixed `"Mark Returned to Client"` button progression logic in `handleProgressRepair` to correctly transition status to `Delivered` and mark the active delivery assignment as `Completed`. Added selectedRepair reference synchronization in `fetchDashboardJobs` to trigger immediate workbench React state updates.
+- [x] **Bug 1 (Technician Workbench)**: Fixed `"Mark Returned to Client"` button progression logic in `handleProgressRepair` to correctly transition status to `Delivered` and mark the active delivery assignment as `Completed`. Added selectedRepair reference synchronization in `fetchDashboardJobs` to trigger immediate workbench React state updates. Added array normalization checks on `delivery_assignment` lists to prevent truthy array checks and undefined property status access bugs.
 - [x] **Bug 2 (Customer Dashboard)**: Unified `profiles.id` queries and filters in `CustomerDashboard.tsx` (`fetchCustomerData`, `fetchDefaultAddress`, and Postgres realtime channel filters), resolving loading state mismatches and query parameter failures.
 - [x] **State Normalization**: Enhanced `lifecycleHelper.ts` to normalize database status names containing spaces (`'Pickup Assigned'`, `'Laptop Picked'`) to camelCase (`'PickupAssigned'`, `'LaptopPicked'`), guaranteeing correct timeline index calculations.
