@@ -292,11 +292,12 @@ export const CustomerDashboard: React.FC = () => {
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
   async function fetchDefaultAddress() {
+    if (!profile) return;
     try {
       const { data, error } = await (supabase
         .from('customer_addresses') as any)
         .select('*')
-        .eq('customer_id', profile?.id || user?.id)
+        .eq('customer_id', profile.id)
         .eq('is_default', true)
         .order('created_at', { ascending: false })
         .limit(1)
@@ -312,6 +313,7 @@ export const CustomerDashboard: React.FC = () => {
   }
 
   async function fetchCustomerData() {
+    if (!profile) return;
     setLoading(true);
     try {
       // 1. Fetch repairs
@@ -339,7 +341,7 @@ export const CustomerDashboard: React.FC = () => {
           delivery_assignment:delivery_assignments(*),
           history:repair_status_history(*)
         `)
-        .eq('customer_id', profile?.id || user?.id)
+        .eq('customer_id', profile.id)
         .order('created_at', { ascending: false });
 
       if (repError) throw repError;
@@ -349,7 +351,7 @@ export const CustomerDashboard: React.FC = () => {
       const { data: paymentsData, error: payError } = await (supabase
         .from('payments') as any)
         .select('*')
-        .eq('customer_id', profile?.id || user?.id);
+        .eq('customer_id', profile.id);
 
       if (payError) throw payError;
       setPayments(paymentsData || []);
@@ -361,7 +363,7 @@ export const CustomerDashboard: React.FC = () => {
           *,
           repair:repair_request_id(brand, model)
         `)
-        .eq('customer_id', profile?.id || user?.id)
+        .eq('customer_id', profile.id)
         .order('scheduled_date', { ascending: false });
 
       if (conError) throw conError;
@@ -679,20 +681,21 @@ export const CustomerDashboard: React.FC = () => {
 
 
   useEffect(() => {
-    if (!user) return;
+    if (!user || !profile) return;
 
     fetchCustomerData();
     fetchDefaultAddress();
 
     // Subscribe to real-time updates on repair requests for this customer
     const repairChannel = supabase
-      .channel(`customer-repairs-${user.id}`)
+      .channel(`customer-repairs-${profile.id}`)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'repair_requests',
+          filter: `customer_id=eq.${profile.id}`,
         },
         () => {
           fetchCustomerData();
@@ -702,14 +705,14 @@ export const CustomerDashboard: React.FC = () => {
 
     // Subscribe to notifications updates
     const notificationChannel = supabase
-      .channel(`customer-notifications-${user.id}`)
+      .channel(`customer-notifications-${profile.id}`)
       .on(
         'postgres_changes',
         {
           event: 'INSERT',
           schema: 'public',
           table: 'notifications',
-          filter: `user_id=eq.${user.id}`,
+          filter: `user_id=eq.${profile.id}`,
         },
         () => {
           fetchCustomerData();

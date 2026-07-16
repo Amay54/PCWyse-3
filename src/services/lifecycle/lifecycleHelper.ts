@@ -54,7 +54,10 @@ export function getCurrentLifecycleState(repair: any): LifecycleDetails {
   }
 
   const status = repair.repair_status || 'Submitted';
-  const state: LifecycleState = status as LifecycleState;
+  let normalizedStatus = status;
+  if (status === 'Pickup Assigned') normalizedStatus = 'PickupAssigned';
+  if (status === 'Laptop Picked') normalizedStatus = 'LaptopPicked';
+  const state: LifecycleState = normalizedStatus as LifecycleState;
   let label = status;
   let isTerminal = false;
   let isAwaitingPayment = false;

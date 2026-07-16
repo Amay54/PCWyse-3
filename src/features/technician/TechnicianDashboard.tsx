@@ -272,6 +272,17 @@ export const TechnicianDashboard: React.FC = () => {
       if (activeErr) throw activeErr;
       setActiveRepairs(activeData || []);
 
+      if (activeSelectedRef.current) {
+        const latest = (activeData || []).find((r: any) => r.id === activeSelectedRef.current.id);
+        if (latest) {
+          setSelectedRepair(latest);
+        } else {
+          setSelectedRepair(activeData && activeData.length > 0 ? activeData[0] : null);
+        }
+      } else if (activeData && activeData.length > 0) {
+        setSelectedRepair(activeData[0]);
+      }
+
       // 3. Fetch completed repairs
       const { data: compData, error: compErr } = await (supabase
         .from('repair_requests') as any)
@@ -635,6 +646,9 @@ export const TechnicianDashboard: React.FC = () => {
     } else if (nextSubStatus === 'Completed') {
       parentStatus = 'Completed';
       remarks = 'Repair order is completed and closed.';
+    } else if (nextSubStatus === 'Delivered') {
+      parentStatus = 'Delivered';
+      remarks = 'Device has been successfully delivered and returned to the client.';
     }
 
     try {
@@ -647,6 +661,15 @@ export const TechnicianDashboard: React.FC = () => {
         .eq('id', repair.id);
 
       if (updateErr) throw updateErr;
+
+      if (nextSubStatus === 'Delivered') {
+        await (supabase
+          .from('delivery_assignments') as any)
+          .update({ status: 'Completed', updated_at: new Date().toISOString() })
+          .eq('repair_request_id', repair.id)
+          .neq('status', 'Cancelled')
+          .neq('status', 'Completed');
+      }
 
       const { error: historyErr } = await (supabase
         .from('repair_status_history') as any)
