@@ -1032,6 +1032,29 @@ export const TechnicianDashboard: React.FC = () => {
     const lifecycle = getCurrentLifecycleState(activeSelected);
     const rState = lifecycle ? lifecycle.state : activeSelected?.repair_status;
 
+    const isCancellationAllowed = (state: string) => {
+      const allowed = [
+        'Accepted',
+        'PickupAssigned',
+        'Pickup Assigned',
+        'LaptopPicked',
+        'Laptop Picked',
+        'Diagnosis',
+        'Repairing',
+        'PendingAdminApproval'
+      ];
+      const isAllowed = allowed.includes(state);
+      
+      console.log('[DIAGNOSTIC] Cancel Button Evaluation:', {
+        repair_status: activeSelected?.repair_status,
+        normalizedState: state,
+        buttonVisible: isAllowed,
+        reasonIfHidden: isAllowed ? 'N/A' : `State "${state}" is not in allowed list [${allowed.join(', ')}]`
+      });
+
+      return isAllowed;
+    };
+
     const customerLoc = activeSelected?.pickup_address ? {
       lat: activeSelected.pickup_address.latitude || 28.6139,
       lng: activeSelected.pickup_address.longitude || 77.2090,
@@ -1304,7 +1327,7 @@ export const TechnicianDashboard: React.FC = () => {
                   )}
 
                   {/* Cancel Active Job action */}
-                  {['Accepted', 'Pickup Assigned', 'Laptop Picked', 'PickupAssigned', 'LaptopPicked', 'Diagnosis', 'Repairing'].includes(rState) && (
+                  {isCancellationAllowed(rState) && (
                     <Button
                       size="sm"
                       variant="danger"

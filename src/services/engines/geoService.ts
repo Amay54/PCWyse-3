@@ -69,7 +69,8 @@ export const geoService = {
 
       // 2. Filter using smart parameters: skills, KYC, and operating radius
       const eligible = technicians.filter((tech: any) => {
-        const hasSkill = Array.isArray(tech.supported_brands) &&
+        const hasSkill = !Array.isArray(tech.supported_brands) ||
+          tech.supported_brands.length === 0 ||
           tech.supported_brands.some((b: string) => b.toLowerCase() === params.repairCategory.toLowerCase());
           
         const isProfileActive =
