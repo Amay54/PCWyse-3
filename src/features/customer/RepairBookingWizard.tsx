@@ -65,7 +65,7 @@ const parseLandmarkText = (landmarkStr: string): string => {
 };
 
 export const RepairBookingWizard: React.FC = () => {
-  const { user } = useAuth();
+  const { user, profile } = useAuth();
   const navigate = useNavigate();
 
   // Draft Recovery states
@@ -293,7 +293,7 @@ export const RepairBookingWizard: React.FC = () => {
       const { data, error } = await (supabase
         .from('customer_addresses') as any)
         .select('*')
-        .eq('customer_id', user?.id);
+        .eq('customer_id', profile?.id || user?.id);
 
       if (error) throw error;
       setSavedAddresses(data || []);
@@ -651,7 +651,7 @@ export const RepairBookingWizard: React.FC = () => {
         const { data: addrData, error: addrError } = await (supabase
           .from('customer_addresses') as any)
           .insert({
-            customer_id: user?.id,
+            customer_id: profile?.id || user?.id,
             address_line: addressLine,
             landmark: finalLandmark,
             city,
@@ -704,7 +704,7 @@ export const RepairBookingWizard: React.FC = () => {
       // 4. Insert repair request record to Supabase
       const { data: repairData, error: repError } = await (supabase.from('repair_requests') as any)
         .insert({
-          customer_id: user?.id,
+          customer_id: profile?.id || user?.id,
           brand: brand,
           model: model,
           serial_number: serialNumber || null,
@@ -757,7 +757,7 @@ export const RepairBookingWizard: React.FC = () => {
         .from('payments') as any)
         .insert({
           repair_request_id: repairId,
-          customer_id: user?.id,
+          customer_id: profile?.id || user?.id,
           amount: pricingBreakdown.totalPrice,
           payment_type: 'Repair',
           payment_status: 'Pending',

@@ -1,12 +1,15 @@
-# Tasks — Enterprise Dispatch Engine & Real-time Matching
+# Tasks — Production Stability Audit & Bug-Fix Pass
 
-- [x] Create database migration `20260715000009_enterprise_logistics_abstraction.sql` for 3PL provider registry
-- [x] Resolve PostgreSQL subquery RLS errors using `EXISTS` and `IN` syntax
-- [x] Create database migration `20260715000010_smart_technician_dispatch.sql` for technician and courier real-time offers
-- [x] Implement provider-independent logistics config, registry, and mock adapters
-- [x] Build location-aware Nearest Neighbor routing engine (`geoService.ts`) with Haversine formula
-- [x] Implement intelligent real-time offer matching and radius expansion loops (`assignmentEngine.ts`)
-- [x] Update Technician Workbench (`TechnicianDashboard.tsx`) with real-time countdown offers and service-flow selection (Onsite vs. Pickup)
-- [x] Update Delivery Partner Portal (`DeliveryDashboard.tsx`) with real-time countdown offers and reject/escalate controls
-- [x] Update Customer Portal (`CustomerDashboard.tsx`) with detailed technician stats, live travel tracking, and conditional courier timeline steps
-- [x] Run production build and verify clean compilation with zero warnings or errors
+- [x] Create the shared lifecycle helper `src/services/lifecycle/lifecycleHelper.ts`
+- [x] Shift the payment validation gate to the final Delivered -> Completed handover step in `TechnicianDashboard.tsx`
+- [x] Stabilize the Customer Dashboard "No Active Repair" state by fixing loading order dependencies, query mappings, and realtime subscribers
+- [x] Wire immediate `refreshCustomerData()` in `RepairBookingWizard.tsx` upon booking completion
+- [x] Integrate the workbench "Cancel Active Job" button in `TechnicianDashboard.tsx` following business rules (Before Repair, Diagnosis, Repairing, Testing onwards)
+- [x] Orchestrate customer cancellation synchronization, GPS trackers, and timers cleanup in both Technician and Courier dashboard interfaces
+- [x] Enforce Atomic Acceptance race conditions lock inside `assignmentEngine.ts` and handle failures in dashboards
+- [x] Clean up availability states and timers/GPS interval releases on job completion, cancellation, or reassignments
+- [x] Enforce parent status logic for `Ready for Delivery` stage transition rules (OnsiteRepair -> Delivered; PickupRequired -> Returning)
+- [x] Ensure all lifecycle transitions log immutable audit trail history records
+- [x] Run `npm run lint` and verify zero style checks warnings
+- [x] Run `npm run build` and confirm production packaging bundles cleanly
+- [x] Commit and push to GitHub remote repository

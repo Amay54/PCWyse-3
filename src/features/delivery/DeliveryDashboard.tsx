@@ -19,6 +19,7 @@ import { assignmentEngine } from '@/services/engines/assignmentEngine';
 import { DeliveryProfile } from './DeliveryProfile';
 import { useLocation, useNavigate, Link } from 'react-router-dom';
 import { cn } from '@/lib/utils';
+import { getCurrentLifecycleState } from '@/services/lifecycle/lifecycleHelper';
 
 // Strict state machine dictionary
 const ALLOWED_TRANSITIONS: Record<string, string[]> = {
@@ -417,6 +418,15 @@ export const DeliveryDashboard: React.FC = () => {
             if (payload.new.repair_status === 'Cancelled') {
               setCustomerCancelledJob(payload.new);
               stopLiveTracking();
+              if (profile) {
+                (supabase
+                  .from('delivery_partner_profiles') as any)
+                  .update({ current_status: 'Available', updated_at: new Date().toISOString() })
+                  .eq('id', profile.id)
+                  .then(({ error }: any) => {
+                    if (error) console.error('Failed to reset courier status:', error);
+                  });
+              }
             }
           }
         }
@@ -588,7 +598,7 @@ export const DeliveryDashboard: React.FC = () => {
       if (job.offer_id) {
         const res = await assignmentEngine.claimDeliveryOffer(job.offer_id);
         if (!res.success) {
-          toast.error(res.error || 'Logistics job claim failed.');
+          toast.error(res.error || 'This repair request has already been assigned.');
           fetchDeliveryAssignments();
           return;
         }
@@ -612,7 +622,7 @@ export const DeliveryDashboard: React.FC = () => {
 
         if (updateErr) throw updateErr;
         if (!updatedRepair) {
-          toast.error('This logistics job was already claimed by another driver.');
+          toast.error('This repair request has already been assigned.');
           fetchDeliveryAssignments();
           return;
         }
@@ -643,6 +653,11 @@ export const DeliveryDashboard: React.FC = () => {
           });
 
         if (insertErr) throw insertErr;
+
+        await (supabase
+          .from('delivery_partner_profiles') as any)
+          .update({ current_status: 'Busy', updated_at: new Date().toISOString() })
+          .eq('id', user.id);
 
         // History log
         await (supabase.from('repair_status_history') as any).insert({
@@ -784,6 +799,13 @@ export const DeliveryDashboard: React.FC = () => {
         .from('delivery_assignments') as any)
         .update(payload)
         .eq('id', selectedJob.id);
+
+      if (otpType !== 'pickup') {
+        await (supabase
+          .from('delivery_partner_profiles') as any)
+          .update({ current_status: 'Available', updated_at: new Date().toISOString() })
+          .eq('id', selectedJob.delivery_partner_id);
+      }
 
       // Update repair status
       await (supabase
@@ -975,6 +997,8 @@ export const DeliveryDashboard: React.FC = () => {
             <div className="space-y-4 animate-fadeIn">
               {activeJobs.map((job) => {
                 const isSelected = selectedJob?.id === job.id;
+                const lifecycle = getCurrentLifecycleState(job.repair);
+                const rState = lifecycle ? lifecycle.state : job.repair?.repair_status;
                 const pickup = job.repair.pickup_address;
                 const distance = deliveryRouteEngine.calculateDistance(
                   { lat: courierLocation.lat, lng: courierLocation.lng },
@@ -1060,13 +1084,13 @@ export const DeliveryDashboard: React.FC = () => {
                               </Button>
                             )}
 
-                            {job.status === 'WaitingForRepair' && job.repair.repair_status === 'Testing' && (
+                            {job.status === 'WaitingForRepair' && rState === 'Testing' && (
                               <span className="text-[11px] font-extrabold text-warning animate-pulse py-1">
                                 Technician is running Quality checks...
                               </span>
                             )}
 
-                            {job.status === 'WaitingForRepair' && ['Testing', 'Returning'].includes(job.repair.repair_status) && (
+                            {job.status === 'WaitingForRepair' && ['Testing', 'Returning'].includes(rState) && (
                               <Button size="sm" onClick={() => handleTransitionState(job, 'CollectFromTechnician')}>
                                 Arrived at Lab
                               </Button>
@@ -1078,7 +1102,7 @@ export const DeliveryDashboard: React.FC = () => {
                               </Button>
                             )}
 
-                            {job.status === 'TravellingToCustomer' && job.repair.repair_status === 'Returning' && (
+                            {job.status === 'TravellingToCustomer' && rState === 'Returning' && (
                               <Button size="sm" onClick={() => handleTransitionState(job, 'ReachedCustomerForDelivery')}>
                                 Reached Customer Address
                               </Button>

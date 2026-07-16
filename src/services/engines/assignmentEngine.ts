@@ -162,8 +162,14 @@ export const assignmentEngine = {
 
       if (updateError) throw updateError;
       if (!repair) {
-        throw new Error('Repair request already claimed by another technician.');
+        throw new Error('This repair request has already been assigned.');
       }
+
+      // Update technician availability status to 'Busy'
+      await (supabase
+        .from('technician_profiles') as any)
+        .update({ availability_status: 'Busy', updated_at: new Date().toISOString() })
+        .eq('id', offer.technician_id);
 
       // 4. Mark offer as accepted
       await (supabase
@@ -592,8 +598,14 @@ export const assignmentEngine = {
 
       if (updateErr) throw updateErr;
       if (!updatedRepair) {
-        throw new Error('Logistics job already assigned or claimed.');
+        throw new Error('This repair request has already been assigned.');
       }
+
+      // Update delivery partner current_status to 'Busy'
+      await (supabase
+        .from('delivery_partner_profiles') as any)
+        .update({ current_status: 'Busy', updated_at: new Date().toISOString() })
+        .eq('id', offer.delivery_partner_id);
 
       // 5. Generate secure OTPs and hashes
       const pickupOtpObj = otpEngine.generateOtp();
@@ -880,91 +892,136 @@ export const assignmentEngine = {
         return { success: true, state: 'PendingAdminApproval' };
       }
 
-      const { error: cancelErr } = await (supabase
-        .from('repair_requests') as any)
-        .update({
-          repair_status: 'Cancelled',
-          cancellation_status: 'Approved',
-          cancellation_reason: reason,
-          cancellation_role: 'Technician',
-          cancellation_requested_at: new Date().toISOString(),
-          cancellation_processed_at: new Date().toISOString(),
-          technician_id: null,
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', repairId);
+      const isBeforeRepair = ['Accepted', 'Pickup Assigned', 'Laptop Picked'].includes(currentStatus);
 
-      if (cancelErr) throw cancelErr;
+      if (isBeforeRepair) {
+        // 1. Release technician and reset status to Submitted
+        const { error: cancelErr } = await (supabase
+          .from('repair_requests') as any)
+          .update({
+            repair_status: 'Submitted',
+            cancellation_status: null,
+            cancellation_reason: reason,
+            cancellation_role: 'Technician',
+            cancellation_requested_at: new Date().toISOString(),
+            cancellation_processed_at: new Date().toISOString(),
+            technician_id: null,
+            search_radius: 10, // reset radius
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repairId);
 
-      await (supabase
-        .from('technician_offers') as any)
-        .update({ status: 'Expired', updated_at: new Date().toISOString() })
-        .eq('repair_request_id', repairId)
-        .eq('status', 'Pending');
+        if (cancelErr) throw cancelErr;
 
-      await (supabase
-        .from('delivery_offers') as any)
-        .update({ status: 'Expired', updated_at: new Date().toISOString() })
-        .eq('repair_request_id', repairId)
-        .eq('status', 'Pending');
+        // 2. Set technician availability back to Available
+        if (repair.technician_id) {
+          await (supabase
+            .from('technician_profiles') as any)
+            .update({ availability_status: 'Available', updated_at: new Date().toISOString() })
+            .eq('id', repair.technician_id);
+        }
 
-      await auditEngine.logRepairStatus(repairId, currentStatus, 'Cancelled', {
-        userId,
-        role: 'technician',
-        metadata: { reason, cancelled_by: userId }
-      });
+        // 3. Expire current offers
+        await (supabase
+          .from('technician_offers') as any)
+          .update({ status: 'Expired', updated_at: new Date().toISOString() })
+          .eq('repair_request_id', repairId)
+          .eq('status', 'Pending');
 
-      await (supabase
-        .from('repair_status_history') as any)
-        .insert({
-          repair_request_id: repairId,
-          status: 'Cancelled',
-          remarks: `Job cancelled by technician. Reason: "${reason}".`,
-          changed_by: userId
+        // 4. Log history and audit trail
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: 'Submitted',
+            remarks: `Job released by technician. Reason: "${reason}". Re-entering dispatch matching pool.`,
+            changed_by: userId
+          });
+
+        await auditEngine.logRepairStatus(repairId, currentStatus, 'Submitted', {
+          userId,
+          role: 'technician',
+          metadata: { reason, action: 'technician_released' }
         });
 
-      await notificationEngine.triggerExtended({
-        userId: repair.customer_id,
-        role: 'customer',
-        templateName: 'cancelled',
-        entityId: repairId
-      });
+        // 5. Notify customer
+        await notificationEngine.triggerExtended({
+          userId: repair.customer_id,
+          role: 'customer',
+          templateName: 'cancelled',
+          entityId: repairId
+        });
 
-      const lowerReason = reason.toLowerCase();
-      if (lowerReason.includes('personal emergency') || lowerReason.includes('shop closed') || lowerReason.includes('technical limitation') || lowerReason.includes('wrong booking') || lowerReason.includes('device unsupported') || lowerReason.includes('customer unavailable')) {
-        if (lowerReason.includes('personal emergency') || lowerReason.includes('shop closed') || lowerReason.includes('technical limitation')) {
-          console.log('[Reassignment Logic] Searching next technician for repair:', repairId);
-          await this.dispatchNextTechnicianOffer(repairId);
-        } else if (lowerReason.includes('customer unavailable')) {
-          await (supabase.from('notifications') as any).insert({
-            user_id: repair.customer_id,
-            title: 'Repair Paused: Customer Unavailable',
-            message: 'The technician indicated you were unavailable. Please contact support to reschedule.',
-            notification_type: 'System',
-            is_read: false
-          });
-        } else if (lowerReason.includes('device unsupported')) {
-          await (supabase.from('notifications') as any).insert({
-            user_id: repair.customer_id,
-            title: 'Order Closed: Device Unsupported',
-            message: 'The technician indicated the device is unsupported. This order has been closed.',
-            notification_type: 'System',
-            is_read: false
-          });
-        } else if (lowerReason.includes('wrong booking')) {
-          await (supabase.from('notifications') as any).insert({
-            user_id: repair.customer_id,
-            title: 'Order Correction Required',
-            message: 'Please review and correct your booking details or contact support.',
-            notification_type: 'System',
-            is_read: false
-          });
-        }
-      } else {
+        // 6. Search next technician
+        console.log('[Reassignment Logic] Searching next technician for repair:', repairId);
         await this.dispatchNextTechnicianOffer(repairId);
-      }
 
-      return { success: true, state: 'Cancelled' };
+        return { success: true, state: 'Submitted' };
+      } else {
+        // Diagnosis stage: Cancel the repair completely
+        const { error: cancelErr } = await (supabase
+          .from('repair_requests') as any)
+          .update({
+            repair_status: 'Cancelled',
+            cancellation_status: 'Approved',
+            cancellation_reason: reason,
+            cancellation_role: 'Technician',
+            cancellation_requested_at: new Date().toISOString(),
+            cancellation_processed_at: new Date().toISOString(),
+            technician_id: null,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', repairId);
+
+        if (cancelErr) throw cancelErr;
+
+        // Reset technician availability status to 'Available'
+        if (repair.technician_id) {
+          await (supabase
+            .from('technician_profiles') as any)
+            .update({ availability_status: 'Available', updated_at: new Date().toISOString() })
+            .eq('id', repair.technician_id);
+        }
+
+        // Expire offers
+        await (supabase
+          .from('technician_offers') as any)
+          .update({ status: 'Expired', updated_at: new Date().toISOString() })
+          .eq('repair_request_id', repairId)
+          .eq('status', 'Pending');
+
+        await (supabase
+          .from('delivery_offers') as any)
+          .update({ status: 'Expired', updated_at: new Date().toISOString() })
+          .eq('repair_request_id', repairId)
+          .eq('status', 'Pending');
+
+        // Log history and audit trail
+        await (supabase
+          .from('repair_status_history') as any)
+          .insert({
+            repair_request_id: repairId,
+            status: 'Cancelled',
+            remarks: `Job cancelled by technician in Diagnosis. Reason: "${reason}".`,
+            changed_by: userId
+          });
+
+        await auditEngine.logRepairStatus(repairId, currentStatus, 'Cancelled', {
+          userId,
+          role: 'technician',
+          metadata: { reason, action: 'technician_cancelled_in_diagnosis' }
+        });
+
+        // Notify customer
+        await notificationEngine.triggerExtended({
+          userId: repair.customer_id,
+          role: 'customer',
+          templateName: 'cancelled',
+          entityId: repairId
+        });
+
+        return { success: true, state: 'Cancelled' };
+      }
     } catch (err: any) {
       console.error('[Assignment Engine] Technician cancellation failed:', err);
       return { success: false, state: currentStatus, error: err.message || 'Cancellation request failed.' };
@@ -1048,6 +1105,12 @@ export const assignmentEngine = {
         .eq('id', repairId);
 
       if (cancelErr) throw cancelErr;
+
+      // Reset delivery partner status to Available
+      await (supabase
+        .from('delivery_partner_profiles') as any)
+        .update({ current_status: 'Available', updated_at: new Date().toISOString() })
+        .eq('id', assignment.delivery_partner_id);
 
       await (supabase
         .from('delivery_assignments') as any)

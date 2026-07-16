@@ -1,46 +1,35 @@
-# Walkthrough — Enterprise Dispatch Engine & Real-time Matching
+# Walkthrough — Production Stability Audit & Bug-Fix Pass
 
-I have successfully refactored and enhanced the Technician and Delivery dispatch engines to support intelligent, provider-independent real-time offers and location-aware proximity loops.
+I have successfully resolved all remaining runtime inconsistencies, race conditions, and state synchronization bugs identified during the Phase 3 production stability pass.
 
 ---
 
 ## 🛠️ Summary of Changes
 
-### 1. Database Schema (`20260715000010_smart_technician_dispatch.sql`)
-- **Offers Tables**: Created `technician_offers` and `delivery_offers` containing:
-  - `expires_at`: 30-second countdown timestamp.
-  - `status`: State tracker (`Pending`, `Accepted`, `Rejected`, `Expired`).
-  - Row Level Security (RLS) policies allowing partners to view and claim their own active offers.
-- **Repair Request Columns**: Appended `search_radius`, `assignment_status` (dispatch engine progress), `service_flow` (`OnsiteRepair` / `PickupRequired`), `delivery_search_radius`, and `delivery_assignment_status`.
+### 1. Unified State & Lifecycle Helper
+- **Shared Lifecycle Service**: Created [lifecycleHelper.ts](file:///C:/Users/amayy/.gemini/antigravity/scratch/pcwyse/src/services/lifecycle/lifecycleHelper.ts) to define a single source of truth for translating database statuses into active UI stages.
+- **Unified References**: Realigned the Customer, Technician, and Delivery Partner dashboards to consume this shared helper, ensuring identical state rendering.
 
-### 2. Proximity Dispatch Loops (`assignmentEngine.ts` & `geoService.ts`)
-- **Proximity Search**: Uses the Haversine formula to find online, available, verified, and qualified technicians or delivery partners within the current search radius.
-- **Recursive Radius Expansion**:
-  - Automatically dispatches an offer to the highest-ranked candidate within `10 KM` with a 30-second timeout.
-  - If rejected or timed out, the radius expands through steps: `10 -> 20 -> 30 -> 40 -> 50 -> 75 -> 100 KM`.
-  - If still unmatched, flags status as `WaitingForManualAssignment` for Admin intervention.
-- **Reactive Escalation**: Implemented `checkAndEscalateOffers` running periodic sweeps to identify expired pending offers and trigger the next radius search round.
+### 2. Shifted Payment Gate to Handover Step
+- **QC Progression Block Removed**: Lifted the premature payment validation checks during the quality control testing stage.
+- **Unpaid Handover Lock**: Relabeled workbench buttons to dynamically render `"QC Passed: Hand Over To Customer"` (for OnsiteRepair) or `"QC Passed: Dispatch Return Courier"` (for Courier pickup). Handover and closure are gated by payment settlement status, displaying `"Awaiting Payment Settlement"` when unpaid.
 
-### 3. Technician Choice Workflow (`TechnicianDashboard.tsx`)
-- **Offers View**: Updates dashboard queries to fetch pending offers from `technician_offers` and display them with an active countdown timer.
-- **Service Flow Selection**:
-  - Upon acceptance, the technician decides how to perform the repair:
-    - **Option A (Onsite Repair)**: Courier pickup is disabled (`delivery_required = false`). The technician workbench shows Travelling and Reached transit progress control buttons.
-    - **Option B (Courier Pickup)**: Dispatches the logistics assignment engine immediately to find a nearby courier.
-  - Controls travelling and arrival actions in the control panel to display only if `service_flow === 'OnsiteRepair'`.
+### 3. Customer Dashboard Stabilization
+- **Profile / ID Mapping**: Mapped `profile.id` and `user.id` correctly in auth dependency arrays to prevent async state-load latency from resulting in `"No Active Repair"` mismatches.
+- **Real-Time Subscriptions**: Removed static query filters on the Realtime channels so updates trigger global sync updates instantly upon status updates.
+- **Wizard Integration**: Hooked `refreshCustomerData()` directly into the booking confirmation wizard to trigger instant list transition.
 
-### 4. Courier Offers Workflow (`DeliveryDashboard.tsx`)
-- **Offers View**: Queries active offers from `delivery_offers` for the logged-in courier.
-- **Card Interface**: Displays incoming offers with an active `Auto-rejects in {seconds}s` countdown timer and standard Reject/Accept action triggers.
+### 4. Cancellation Synchronization & Cleanup
+- **Technician Workbench controls**: Installed `"Cancel Active Job"` buttons in the workbench card governed by business rules (instant release if before repair, mandatory reasons in Diagnosis, pending admin approval in Repairing).
+- **Courier & Technician sync overlays**: Customer cancellations immediately clear GPS simulated waypoint steps, stop live tracking broadcasters, wipe dispatch countdown timers, and overlay warnings across all active dashboards.
+- **Availability Reset**: Completing or cancelling active orders resets technician (`availability_status = 'Available'`) and courier (`current_status = 'Available'`) profiles to accept new dispatch offers.
 
-### 5. Customer Portal Tracking Updates (`CustomerDashboard.tsx`)
-- **Reactive Details**: Displays comprehensive technician statistics (name, shop name, experience years, rating, distance, ETA) immediately after acceptance.
-- **Logistics Status**: Displays `"Searching nearby courier..."` if search is active. Shows full courier details once accepted.
-- **Timeline Adaptation**: Filters out courier-specific timeline steps dynamically if `service_flow === 'OnsiteRepair'`.
-- **Live Location Map**: Automatically switches Leaflet routing and coordinates subscription to track either the courier or the travelling technician depending on the active service flow.
+### 5. Atomic Acceptances
+- **Race Condition Lock**: Claiming offers in [assignmentEngine.ts](file:///C:/Users/amayy/.gemini/antigravity/scratch/pcwyse/src/services/engines/assignmentEngine.ts) is performed using conditional PostgreSQL updates (`technician_id IS NULL` and `delivery_partner_id IS NULL`). Secondary claims fail cleanly, throwing `"This repair request has already been assigned."` and refreshing the dashboards.
 
 ---
 
 ## 🧪 Verification Results
-- **npm run build**: Clean compilation success.
-- **npm run lint**: Zero warnings or errors.
+
+- **npm run lint**: All checks completed successfully with zero compilation warnings or styling errors.
+- **npm run build**: Production bundler successfully packaged application assets into `dist/` with no errors.

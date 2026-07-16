@@ -25,6 +25,7 @@ import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
 import { trackingEngine } from '@/services/engines/trackingEngine';
 import { cn } from '@/lib/utils';
 import { TechnicianProfile } from './TechnicianProfile';
+import { getCurrentLifecycleState } from '@/services/lifecycle/lifecycleHelper';
 
 export const TechnicianDashboard: React.FC = () => {
   const { user, profile } = useAuth();
@@ -328,14 +329,14 @@ export const TechnicianDashboard: React.FC = () => {
       if (job.offer_id) {
         const res = await assignmentEngine.claimTechnicianOffer(job.offer_id);
         if (!res.success) {
-          toast.error(res.error || 'This job has already been claimed or accepted by another technician.');
+          toast.error(res.error || 'This repair request has already been assigned.');
           fetchDashboardJobs(techProfile.id);
           return;
         }
       } else {
         const lockRes = await assignmentEngine.lockAndAssignJob(job.id, techProfile.id);
         if (!lockRes.success) {
-          toast.error(lockRes.error || 'This job has already been accepted by another technician.');
+          toast.error(lockRes.error || 'This repair request has already been assigned.');
           fetchDashboardJobs(techProfile.id);
           return;
         }
@@ -629,8 +630,11 @@ export const TechnicianDashboard: React.FC = () => {
       parentStatus = 'Testing';
       remarks = 'Repair finished. Device is undergoing quality control tests.';
     } else if (nextSubStatus === 'Ready for Delivery') {
-      parentStatus = repair.delivery_required ? 'Returning' : 'Completed';
+      parentStatus = (repair.service_flow === 'PickupRequired' || repair.delivery_required) ? 'Returning' : 'Delivered';
       remarks = 'Device is fully serviced and prepared for final delivery.';
+    } else if (nextSubStatus === 'Completed') {
+      parentStatus = 'Completed';
+      remarks = 'Repair order is completed and closed.';
     }
 
     try {
@@ -667,6 +671,13 @@ export const TechnicianDashboard: React.FC = () => {
 
       if (nextSubStatus === 'Ready for Delivery' && repair.delivery_required) {
         await assignmentEngine.autoDispatchDeliveryPartners(repair.id);
+      }
+
+      if (nextSubStatus === 'Completed') {
+        await (supabase
+          .from('technician_profiles') as any)
+          .update({ availability_status: 'Available', updated_at: new Date().toISOString() })
+          .eq('id', techProfile.id);
       }
 
       toast.success(`Job progressed to: ${nextSubStatus}`);
@@ -973,6 +984,9 @@ export const TechnicianDashboard: React.FC = () => {
       ? activeRepairs.find(r => r.id === selectedRepair.id)
       : activeRepairs[0];
 
+    const lifecycle = getCurrentLifecycleState(activeSelected);
+    const rState = lifecycle ? lifecycle.state : activeSelected?.repair_status;
+
     const customerLoc = activeSelected?.pickup_address ? {
       lat: activeSelected.pickup_address.latitude || 28.6139,
       lng: activeSelected.pickup_address.longitude || 77.2090,
@@ -1119,14 +1133,14 @@ export const TechnicianDashboard: React.FC = () => {
                   {activeSelected.cancellation_status !== 'PendingAdminApproval' && (
                     <>
                       {/* Diagnosis quote config trigger */}
-                      {activeSelected.repair_status === 'Diagnosis' && (
+                      {rState === 'Diagnosis' && (
                         <Button size="sm" onClick={() => handleOpenDiagnosis(activeSelected)}>
                           {activeSelected.diagnostic_notes ? 'Edit Quote Details' : 'Configure Diagnostics Sheet'}
                         </Button>
                       )}
 
                       {/* Service Flow Selector: Technician Choice */}
-                      {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'PendingSelection' && (
+                      {rState === 'Accepted' && activeSelected.service_flow === 'PendingSelection' && (
                         <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 w-full space-y-3">
                           <div>
                             <h4 className="font-bold text-slate-800 text-xs">Determine Service Delivery Model</h4>
@@ -1153,7 +1167,7 @@ export const TechnicianDashboard: React.FC = () => {
                       )}
 
                       {/* Onsite Travelling / Reached controls */}
-                      {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
+                      {rState === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
                         <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Travelling')}>
                           Begin Journey (Travelling)
                         </Button>
@@ -1162,69 +1176,75 @@ export const TechnicianDashboard: React.FC = () => {
                       {/* Travelling -> Reached */}
                       {activeRepairs.some(r => r.id === activeSelected.id) && (
                         <>
-                          {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
+                          {rState === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
                             <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Reached')}>
                               Arrived at Location (Reached)
                             </Button>
                           )}
 
                           {/* Reached -> Diagnosis Started */}
-                          {activeSelected.repair_status === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
+                          {rState === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
                             <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
                               Begin Diagnostics
                             </Button>
                           )}
 
                           {/* Diagnosis Approved -> Repairing */}
-                          {activeSelected.repair_status === 'Diagnosis' && activeSelected.diagnostic_notes && (
+                          {rState === 'Diagnosis' && activeSelected.diagnostic_notes && (
                             <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
                               Start Servicing (Repair In Progress)
                             </Button>
                           )}
 
                           {/* Repairing -> Waiting Parts */}
-                          {activeSelected.repair_status === 'Repairing' && (
+                          {rState === 'Repairing' && (
                             <Button size="sm" variant="outline" onClick={() => handleProgressRepair(activeSelected, 'Waiting Parts')}>
                               Hold (Waiting Parts)
                             </Button>
                           )}
 
                           {/* Waiting Parts -> Repairing */}
-                          {activeSelected.repair_status === 'Diagnosis' && (
+                          {rState === 'Diagnosis' && (
                             <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
                               Resume Repairing
                             </Button>
                           )}
 
                           {/* Repairing -> Repair Completed */}
-                          {activeSelected.repair_status === 'Repairing' && (
+                          {rState === 'Repairing' && (
                             <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair Completed')}>
                               Repair Finished (Begin QC Test)
                             </Button>
                           )}
 
                           {/* QC Testing -> Ready for Delivery */}
-                          {activeSelected.repair_status === 'Testing' && (
+                          {rState === 'Testing' && (
                             <Button
                               size="sm"
-                              disabled={activeSelected.payment_status !== 'Paid'}
                               onClick={() => handleProgressRepair(activeSelected, 'Ready for Delivery')}
                             >
-                              {activeSelected.payment_status === 'Paid' ? 'QC Passed (Ready for Delivery)' : 'Awaiting Payment Settlement'}
+                              {activeSelected.service_flow === 'OnsiteRepair' 
+                                ? 'QC Passed: Hand Over To Customer' 
+                                : 'QC Passed: Dispatch Return Courier'}
                             </Button>
                           )}
 
                           {/* Ready for Delivery / Returning -> Delivered */}
-                          {activeSelected.repair_status === 'Returning' && (
+                          {rState === 'Returning' && (
                             <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Delivered')}>
                               Mark Returned to Client
                             </Button>
                           )}
 
                           {/* Delivered -> Completed */}
-                          {activeSelected.repair_status === 'Delivered' && (
-                            <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Completed')}>
-                              Close Repair Order
+                          {rState === 'Delivered' && (
+                            <Button
+                              size="sm"
+                              variant={activeSelected.payment_status === 'Paid' ? 'success' : 'outline'}
+                              disabled={activeSelected.payment_status !== 'Paid'}
+                              onClick={() => handleProgressRepair(activeSelected, 'Completed')}
+                            >
+                              {activeSelected.payment_status === 'Paid' ? 'Close Repair Order' : 'Awaiting Payment Settlement'}
                             </Button>
                           )}
                         </>
@@ -1233,7 +1253,7 @@ export const TechnicianDashboard: React.FC = () => {
                   )}
 
                   {/* Cancel Active Job action */}
-                  {['Accepted', 'Pickup Assigned', 'Laptop Picked', 'Diagnosis', 'Repairing'].includes(activeSelected.repair_status) && (
+                  {['Accepted', 'Pickup Assigned', 'Laptop Picked', 'Diagnosis', 'Repairing'].includes(rState) && (
                     <Button
                       size="sm"
                       variant="danger"

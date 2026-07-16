@@ -25,6 +25,7 @@ import { paymentEngine } from '@/services/engines/paymentEngine';
 import { videoEngine } from '@/services/engines/videoEngine';
 import { auditEngine } from '@/utils/auditEngine';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
+import { getCurrentLifecycleState } from '@/services/lifecycle/lifecycleHelper';
 
 export const CustomerDashboard: React.FC = () => {
   const { user, profile } = useAuth();
@@ -154,10 +155,13 @@ export const CustomerDashboard: React.FC = () => {
     const hasTravelling = historyList.some((h: any) => h.status === 'Travelling');
     const hasReached = historyList.some((h: any) => h.status === 'Reached');
 
+    const lifecycle = getCurrentLifecycleState(repair);
+    const rState = lifecycle.state;
+
     if (repair.service_flow === 'OnsiteRepair') {
-      if (repair.repair_status === 'Submitted') {
+      if (rState === 'Submitted') {
         currentIdx = 0;
-      } else if (repair.repair_status === 'Accepted') {
+      } else if (rState === 'Accepted') {
         if (hasReached) {
           currentIdx = 3;
         } else if (hasTravelling) {
@@ -165,36 +169,35 @@ export const CustomerDashboard: React.FC = () => {
         } else {
           currentIdx = 1;
         }
-      } else if (repair.repair_status === 'Diagnosis') {
+      } else if (rState === 'Diagnosis') {
         currentIdx = 4;
-      } else if (repair.repair_status === 'Repairing') {
+      } else if (rState === 'Repairing') {
         currentIdx = 5;
-      } else if (repair.repair_status === 'Testing') {
+      } else if (rState === 'Testing') {
         currentIdx = 5;
-      } else if (repair.repair_status === 'Completed' || repair.repair_status === 'Delivered') {
+      } else if (rState === 'Completed' || rState === 'Delivered') {
         currentIdx = 6;
       }
     } else {
-      if (repair.repair_status === 'Submitted') {
+      if (rState === 'Submitted') {
         currentIdx = 0;
-      } else if (repair.repair_status === 'Accepted') {
+      } else if (rState === 'Accepted') {
         currentIdx = 1;
-      } else if (repair.repair_status === 'Pickup Assigned') {
+      } else if (rState === 'PickupAssigned') {
         currentIdx = 2;
-      } else if (repair.repair_status === 'Laptop Picked') {
+      } else if (rState === 'LaptopPicked') {
         currentIdx = 3;
-      } else if (repair.repair_status === 'Diagnosis') {
+      } else if (rState === 'Diagnosis') {
         currentIdx = 5;
-      } else if (repair.repair_status === 'Repairing') {
+      } else if (rState === 'Repairing') {
         currentIdx = 6;
-      } else if (repair.repair_status === 'Testing') {
+      } else if (rState === 'Testing') {
         currentIdx = 7;
-      } else if (repair.repair_status === 'Returning') {
+      } else if (rState === 'Returning') {
         currentIdx = 8;
-      } else if (repair.repair_status === 'Completed' || repair.repair_status === 'Delivered') {
+      } else if (rState === 'Completed' || rState === 'Delivered') {
         currentIdx = 9;
       }
-
       const assignment = Array.isArray(repair.delivery_assignment) 
         ? repair.delivery_assignment[0] 
         : repair.delivery_assignment;
@@ -293,7 +296,7 @@ export const CustomerDashboard: React.FC = () => {
       const { data, error } = await (supabase
         .from('customer_addresses') as any)
         .select('*')
-        .eq('customer_id', user?.id)
+        .eq('customer_id', profile?.id || user?.id)
         .eq('is_default', true)
         .order('created_at', { ascending: false })
         .limit(1)
@@ -336,7 +339,7 @@ export const CustomerDashboard: React.FC = () => {
           delivery_assignment:delivery_assignments(*),
           history:repair_status_history(*)
         `)
-        .eq('customer_id', user?.id)
+        .eq('customer_id', profile?.id || user?.id)
         .order('created_at', { ascending: false });
 
       if (repError) throw repError;
@@ -346,7 +349,7 @@ export const CustomerDashboard: React.FC = () => {
       const { data: paymentsData, error: payError } = await (supabase
         .from('payments') as any)
         .select('*')
-        .eq('customer_id', user?.id);
+        .eq('customer_id', profile?.id || user?.id);
 
       if (payError) throw payError;
       setPayments(paymentsData || []);
@@ -358,7 +361,7 @@ export const CustomerDashboard: React.FC = () => {
           *,
           repair:repair_request_id(brand, model)
         `)
-        .eq('customer_id', user?.id)
+        .eq('customer_id', profile?.id || user?.id)
         .order('scheduled_date', { ascending: false });
 
       if (conError) throw conError;
@@ -598,7 +601,7 @@ export const CustomerDashboard: React.FC = () => {
       const { data: existingAddr, error: addrError } = await (supabase
         .from('customer_addresses') as any)
         .select('id')
-        .eq('customer_id', user?.id)
+        .eq('customer_id', profile?.id || user?.id)
         .eq('is_default', true)
         .maybeSingle();
 
@@ -618,7 +621,7 @@ export const CustomerDashboard: React.FC = () => {
         const { error: insError } = await (supabase
           .from('customer_addresses') as any)
           .insert({
-            customer_id: user?.id,
+            customer_id: profile?.id || user?.id,
             address_line: addressLine,
             city: 'Bengaluru',
             state: 'Karnataka',
@@ -650,7 +653,7 @@ export const CustomerDashboard: React.FC = () => {
     try {
       const { error } = await (supabase.from('ratings') as any).insert({
         repair_request_id: selectedRepair.id,
-        customer_id: user?.id,
+        customer_id: profile?.id || user?.id,
         overall_rating: rating,
         comment,
       });
@@ -690,7 +693,6 @@ export const CustomerDashboard: React.FC = () => {
           event: '*',
           schema: 'public',
           table: 'repair_requests',
-          filter: `customer_id=eq.${user.id}`,
         },
         () => {
           fetchCustomerData();
@@ -719,13 +721,13 @@ export const CustomerDashboard: React.FC = () => {
       supabase.removeChannel(repairChannel);
       supabase.removeChannel(notificationChannel);
     };
-  }, [user]);
+  }, [user, profile]);
 
   const activeRepairsList = repairs.filter(
-    (r) => !['Completed', 'Cancelled'].includes(r.repair_status)
+    (r) => !['Completed', 'Cancelled', 'Rejected'].includes(r.repair_status)
   );
   const pastRepairsList = repairs.filter((r) =>
-    ['Completed', 'Cancelled'].includes(r.repair_status)
+    ['Completed', 'Cancelled', 'Rejected'].includes(r.repair_status)
   );
 
   return (
