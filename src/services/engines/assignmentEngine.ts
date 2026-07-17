@@ -256,6 +256,10 @@ export const assignmentEngine = {
    */
   async dispatchNextTechnicianOffer(repairId: string): Promise<void> {
     try {
+      console.log('[DIAGNOSTIC] dispatchNextTechnicianOffer START');
+      console.log('[DIAGNOSTIC] repair_id:', repairId);
+      console.log('[DIAGNOSTIC] timestamp:', new Date().toISOString());
+
       // 1. Fetch current repair details
       const { data: repair, error: repErr } = await (supabase
         .from('repair_requests') as any)
@@ -266,44 +270,108 @@ export const assignmentEngine = {
         .eq('id', repairId)
         .maybeSingle();
 
-      if (repErr || !repair) throw new Error('Repair request not found.');
+      if (repErr || !repair) {
+        console.error('[DIAGNOSTIC] ABORT: Repair request not found. Error:', repErr);
+        throw new Error('Repair request not found.');
+      }
+
+      console.log('[DIAGNOSTIC] repair brand:', repair.brand);
+      console.log('[DIAGNOSTIC] search_radius:', repair.search_radius);
+      console.log('[DIAGNOSTIC] assignment_status:', repair.assignment_status);
+      console.log('[DIAGNOSTIC] repair_status:', repair.repair_status);
 
       const custLat = repair.pickup_address?.latitude || 28.6139;
       const custLng = repair.pickup_address?.longitude || 77.2090;
       const currentRadius = repair.search_radius || 10;
 
+      console.log('[DIAGNOSTIC] customer coordinates: lat =', custLat, ', lng =', custLng);
+
       // 2. Fetch existing offers to exclude previously attempted technicians
-      const { data: existingOffers } = await (supabase
+      const { data: existingOffers, error: existErr } = await (supabase
         .from('technician_offers') as any)
         .select('technician_id')
         .eq('repair_request_id', repairId);
 
+      if (existErr) {
+        console.error('[DIAGNOSTIC] Error fetching existing offers:', existErr);
+      }
+
       const attemptedTechIds = (existingOffers || []).map((o: any) => o.technician_id);
+      console.log('[DIAGNOSTIC] attemptedTechIds:', attemptedTechIds);
 
       // 3. Search eligible technicians in the current radius step
+      console.log('[DIAGNOSTIC] Invoking geoService.searchNearestEligibleTechnicians...');
       const rankedTechs = await geoService.searchNearestEligibleTechnicians({
         customerLocation: { lat: custLat, lng: custLng },
         repairCategory: repair.brand,
         maxDistanceKm: currentRadius
       });
 
+      console.log('[DIAGNOSTIC] Ranked technicians returned count:', rankedTechs?.length || 0);
+
       // Filter out attempted technicians
-      const nextEligible = rankedTechs.filter((t: any) => !attemptedTechIds.includes(t.id));
+      const nextEligible = (rankedTechs || []).filter((t: any) => !attemptedTechIds.includes(t.id));
+      console.log('[DIAGNOSTIC] Next eligible technicians count (excluding attempted):', nextEligible.length);
 
       if (nextEligible.length > 0) {
         const targetTech = nextEligible[0];
+        const expiresAtStr = new Date(Date.now() + 30000).toISOString();
+
+        console.log('[DIAGNOSTIC] About to insert technician offer:', {
+          repair_id: repairId,
+          technician_id: targetTech.id,
+          expires_at: expiresAtStr
+        });
 
         // Create pending offer record
-        const { error: offErr } = await (supabase
-          .from('technician_offers') as any)
-          .insert({
-            repair_request_id: repairId,
-            technician_id: targetTech.id,
-            status: 'Pending',
-            expires_at: new Date(Date.now() + 30000).toISOString() // 30s timeout
-          });
+        try {
+          console.log('[DIAGNOSTIC] Executing INSERT into technician_offers...');
+          const { data: insData, error: offErr } = await (supabase
+            .from('technician_offers') as any)
+            .insert({
+              repair_request_id: repairId,
+              technician_id: targetTech.id,
+              status: 'Pending',
+              expires_at: expiresAtStr
+            })
+            .select();
 
-        if (offErr) throw offErr;
+          if (offErr) {
+            console.error('[DIAGNOSTIC] INSERT FAILED via Postgres error object:');
+            console.error('  - error.code:', (offErr as any).code);
+            console.error('  - error.message:', (offErr as any).message);
+            console.error('  - error.details:', (offErr as any).details);
+            console.error('  - error.hint:', (offErr as any).hint);
+            throw offErr;
+          }
+
+          console.log('[DIAGNOSTIC] INSERT SUCCEEDED. Inserted data:', insData);
+
+          // Immediately execute select verification check
+          console.log('[DIAGNOSTIC] Verifying insert with immediate SELECT check...');
+          const { data: verifyOffers, error: verifyErr } = await (supabase
+            .from('technician_offers') as any)
+            .select('*')
+            .eq('repair_request_id', repairId)
+            .eq('technician_id', targetTech.id)
+            .eq('status', 'Pending');
+
+          if (verifyErr) {
+            console.error('[DIAGNOSTIC] Verification SELECT failed:', verifyErr);
+          } else {
+            console.log('[DIAGNOSTIC] Verification SELECT returned rows count:', verifyOffers?.length || 0);
+            console.log('[DIAGNOSTIC] Verification SELECT rows:', verifyOffers);
+          }
+        } catch (insCatchErr: any) {
+          console.error('[DIAGNOSTIC] Try-catch caught exception during insert:', {
+            message: insCatchErr.message,
+            stack: insCatchErr.stack,
+            code: insCatchErr.code,
+            details: insCatchErr.details,
+            hint: insCatchErr.hint
+          });
+          throw insCatchErr;
+        }
 
         // Log status history transition
         await (supabase
@@ -327,6 +395,8 @@ export const assignmentEngine = {
         console.log(`[Assignment Engine] Sent offer to technician ${targetTech.profile_id} for repair ${repairId}`);
         return;
       }
+
+      console.log('[DIAGNOSTIC] No eligible candidates found in radius:', currentRadius, 'KM. Moving to escalation path.');
 
       // 4. Radius expansion loop
       const radiusSteps = [10, 20, 30, 40, 50, 75, 100];
