@@ -1,0 +1,9 @@
+{
+  "user": null,
+  "repairsCount": 0,
+  "offersCount": 0,
+  "repairs": [],
+  "offers": [],
+  "repErr": null,
+  "offErr": null
+}

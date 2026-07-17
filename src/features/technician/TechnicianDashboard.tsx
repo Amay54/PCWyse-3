@@ -1104,7 +1104,13 @@ export const TechnicianDashboard: React.FC = () => {
         </div>
 
         {/* Right Side: Detailed Workspace Panel */}
-        {activeSelected && (
+        {activeSelected && (() => {
+          // 2-minute change window: calculate remaining seconds from accepted_at
+          const acceptedAt = activeSelected.accepted_at ? new Date(activeSelected.accepted_at).getTime() : null;
+          const changeWindowOpen = acceptedAt ? (Date.now() - acceptedAt < 120000) : false;
+          const changeWindowSecondsLeft = acceptedAt ? Math.max(0, Math.ceil((acceptedAt + 120000 - Date.now()) / 1000)) : 0;
+
+          return (
           <div className="lg:col-span-2 space-y-6">
             <Card className="p-6 border-slate-200 shadow-md space-y-6 bg-white">
               {/* Workspace Header */}
@@ -1115,6 +1121,23 @@ export const TechnicianDashboard: React.FC = () => {
                 </div>
                 <StatusBadge status={activeSelected.repair_status} type="repair" />
               </div>
+
+              {/* 2-minute change window banner */}
+              {changeWindowOpen && rState === 'Accepted' && (
+                <div className="bg-amber-50 border border-amber-300 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div>
+                    <p className="font-extrabold text-amber-800 text-sm">⏱ Change Window Active — {changeWindowSecondsLeft}s remaining</p>
+                    <p className="text-xs text-amber-700 mt-0.5">You may cancel this assignment within the 2-minute grace period. After this window closes, cancellation requires admin approval.</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => performCancellation('Technician cancelled within 2-minute change window.')}
+                  >
+                    Cancel Assignment
+                  </Button>
+                </div>
+              )}
 
               {/* Grid detail sections */}
               <div className="grid gap-6 sm:grid-cols-2 text-xs">
@@ -1343,7 +1366,8 @@ export const TechnicianDashboard: React.FC = () => {
               </div>
             </Card>
           </div>
-        )}
+          );
+        })()}
       </div>
     );
   };

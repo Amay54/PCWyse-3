@@ -286,6 +286,7 @@ export const DashboardShell: React.FC<{ portalName: string }> = ({ portalName })
   );
 };
 
+
 export default function App() {
   return (
     <QueryClientProvider client={queryClient}>

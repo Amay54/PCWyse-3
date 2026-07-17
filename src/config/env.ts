@@ -21,13 +21,63 @@ const sanitizeUrl = (val: unknown): string => {
   return cleaned;
 };
 
-// Parse custom import.meta.env properties
+// Parse custom properties with process.env fallbacks for Node.js compatibility
+const getSupabaseUrl = (): string => {
+  try {
+    if (import.meta.env.VITE_SUPABASE_URL) return import.meta.env.VITE_SUPABASE_URL;
+  } catch {}
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env.VITE_SUPABASE_URL || '';
+  }
+  return '';
+};
+
+const getSupabaseAnonKey = (): string => {
+  try {
+    if (import.meta.env.VITE_SUPABASE_ANON_KEY) return import.meta.env.VITE_SUPABASE_ANON_KEY;
+  } catch {}
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env.VITE_SUPABASE_ANON_KEY || '';
+  }
+  return '';
+};
+
+const getRazorpayKey = (): string => {
+  try {
+    if (import.meta.env.VITE_RAZORPAY_KEY_ID) return import.meta.env.VITE_RAZORPAY_KEY_ID;
+  } catch {}
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env.VITE_RAZORPAY_KEY_ID || '';
+  }
+  return '';
+};
+
+const getGoogleMapsKey = (): string => {
+  try {
+    if (import.meta.env.VITE_GOOGLE_MAPS_API_KEY) return import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+  } catch {}
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env.VITE_GOOGLE_MAPS_API_KEY || '';
+  }
+  return '';
+};
+
+const getVideoProvider = (): string => {
+  try {
+    if (import.meta.env.VITE_VIDEO_PROVIDER) return import.meta.env.VITE_VIDEO_PROVIDER;
+  } catch {}
+  if (typeof process !== 'undefined' && process.env) {
+    return process.env.VITE_VIDEO_PROVIDER || 'mock';
+  }
+  return 'mock';
+};
+
 const parsed = envSchema.safeParse({
-  VITE_SUPABASE_URL: sanitizeUrl(import.meta.env.VITE_SUPABASE_URL),
-  VITE_SUPABASE_ANON_KEY: sanitizeEnvVal(import.meta.env.VITE_SUPABASE_ANON_KEY),
-  VITE_RAZORPAY_KEY_ID: sanitizeEnvVal(import.meta.env.VITE_RAZORPAY_KEY_ID),
-  VITE_GOOGLE_MAPS_API_KEY: sanitizeEnvVal(import.meta.env.VITE_GOOGLE_MAPS_API_KEY),
-  VITE_VIDEO_PROVIDER: sanitizeEnvVal(import.meta.env.VITE_VIDEO_PROVIDER) || 'mock',
+  VITE_SUPABASE_URL: sanitizeUrl(getSupabaseUrl()),
+  VITE_SUPABASE_ANON_KEY: sanitizeEnvVal(getSupabaseAnonKey()),
+  VITE_RAZORPAY_KEY_ID: sanitizeEnvVal(getRazorpayKey()),
+  VITE_GOOGLE_MAPS_API_KEY: sanitizeEnvVal(getGoogleMapsKey()),
+  VITE_VIDEO_PROVIDER: sanitizeEnvVal(getVideoProvider()) || 'mock',
 });
 
 if (!parsed.success) {

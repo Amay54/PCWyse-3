@@ -150,6 +150,11 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
   const [isProcessingOffer, setIsProcessingOffer] = useState(false);
   const offerTimerRef = useRef<any>(null);
 
+  // Service flow selection popup (shown after technician accepts a repair offer)
+  const [showServiceFlowModal, setShowServiceFlowModal] = useState(false);
+  const [pendingServiceFlowRepairId, setPendingServiceFlowRepairId] = useState<string | null>(null);
+  const [isSelectingServiceFlow, setIsSelectingServiceFlow] = useState(false);
+
   useEffect(() => {
     const getProfileId = async () => {
       if (!profile || !role) return;
@@ -289,28 +294,75 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
     setIsProcessingOffer(true);
     try {
       if (activeOffer.type === 'technician') {
+        // Step 1: Claim the offer atomically
         const res = await assignmentEngine.claimTechnicianOffer(activeOffer.id);
         if (!res.success) throw new Error(res.error);
-        
-        const lockRes = await assignmentEngine.lockAndAssignJob(activeOffer.repair_request_id, roleProfileId);
-        if (!lockRes.success) throw new Error(lockRes.error);
 
-        toast.success('Repair job accepted! Opening workbench.');
-        navigate('/technician/dashboard/workbench');
+        // Step 2: Record accepted_at timestamp for 2-minute change window
+        await (supabase.from('repair_requests') as any)
+          .update({ accepted_at: new Date().toISOString(), service_flow: 'PendingSelection' })
+          .eq('id', activeOffer.repair_request_id);
+
+        const repairId = activeOffer.repair_request_id;
+        setActiveOffer(null);
+
+        // Step 3: Show mandatory service flow selection popup
+        setPendingServiceFlowRepairId(repairId);
+        setShowServiceFlowModal(true);
       } else {
         const res = await assignmentEngine.claimDeliveryOffer(activeOffer.id);
         if (!res.success) throw new Error(res.error);
 
         toast.success('Delivery job accepted! Opening transit sheet.');
         navigate('/delivery/dashboard/sheet');
+        setActiveOffer(null);
       }
-      setActiveOffer(null);
     } catch (err: any) {
       toast.error(err.message || 'Failed to accept offer.');
     } finally {
       setIsProcessingOffer(false);
     }
   };
+
+  const handleSelectServiceFlow = async (flowType: 'OnsiteRepair' | 'PickupRequired') => {
+    if (!pendingServiceFlowRepairId) return;
+    setIsSelectingServiceFlow(true);
+    try {
+      const updatePayload = flowType === 'OnsiteRepair'
+        ? { service_flow: 'OnsiteRepair', delivery_assignment_status: 'None', delivery_required: false, updated_at: new Date().toISOString() }
+        : { service_flow: 'PickupRequired', delivery_assignment_status: 'Searching', delivery_required: true, updated_at: new Date().toISOString() };
+
+      await (supabase.from('repair_requests') as any)
+        .update(updatePayload)
+        .eq('id', pendingServiceFlowRepairId);
+
+      // Log service flow decision in history
+      await (supabase.from('repair_status_history') as any).insert({
+        repair_request_id: pendingServiceFlowRepairId,
+        status: 'Accepted',
+        remarks: flowType === 'OnsiteRepair'
+          ? 'Technician selected Onsite Service Flow. Device will be serviced at customer location.'
+          : 'Technician requested Device Pickup Service Flow. Dispatched logistics request for courier matching.',
+      });
+
+      if (flowType === 'PickupRequired') {
+        // Auto-dispatch nearest delivery partner
+        await assignmentEngine.autoDispatchDeliveryPartners(pendingServiceFlowRepairId);
+        toast.success('Repair accepted! Searching for a nearby courier partner.');
+      } else {
+        toast.success('Repair accepted! Opening your workbench to begin.');
+      }
+
+      setShowServiceFlowModal(false);
+      setPendingServiceFlowRepairId(null);
+      navigate('/technician/dashboard/workbench');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to set service flow.');
+    } finally {
+      setIsSelectingServiceFlow(false);
+    }
+  };
+
 
   const handleRejectOffer = async () => {
     if (!activeOffer) return;
@@ -633,6 +685,53 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
             </div>
           </div>
         )}
+      </Dialog>
+
+      {/* SERVICE FLOW SELECTION POPUP — mandatory after accepting a repair offer */}
+      <Dialog
+        isOpen={showServiceFlowModal}
+        onClose={() => { /* non-dismissible — force choice */ }}
+        title="🔧 Choose Your Service Delivery Mode"
+      >
+        <div className="space-y-5">
+          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-800 font-semibold">
+            ⚠️ You must select a service mode before proceeding. This decision cannot be changed once the repair has started.
+          </div>
+
+          <div className="grid gap-4">
+            <button
+              onClick={() => handleSelectServiceFlow('OnsiteRepair')}
+              disabled={isSelectingServiceFlow}
+              className="w-full p-4 border-2 border-slate-200 rounded-xl hover:border-primary hover:bg-primary/5 transition-all text-left space-y-1 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-2xl">🚗</span>
+                <div>
+                  <p className="font-extrabold text-slate-800 text-sm">Option A — I Will Visit The Customer</p>
+                  <p className="text-xs text-slate-500 mt-0.5">No courier needed. You travel to the customer's address for onsite diagnosis and repair.</p>
+                </div>
+              </div>
+            </button>
+
+            <button
+              onClick={() => handleSelectServiceFlow('PickupRequired')}
+              disabled={isSelectingServiceFlow}
+              className="w-full p-4 border-2 border-slate-200 rounded-xl hover:border-primary hover:bg-primary/5 transition-all text-left space-y-1 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-2xl">📦</span>
+                <div>
+                  <p className="font-extrabold text-slate-800 text-sm">Option B — Send a Delivery Partner</p>
+                  <p className="text-xs text-slate-500 mt-0.5">A courier will pick up the device from the customer and bring it to your workshop.</p>
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {isSelectingServiceFlow && (
+            <p className="text-xs text-center text-primary font-bold animate-pulse">Processing your selection...</p>
+          )}
+        </div>
       </Dialog>
     </div>
   );

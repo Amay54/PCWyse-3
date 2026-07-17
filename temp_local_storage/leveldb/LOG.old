@@ -1,0 +1,6 @@
+2026/06/20-10:49:15.905 583c Reusing MANIFEST C:\Users\amayy\AppData\Local\Google\Chrome\User Data\Profile 2\Local Storage\leveldb/MANIFEST-000001
+2026/06/20-10:49:15.906 583c Recovering log #3
+2026/06/20-10:49:15.911 583c Reusing old log C:\Users\amayy\AppData\Local\Google\Chrome\User Data\Profile 2\Local Storage\leveldb/000003.log 
+2026/06/20-10:51:39.693 6edc Level-0 table #5: started
+2026/06/20-10:51:39.699 6edc Level-0 table #5: 35581 bytes OK
+2026/06/20-10:51:39.702 6edc Delete type=0 #3
