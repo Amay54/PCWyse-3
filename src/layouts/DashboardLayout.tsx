@@ -210,11 +210,31 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
                   type: 'technician',
                   customer: repair.customer?.full_name || 'Customer',
                   device: `${repair.brand} ${repair.model}`,
+                  problem: repair.problem_description || repair.problem_category || '',
                   earnings: repair.estimated_price * 0.7,
                   distance: 5.4,
                   expires_at: offer.expires_at
                 });
               }
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'technician_offers',
+            filter: `technician_id=eq.${roleProfileId}`
+          },
+          (payload: any) => {
+            const updated = payload.new;
+            // If the offer was Expired/Accepted by another/Rejected — auto-dismiss popup
+            if (updated.status !== 'Pending') {
+              setActiveOffer((prev: any) => {
+                if (prev && prev.id === updated.id) return null;
+                return prev;
+              });
             }
           }
         )
@@ -252,11 +272,30 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
                   type: 'delivery',
                   customer: repair.customer?.full_name || 'Customer',
                   device: `${repair.brand} ${repair.model}`,
+                  problem: '',
                   earnings: 120.00,
                   distance: 8.2,
                   expires_at: offer.expires_at
                 });
               }
+            }
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
+            schema: 'public',
+            table: 'delivery_offers',
+            filter: `delivery_partner_id=eq.${roleProfileId}`
+          },
+          (payload: any) => {
+            const updated = payload.new;
+            if (updated.status !== 'Pending') {
+              setActiveOffer((prev: any) => {
+                if (prev && prev.id === updated.id) return null;
+                return prev;
+              });
             }
           }
         )
@@ -274,7 +313,20 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
         const secs = Math.max(0, Math.floor((new Date(activeOffer.expires_at).getTime() - Date.now()) / 1000));
         setOfferSecondsLeft(secs);
         if (secs <= 0) {
+          // Mark expired in DB and dispatch to next technician
+          const expiredOffer = activeOffer;
           setActiveOffer(null);
+          const table = expiredOffer.type === 'technician' ? 'technician_offers' : 'delivery_offers';
+          (supabase.from(table) as any)
+            .update({ status: 'Expired', updated_at: new Date().toISOString() })
+            .eq('id', expiredOffer.id)
+            .then(() => {
+              if (expiredOffer.type === 'technician') {
+                assignmentEngine.dispatchNextTechnicianOffer(expiredOffer.repair_request_id);
+              } else {
+                assignmentEngine.dispatchNextDeliveryOffer(expiredOffer.repair_request_id);
+              }
+            });
         }
       };
       
@@ -660,6 +712,12 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
                 <span className="font-semibold text-slate-500">Device Model:</span>
                 <span className="font-bold text-slate-800">{activeOffer.device}</span>
               </div>
+              {activeOffer.problem && (
+                <div className="flex justify-between border-b pb-1.5">
+                  <span className="font-semibold text-slate-500">Problem:</span>
+                  <span className="font-bold text-slate-800 text-right max-w-[60%] line-clamp-2">{activeOffer.problem}</span>
+                </div>
+              )}
               <div className="flex justify-between">
                 <span className="font-semibold text-slate-500">Routing Distance:</span>
                 <span className="font-bold text-slate-800">~{activeOffer.distance?.toFixed(1)} KM</span>

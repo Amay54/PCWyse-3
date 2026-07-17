@@ -97,6 +97,18 @@ export const TechnicianDashboard: React.FC = () => {
             }
           }
         )
+        .on(
+          'postgres_changes',
+          {
+            event: '*',
+            schema: 'public',
+            table: 'technician_offers',
+            filter: `technician_id=eq.${techProfile.id}`
+          },
+          () => {
+            fetchDashboardJobs(techProfile.id);
+          }
+        )
         .subscribe();
 
       return () => {
@@ -266,7 +278,7 @@ export const TechnicianDashboard: React.FC = () => {
           delivery_assignment:delivery_assignments(*)
         `)
         .eq('technician_id', techId)
-        .not('repair_status', 'in', '("Completed","Cancelled")')
+        .not('repair_status', 'in', '("Completed","Cancelled","Delivered")')
         .order('updated_at', { ascending: false });
 
       if (activeErr) throw activeErr;
@@ -291,7 +303,7 @@ export const TechnicianDashboard: React.FC = () => {
           customer:customer_id(full_name)
         `)
         .eq('technician_id', techId)
-        .eq('repair_status', 'Completed')
+        .in('repair_status', ['Completed', 'Delivered'])
         .order('updated_at', { ascending: false });
 
       if (compErr) throw compErr;
