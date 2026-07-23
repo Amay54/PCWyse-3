@@ -1,4 +1,4 @@
--- Production Broadcast Dispatch Engine & Atomic Claim Transaction
+-- Production Broadcast Dispatch Engine & Atomic Claim Transaction (Migration 21)
 BEGIN;
 
 -- 1. Atomic claim transaction RPC
@@ -84,7 +84,6 @@ DECLARE
   rank_counter integer;
   title_text text;
   msg_text text;
-  radius_steps integer[] := ARRAY[10, 20, 30, 50, 100];
 BEGIN
   -- Process active dispatch queue rows
   FOR q_row IN 
@@ -145,7 +144,7 @@ BEGIN
     LOOP
       rank_counter := rank_counter + 1;
 
-      -- Insert pending offer with persistent 24-hour expiration (repair stays visible until accepted)
+      -- Insert pending offer with persistent 24-hour expiration
       INSERT INTO public.technician_offers (repair_request_id, technician_id, status, expires_at)
       VALUES (
         q_row.repair_request_id,
@@ -170,7 +169,6 @@ BEGIN
 
       INSERT INTO public.notifications (user_id, title, message, notification_type, is_read)
       VALUES (tech_record.profile_id, title_text, msg_text, 'System', false);
-    LOOP_END:
     END LOOP;
 
     -- Mark queue entry processed
@@ -178,44 +176,6 @@ BEGIN
     SET processed = true, updated_at = timezone('utc'::text, now())
     WHERE id = q_row.id;
   END LOOP;
-END;
-$$ LANGUAGE plpgsql SECURITY DEFINER;
-
--- 3. Automatic Radius Escalation Engine (Runs periodically for unassigned repairs > 60s)
-CREATE OR REPLACE FUNCTION public.expand_search_radii()
-RETURNS void AS $$
-DECLARE
-  r_rec record;
-  next_radius integer;
-BEGIN
-  FOR r_rec IN
-    SELECT id, search_radius, created_at
-    FROM public.repair_requests
-    WHERE assignment_status = 'Searching'
-      AND technician_id IS NULL
-      AND created_at <= timezone('utc'::text, now()) - interval '60 seconds'
-  LOOP
-    next_radius := CASE coalesce(r_rec.search_radius, 10)
-      WHEN 10 THEN 20
-      WHEN 20 THEN 30
-      WHEN 30 THEN 50
-      WHEN 50 THEN 100
-      ELSE 100
-    END;
-
-    IF next_radius > coalesce(r_rec.search_radius, 10) THEN
-      UPDATE public.repair_requests
-      SET search_radius = next_radius, updated_at = timezone('utc'::text, now())
-      WHERE id = r_rec.id;
-
-      INSERT INTO public.dispatch_queue (repair_request_id, round, escalate_at, processed)
-      VALUES (r_rec.id, next_radius, timezone('utc'::text, now()), false)
-      ON CONFLICT DO NOTHING;
-    END IF;
-  END LOOP;
-
-  -- Re-trigger dispatch processing
-  PERFORM public.process_dispatch_queue();
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
