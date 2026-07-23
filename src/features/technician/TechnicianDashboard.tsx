@@ -235,6 +235,14 @@ export const TechnicianDashboard: React.FC = () => {
 
   async function fetchDashboardJobs(techId: string) {
     try {
+      const authUser = (await supabase.auth.getUser()).data.user;
+      console.log('=== [INSTRUMENTATION] FETCH DASHBOARD JOBS START ===');
+      console.log('1. LOGGED-IN TECHNICIAN IDENTITIES:');
+      console.log('   - auth.uid():', authUser?.id);
+      console.log('   - profiles.id:', profile?.id);
+      console.log('   - technician_profiles.id (passed techId):', techId);
+      console.log('   - techProfile state id:', techProfile?.id);
+
       // 1. Fetch available jobs from technician_offers where status is Pending
       const { data: offersData, error: offersErr } = await (supabase
         .from('technician_offers') as any)
@@ -250,48 +258,73 @@ export const TechnicianDashboard: React.FC = () => {
         .eq('status', 'Pending')
         .order('created_at', { ascending: false });
 
-      if (offersErr) throw offersErr;
+      if (offersErr) {
+        console.error('2. RAW TECHNICIAN_OFFERS QUERY ERROR:', offersErr);
+      } else {
+        console.log('2. RAW TECHNICIAN_OFFERS RETURNED FROM SUPABASE:');
+        console.log(`   - Count for technician_id ${techId}: ${offersData?.length || 0}`);
+        console.log('   - Rows:', offersData);
+      }
 
-      console.log(`[Jobs Board Diagnostic] fetchDashboardJobs for techId=${techId}, raw offers count=${offersData?.length || 0}`);
+      // Diagnostic check: query ALL pending offers in DB regardless of technician_id
+      const { data: allPendingOffers } = await (supabase
+        .from('technician_offers') as any)
+        .select('*')
+        .eq('status', 'Pending')
+        .limit(10);
+      console.log('   - ALL PENDING OFFERS IN DB (regardless of tech_id filter):', allPendingOffers);
 
-      const activeOffers = await Promise.all((offersData || []).map(async (off: any) => {
+      const beforeFilterCount = offersData?.length || 0;
+      console.log(`3. BEFORE FILTER COUNT: ${beforeFilterCount}`);
+
+      const processedOffers = await Promise.all((offersData || []).map(async (off: any, idx: number) => {
+        console.log(`\n--- Processing Offer [${idx + 1}/${beforeFilterCount}] ID: ${off.id} ---`);
+        console.log('   Raw technician_offer row:', off);
+        console.log('   3. Raw repair join:', off.repair);
+
         let repair = off.repair;
         if (!repair && off.repair_request_id) {
-          console.log(`[Jobs Board Diagnostic] Nested repair join returned null for offer ${off.id}, fetching repair directly...`);
+          console.log(`   [REPAIR JOIN IS NULL] Attempting direct fetch for repair_request_id: ${off.repair_request_id}`);
           const { data: directRepair, error: dirErr } = await (supabase
             .from('repair_requests') as any)
             .select('*')
             .eq('id', off.repair_request_id)
             .maybeSingle();
-          if (dirErr) console.error('[Jobs Board Diagnostic] Direct repair fetch error:', dirErr);
+          console.log('   Direct repair fetch result:', directRepair, 'Error:', dirErr);
           repair = directRepair;
         }
 
         if (!repair) {
-          console.warn('[Jobs Board Diagnostic] ABORT: Repair record could not be loaded for offer:', off.id);
+          console.error(`❌ REMOVED BY CONDITION: [Repair Record Missing/Denied] Offer ID: ${off.id}, repair_request_id: ${off.repair_request_id}`);
           return null;
         }
 
+        console.log('   4. Raw customer_addresses join:', repair.pickup_address);
+
         if (!repair.customer && repair.customer_id) {
-          const { data: cust } = await (supabase
+          console.log(`   [CUSTOMER JOIN IS NULL] Attempting direct fetch for customer_id: ${repair.customer_id}`);
+          const { data: cust, error: custErr } = await (supabase
             .from('profiles') as any)
             .select('full_name, email, phone_number')
             .eq('id', repair.customer_id)
             .maybeSingle();
+          console.log('   Direct customer profile fetch result:', cust, 'Error:', custErr);
           repair.customer = cust;
         }
 
         if (!repair.pickup_address && repair.pickup_address_id) {
-          const { data: addr } = await (supabase
+          console.log(`   [PICKUP_ADDRESS JOIN IS NULL] Attempting direct fetch for pickup_address_id: ${repair.pickup_address_id}`);
+          const { data: addr, error: addrErr } = await (supabase
             .from('customer_addresses') as any)
             .select('*')
             .eq('id', repair.pickup_address_id)
             .maybeSingle();
+          console.log('   Direct pickup address fetch result:', addr, 'Error:', addrErr);
           repair.pickup_address = addr;
         }
 
         const secs = Math.max(0, Math.floor((new Date(off.expires_at).getTime() - Date.now()) / 1000));
-        console.log(`[Jobs Board Diagnostic] Successfully built job card for repair #${repair.id.slice(0, 8)}, secondsLeft=${secs}`);
+        console.log(`   Offer countdown secondsLeft: ${secs}s (expires_at: ${off.expires_at})`);
 
         return {
           ...repair,
@@ -301,9 +334,21 @@ export const TechnicianDashboard: React.FC = () => {
         };
       }));
 
-      const validOffers = activeOffers.filter((r: any) => r !== null);
-      console.log(`[Jobs Board Diagnostic] Final activeOffers count set to availableJobs: ${validOffers.length}`);
-      setAvailableJobs(validOffers);
+      const afterFilterCount = processedOffers.filter((r: any) => r !== null).length;
+      console.log(`\n5. FILTER RESULTS:`);
+      console.log(`   - Before filter count: ${beforeFilterCount}`);
+      console.log(`   - After filter count: ${afterFilterCount}`);
+
+      if (afterFilterCount === 0 && beforeFilterCount > 0) {
+        console.error('❌ ALL ROWS WERE REMOVED DURING FILTERING!');
+      } else if (afterFilterCount === 0 && beforeFilterCount === 0) {
+        console.error(`❌ ZERO ROWS RETURNED FROM DATABASE QUERY technician_offers.eq("technician_id", "${techId}").eq("status", "Pending")`);
+      } else {
+        console.log(`✅ SUCCESS: ${afterFilterCount} offers ready for display in Incoming Pool Jobs!`);
+      }
+      console.log('=== [INSTRUMENTATION] FETCH DASHBOARD JOBS END ===\n');
+
+      setAvailableJobs(processedOffers.filter((r: any) => r !== null));
 
       // 2. Fetch assigned active repairs (Accepted, Pickup Assigned, Laptop Picked, Diagnosis, Repairing, Testing, Returning, Delivered)
       const { data: activeData, error: activeErr } = await (supabase
