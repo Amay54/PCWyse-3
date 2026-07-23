@@ -66,6 +66,24 @@ export const TechnicianDashboard: React.FC = () => {
     activeSelectedRef.current = selectedRepair;
   }, [selectedRepair]);
 
+  // Request versioning & debouncing refs
+  const latestRequestIdRef = useRef<number>(0);
+  const requestCounterRef = useRef<number>(0);
+  const realtimeDebounceTimerRef = useRef<any>(null);
+  const availableJobsRef = useRef<any[]>([]);
+  useEffect(() => {
+    availableJobsRef.current = availableJobs;
+  }, [availableJobs]);
+
+  const triggerDebouncedFetchJobs = (techId: string, callerName: string) => {
+    if (realtimeDebounceTimerRef.current) {
+      clearTimeout(realtimeDebounceTimerRef.current);
+    }
+    realtimeDebounceTimerRef.current = setTimeout(() => {
+      fetchDashboardJobs(techId, callerName);
+    }, 200);
+  };
+
   // Geolocation tracking state
   const [gpsTrackingActive, setGpsTrackingActive] = useState(false);
   const watchIdRef = useRef<number | null>(null);
@@ -97,7 +115,7 @@ export const TechnicianDashboard: React.FC = () => {
             table: 'repair_requests',
           },
           (payload: any) => {
-            fetchDashboardJobs(techProfile.id);
+            triggerDebouncedFetchJobs(techProfile.id, 'repair_requests realtime');
             if (payload.new && activeSelectedRef.current && payload.new.id === activeSelectedRef.current.id) {
               if (payload.new.repair_status === 'Cancelled') {
                 setCustomerCancelledJob(payload.new);
@@ -115,12 +133,15 @@ export const TechnicianDashboard: React.FC = () => {
             filter: `technician_id=eq.${techProfile.id}`
           },
           () => {
-            fetchDashboardJobs(techProfile.id);
+            triggerDebouncedFetchJobs(techProfile.id, 'technician_offers realtime');
           }
         )
         .subscribe();
 
       return () => {
+        if (realtimeDebounceTimerRef.current) {
+          clearTimeout(realtimeDebounceTimerRef.current);
+        }
         supabase.removeChannel(repairsChannel);
       };
     }
@@ -239,7 +260,16 @@ export const TechnicianDashboard: React.FC = () => {
     }
   }
 
-  async function fetchDashboardJobs(techId: string) {
+  async function fetchDashboardJobs(techId: string, callerName: string = 'manual') {
+    const requestId = ++requestCounterRef.current;
+    latestRequestIdRef.current = requestId;
+    const requestTimestamp = new Date().toISOString();
+
+    console.log(`\n=================================================`);
+    console.log(`[Request #${requestId}] START | Caller: ${callerName}`);
+    console.log(`[Request #${requestId}] Timestamp: ${requestTimestamp}`);
+    console.log(`=================================================`);
+
     try {
       const authUser = (await supabase.auth.getUser()).data.user;
       let targetTechId = techId;
@@ -255,14 +285,6 @@ export const TechnicianDashboard: React.FC = () => {
           targetTechId = resolvedTechProf.id;
         }
       }
-
-      console.log('=== [INSTRUMENTATION] FETCH DASHBOARD JOBS START ===');
-      console.log('1. LOGGED-IN TECHNICIAN IDENTITIES:');
-      console.log('   - auth.uid():', authUser?.id);
-      console.log('   - profiles.id:', profile?.id);
-      console.log('   - technician_profiles.id (passed techId):', techId);
-      console.log('   - resolved targetTechId:', targetTechId);
-      console.log('   - techProfile state id:', techProfile?.id);
 
       // 1. Fetch available jobs from technician_offers where status is Pending
       const { data: offersData, error: offersErr } = await (supabase
@@ -280,43 +302,21 @@ export const TechnicianDashboard: React.FC = () => {
         .order('created_at', { ascending: false });
 
       if (offersErr) {
-        console.error('2. RAW TECHNICIAN_OFFERS QUERY ERROR:', offersErr);
-      } else {
-        console.log('2. RAW TECHNICIAN_OFFERS RETURNED FROM SUPABASE:');
-        console.log(`   - Count for technician_id ${targetTechId}: ${offersData?.length || 0}`);
-        console.log('   - Rows:', offersData);
+        console.error(`[Request #${requestId}] offersData query error:`, offersErr);
       }
 
-      // Diagnostic check: query ALL pending offers in DB regardless of technician_id
-      const { data: allPendingOffers } = await (supabase
-        .from('technician_offers') as any)
-        .select('*')
-        .eq('status', 'Pending')
-        .limit(10);
-      console.log('   - ALL PENDING OFFERS IN DB (regardless of tech_id filter):', allPendingOffers);
-
-      const beforeFilterCount = offersData?.length || 0;
-      console.log(`3. BEFORE FILTER COUNT: ${beforeFilterCount}`);
-
-      const processedOffers = await Promise.all((offersData || []).map(async (off: any, idx: number) => {
-        console.log(`\n--- Processing Offer [${idx + 1}/${beforeFilterCount}] ID: ${off.id} ---`);
-        console.log('   Raw technician_offer row:', off);
-        console.log('   3. Raw repair join:', off.repair);
-
+      const processedOffers = await Promise.all((offersData || []).map(async (off: any) => {
         let repair = off.repair;
         if (!repair && off.repair_request_id) {
-          console.log(`   [REPAIR JOIN IS NULL] Attempting direct fetch for repair_request_id: ${off.repair_request_id}`);
-          const { data: directRepair, error: dirErr } = await (supabase
+          const { data: directRepair } = await (supabase
             .from('repair_requests') as any)
             .select('*')
             .eq('id', off.repair_request_id)
             .maybeSingle();
-          console.log('   Direct repair fetch result:', directRepair, 'Error:', dirErr);
           repair = directRepair;
         }
 
         if (!repair) {
-          console.warn(`⚠️ [REPAIR JOIN NULL] Creating fallback repair object for offer ID: ${off.id}, repair_request_id: ${off.repair_request_id}`);
           repair = {
             id: off.repair_request_id,
             brand: 'Laptop Repair',
@@ -331,32 +331,25 @@ export const TechnicianDashboard: React.FC = () => {
           };
         }
 
-        console.log('   4. Raw customer_addresses join:', repair.pickup_address);
-
         if (!repair.customer && repair.customer_id) {
-          console.log(`   [CUSTOMER JOIN IS NULL] Attempting direct fetch for customer_id: ${repair.customer_id}`);
-          const { data: cust, error: custErr } = await (supabase
+          const { data: cust } = await (supabase
             .from('profiles') as any)
             .select('full_name, email, phone_number')
             .eq('id', repair.customer_id)
             .maybeSingle();
-          console.log('   Direct customer profile fetch result:', cust, 'Error:', custErr);
           repair.customer = cust;
         }
 
         if (!repair.pickup_address && repair.pickup_address_id) {
-          console.log(`   [PICKUP_ADDRESS JOIN IS NULL] Attempting direct fetch for pickup_address_id: ${repair.pickup_address_id}`);
-          const { data: addr, error: addrErr } = await (supabase
+          const { data: addr } = await (supabase
             .from('customer_addresses') as any)
             .select('*')
             .eq('id', repair.pickup_address_id)
             .maybeSingle();
-          console.log('   Direct pickup address fetch result:', addr, 'Error:', addrErr);
           repair.pickup_address = addr;
         }
 
         const secs = Math.max(0, Math.floor((new Date(off.expires_at).getTime() - Date.now()) / 1000));
-        console.log(`   Offer countdown secondsLeft: ${secs}s (expires_at: ${off.expires_at})`);
 
         return {
           ...repair,
@@ -366,25 +359,20 @@ export const TechnicianDashboard: React.FC = () => {
         };
       }));
 
-      const afterFilterCount = processedOffers.filter((r: any) => r !== null).length;
-      console.log(`\n5. FILTER RESULTS:`);
-      console.log(`   - Before filter count: ${beforeFilterCount}`);
-      console.log(`   - After filter count: ${afterFilterCount}`);
+      const validOffers = processedOffers.filter((r: any) => r !== null);
 
-      if (afterFilterCount === 0 && beforeFilterCount > 0) {
-        console.error('❌ ALL ROWS WERE REMOVED DURING FILTERING!');
-      } else if (afterFilterCount === 0 && beforeFilterCount === 0) {
-        console.error(`❌ ZERO ROWS RETURNED FROM DATABASE QUERY technician_offers.eq("technician_id", "${techId}").eq("status", "Pending")`);
-      } else {
-        console.log(`✅ SUCCESS: ${afterFilterCount} offers ready for display in Incoming Pool Jobs!`);
+      console.log(`[Request #${requestId}] offersData.length:`, offersData?.length || 0);
+      console.log(`[Request #${requestId}] processedOffers.length:`, validOffers.length);
+      console.log(`[Request #${requestId}] availableJobs BEFORE:`, availableJobsRef.current.length);
+
+      // REQUEST VERSIONING CHECK: Ignore stale responses
+      if (requestId !== latestRequestIdRef.current) {
+        console.log(`⚠️ [Request #${requestId}] Ignoring stale response (latest active request is #${latestRequestIdRef.current})`);
+        return;
       }
-      console.log('=== REACT STATE BEFORE setAvailableJobs ===');
-      console.log('Available Jobs count before setAvailableJobs:', availableJobs.length);
-      console.log('Array passed to setAvailableJobs:', processedOffers.filter((r: any) => r !== null));
 
-      setAvailableJobs(processedOffers.filter((r: any) => r !== null));
-
-      console.log('=== REACT STATE ENQUEUED FOR setAvailableJobs ===');
+      setAvailableJobs(validOffers);
+      console.log(`[Request #${requestId}] availableJobs AFTER:`, validOffers.length);
 
       // 2. Fetch assigned active repairs (Accepted, Pickup Assigned, Laptop Picked, Diagnosis, Repairing, Testing, Returning, Delivered)
       const { data: activeData, error: activeErr } = await (supabase
