@@ -248,7 +248,6 @@ export const TechnicianDashboard: React.FC = () => {
         `)
         .eq('technician_id', techId)
         .eq('status', 'Pending')
-        .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false });
 
       if (offersErr) throw offersErr;
@@ -263,7 +262,7 @@ export const TechnicianDashboard: React.FC = () => {
             secondsLeft: Math.max(0, Math.floor((new Date(off.expires_at).getTime() - Date.now()) / 1000))
           };
         })
-        .filter((r: any) => r !== null && r.secondsLeft > 0);
+        .filter((r: any) => r !== null);
 
       setAvailableJobs(activeOffers);
 
