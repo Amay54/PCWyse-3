@@ -87,7 +87,6 @@ export const videoEngine = {
         .from('consultation_bookings') as any)
         .select('id, scheduled_date, scheduled_time, consultation_status')
         .eq('scheduled_date', scheduledDate)
-        .eq('scheduled_time', scheduledTime)
         .in('consultation_status', ['Booked', 'Accepted']);
 
       if (technicianId) {
@@ -97,7 +96,13 @@ export const videoEngine = {
       const { data, error } = await query;
       if (error) throw error;
 
-      return !data || data.length === 0;
+      const targetTimePrefix = scheduledTime.slice(0, 5);
+      const overlaps = (data || []).some((booking: any) => {
+        const bTime = (booking.scheduled_time || '').slice(0, 5);
+        return bTime === targetTimePrefix;
+      });
+
+      return !overlaps;
     } catch (err) {
       console.error('Booking slot validation failed:', err);
       return false;
