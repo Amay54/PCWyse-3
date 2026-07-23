@@ -198,9 +198,10 @@ export const assignmentEngine = {
    * Initialize intelligent technician auto-dispatch loop.
    */
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
-  async autoDispatchTechnicians(repairRequest: any, _addressId: string): Promise<void> {
+  async autoDispatchTechnicians(repairRequest: any, _addressId?: string): Promise<void> {
+    const id = typeof repairRequest === 'string' ? repairRequest : repairRequest?.id;
     try {
-      console.log('[Assignment Engine] Starting smart location technician dispatch for request:', repairRequest?.id);
+      console.log('[Assignment Engine] Starting smart location technician dispatch for request:', id);
 
       // Update repair request status
       await (supabase
@@ -210,10 +211,10 @@ export const assignmentEngine = {
           assignment_status: 'Searching',
           updated_at: new Date().toISOString()
         })
-        .eq('id', repairRequest.id);
+        .eq('id', id);
 
       // Trigger first round of matching
-      await this.dispatchNextTechnicianOffer(repairRequest.id);
+      await this.dispatchNextTechnicianOffer(id);
     } catch (err) {
       console.error('[Assignment Engine] Auto dispatch technicians failed:', err);
     }

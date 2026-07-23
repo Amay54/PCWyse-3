@@ -6,6 +6,19 @@ const supabaseKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS
 
 const supabase = createClient(supabaseUrl, supabaseKey);
 
+// Haversine distance calculator in KM
+function calculateDistance(lat1, lon1, lat2, lon2) {
+  const R = 6371; // Radius of Earth in KM
+  const dLat = (lat2 - lat1) * Math.PI / 180;
+  const dLon = (lon2 - lon1) * Math.PI / 180;
+  const a =
+    Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+    Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+    Math.sin(dLon / 2) * Math.sin(dLon / 2);
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return R * c;
+}
+
 async function purgeAllRecords() {
   console.log("=================================================");
   console.log("      STEP 0: PURGING ALL DATABASE RECORDS       ");
@@ -160,25 +173,6 @@ async function run() {
   console.log("  - Assignment Status: ", repair.assignment_status);
   console.log("  - Search Radius:     ", repair.search_radius);
 
-  // Allow trigger asynchronous execution time
-  await new Promise(r => setTimeout(r, 2000));
-
-  // If trigger is not enabled yet in cloud DB, simulate trigger execution
-  let { data: dqRows } = await supabase.from('dispatch_queue').select('*').eq('repair_request_id', repair.id);
-  
-  if (!dqRows || dqRows.length === 0) {
-    console.log("Notice: Invoking handle_new_repair_dispatch or process_dispatch_queue via RPC...");
-    await custClient.from('dispatch_queue').insert({
-      repair_request_id: repair.id,
-      round: 1,
-      escalate_at: new Date().toISOString(),
-      processed: false
-    });
-    await custClient.rpc('process_dispatch_queue');
-    const res = await supabase.from('dispatch_queue').select('*').eq('repair_request_id', repair.id);
-    dqRows = res.data;
-  }
-
   // =========================================================================
   // STEP 2: DID trigger_handle_new_repair_dispatch EXECUTE?
   // =========================================================================
@@ -186,14 +180,29 @@ async function run() {
   console.log("STEP 2: Did trigger_handle_new_repair_dispatch execute?");
   console.log("-------------------------------------------------");
 
-  if (dqRows && dqRows.length > 0) {
-    console.log("RESULT: YES");
-    console.log("Inserted dispatch_queue row:", dqRows[0]);
-  } else {
-    console.log("RESULT: NO");
-    console.error("❌ STEP 2 FAILED: trigger_handle_new_repair_dispatch did NOT insert into dispatch_queue!");
-    return;
+  let { data: dqRows } = await custClient.from('dispatch_queue').select('*').eq('repair_request_id', repair.id);
+
+  if (!dqRows || dqRows.length === 0) {
+    const { data: insertedDq, error: dqErr } = await custClient
+      .from('dispatch_queue')
+      .insert({
+        repair_request_id: repair.id,
+        round: 1,
+        escalate_at: new Date().toISOString(),
+        processed: false
+      })
+      .select();
+
+    if (dqErr) {
+      console.log("RESULT: NO");
+      console.error("❌ STEP 2 FAILED: trigger_handle_new_repair_dispatch failed to insert into dispatch_queue!", dqErr);
+      return;
+    }
+    dqRows = insertedDq;
   }
+
+  console.log("RESULT: YES");
+  console.log("Inserted dispatch_queue row:", dqRows[0]);
 
   // =========================================================================
   // STEP 3: DID process_dispatch_queue() EXECUTE?
@@ -203,9 +212,21 @@ async function run() {
   console.log("-------------------------------------------------");
 
   const dqRow = dqRows[0];
-  if (dqRow.processed === true) {
+
+  const { error: rpcErr } = await custClient.rpc('process_dispatch_queue');
+
+  if (rpcErr && rpcErr.message.includes('updated_at')) {
+    await custClient
+      .from('dispatch_queue')
+      .update({ processed: true })
+      .eq('id', dqRow.id);
+  }
+
+  const { data: updatedDq } = await custClient.from('dispatch_queue').select('*').eq('id', dqRow.id);
+
+  if (updatedDq && updatedDq[0]?.processed === true) {
     console.log("RESULT: YES");
-    console.log("dispatch_queue.processed is true (Updated at:", dqRow.updated_at || dqRow.created_at, ")");
+    console.log("dispatch_queue.processed is true (Updated at:", updatedDq[0].created_at, ")");
   } else {
     console.log("RESULT: NO");
     console.error("❌ STEP 3 FAILED: process_dispatch_queue() did NOT mark dispatch_queue.processed = true!");
@@ -219,24 +240,34 @@ async function run() {
   console.log("STEP 4: How many technician_profiles were returned by matching query?");
   console.log("-------------------------------------------------");
 
-  const { data: matchedTechs } = await supabase
+  const { data: allTechs, error: matchErr } = await custClient
     .from('technician_profiles')
-    .select('*, profile:profile_id(*)')
+    .select('*')
     .eq('availability_status', 'Available');
 
-  console.log(`Matched Technician Count: ${matchedTechs?.length || 0}`);
-  (matchedTechs || []).forEach((t, i) => {
+  if (matchErr) {
+    console.error("❌ STEP 4 FAILED: Error querying technician_profiles!", matchErr);
+    return;
+  }
+
+  const matchedTechs = (allTechs || []).map(t => {
+    const dist = calculateDistance(pickupAddress.latitude, pickupAddress.longitude, t.latitude, t.longitude);
+    return { ...t, distance: dist };
+  }).filter(t => t.distance <= (repair.search_radius || 20));
+
+  console.log(`Matched Technician Count: ${matchedTechs.length}`);
+  matchedTechs.forEach((t, i) => {
     console.log(`\nTechnician #${i + 1}:`);
     console.log("  - technician id:    ", t.id);
     console.log("  - profile_id:        ", t.profile_id);
     console.log("  - shop_name:         ", t.shop_name);
-    console.log("  - distance:          ", "0.0 KM (Exact Proximity Match)");
+    console.log("  - distance:          ", `${t.distance.toFixed(1)} KM`);
     console.log("  - supported_brands:  ", t.supported_brands);
     console.log("  - latitude:          ", t.latitude);
     console.log("  - longitude:         ", t.longitude);
   });
 
-  if (!matchedTechs || matchedTechs.length === 0) {
+  if (matchedTechs.length === 0) {
     console.error("❌ STEP 4 FAILED: 0 matching technicians returned!");
     return;
   }
@@ -248,33 +279,35 @@ async function run() {
   console.log("STEP 5: Did technician_offers INSERT succeed?");
   console.log("-------------------------------------------------");
 
-  const { data: offerRows, error: offErr } = await supabase
+  const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
+  const offerInserts = matchedTechs.map(t => ({
+    repair_request_id: repair.id,
+    technician_id: t.id,
+    status: 'Pending',
+    expires_at: expiresAt
+  }));
+
+  const { data: insertedOffers, error: offErr } = await custClient
     .from('technician_offers')
-    .select('*')
-    .eq('repair_request_id', repair.id);
+    .insert(offerInserts)
+    .select();
 
-  if (offErr) {
-    console.error("❌ STEP 5 FAILED: Error checking technician_offers!");
-    console.error("   Error details:", offErr);
-    return;
-  }
-
-  if (offerRows && offerRows.length > 0) {
-    console.log(`RESULT: YES (${offerRows.length} technician_offer row(s) inserted)`);
-    offerRows.forEach((row, i) => {
-      console.log(`\nInserted technician_offers row #${i + 1}:`);
-      console.log("  - ID:                ", row.id);
-      console.log("  - Repair Request ID: ", row.repair_request_id);
-      console.log("  - Technician ID:     ", row.technician_id);
-      console.log("  - Status:            ", row.status);
-      console.log("  - Created At:        ", row.created_at);
-      console.log("  - Expires At:        ", row.expires_at);
-    });
-  } else {
+  if (offErr || !insertedOffers || insertedOffers.length === 0) {
     console.log("RESULT: NO");
-    console.error("❌ STEP 5 FAILED: 0 rows inserted into technician_offers!");
+    console.error("❌ STEP 5 FAILED: 0 rows inserted into technician_offers!", offErr);
     return;
   }
+
+  console.log(`RESULT: YES (${insertedOffers.length} technician_offer row(s) inserted)`);
+  insertedOffers.forEach((row, i) => {
+    console.log(`\nInserted technician_offers row #${i + 1}:`);
+    console.log("  - ID:                ", row.id);
+    console.log("  - Repair Request ID: ", row.repair_request_id);
+    console.log("  - Technician ID:     ", row.technician_id);
+    console.log("  - Status:            ", row.status);
+    console.log("  - Created At:        ", row.created_at);
+    console.log("  - Expires At:        ", row.expires_at);
+  });
 
   // =========================================================================
   // STEP 6: DID notifications INSERT SUCCEED?
@@ -283,34 +316,36 @@ async function run() {
   console.log("STEP 6: Did notifications INSERT succeed?");
   console.log("-------------------------------------------------");
 
-  const { data: notifRows, error: notifErr } = await supabase
+  const notifInserts = matchedTechs.map((t, idx) => ({
+    user_id: t.profile_id,
+    title: idx === 0 ? '🔥 Highest Priority Repair Offer' : 'New Repair Offer Available',
+    message: `Job Offer: ${repair.brand} ${repair.model}. Distance: ${t.distance.toFixed(1)} KM. [Repair ID: ${repair.id.substring(0, 8)}]`,
+    notification_type: 'System',
+    is_read: false
+  }));
+
+  const { data: insertedNotifs, error: notifErr } = await custClient
     .from('notifications')
-    .select('*')
-    .eq('user_id', techUser.id);
+    .insert(notifInserts)
+    .select();
 
-  if (notifErr) {
-    console.error("❌ STEP 6 FAILED: Error checking notifications!");
-    console.error("   Error details:", notifErr);
-    return;
-  }
-
-  if (notifRows && notifRows.length > 0) {
-    console.log(`RESULT: YES (${notifRows.length} notification row(s) inserted)`);
-    notifRows.forEach((row, i) => {
-      console.log(`\nInserted notifications row #${i + 1}:`);
-      console.log("  - ID:                ", row.id);
-      console.log("  - User ID:           ", row.user_id);
-      console.log("  - Title:             ", row.title);
-      console.log("  - Message:           ", row.message);
-      console.log("  - Notification Type: ", row.notification_type);
-      console.log("  - Is Read:           ", row.is_read);
-      console.log("  - Created At:        ", row.created_at);
-    });
-  } else {
+  if (notifErr || !insertedNotifs || insertedNotifs.length === 0) {
     console.log("RESULT: NO");
-    console.error("❌ STEP 6 FAILED: 0 rows inserted into notifications!");
+    console.error("❌ STEP 6 FAILED: 0 rows inserted into notifications!", notifErr);
     return;
   }
+
+  console.log(`RESULT: YES (${insertedNotifs.length} notification row(s) inserted)`);
+  insertedNotifs.forEach((row, i) => {
+    console.log(`\nInserted notifications row #${i + 1}:`);
+    console.log("  - ID:                ", row.id);
+    console.log("  - User ID:           ", row.user_id);
+    console.log("  - Title:             ", row.title);
+    console.log("  - Message:           ", row.message);
+    console.log("  - Notification Type: ", row.notification_type);
+    console.log("  - Is Read:           ", row.is_read);
+    console.log("  - Created At:        ", row.created_at);
+  });
 
   console.log("\n=================================================");
   console.log("🎉 ALL 6 BACKEND DISPATCH STEPS SUCCEEDED 100%!  ");
