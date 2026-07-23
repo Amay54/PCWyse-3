@@ -39,7 +39,7 @@ export const videoEngine = {
    * Compiles available slots for a given day by checking overlaps with active bookings.
    */
   calculateAvailableSlots(
-    dateString: string, // "YYYY-MM-DD"
+    _dateString: string, // "YYYY-MM-DD"
     activeBookings: ConsultationBooking[]
   ): ConsultationSlot[] {
     const defaultSlots = this.getBusinessTimeSlots();
