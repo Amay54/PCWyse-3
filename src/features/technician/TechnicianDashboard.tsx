@@ -299,6 +299,7 @@ export const TechnicianDashboard: React.FC = () => {
         `)
         .eq('technician_id', targetTechId)
         .eq('status', 'Pending')
+        .gt('expires_at', new Date().toISOString())
         .order('created_at', { ascending: false });
 
       if (offersErr) {

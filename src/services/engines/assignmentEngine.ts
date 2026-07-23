@@ -396,13 +396,13 @@ export const assignmentEngine = {
         });
       }
 
-      // Create system notifications for candidate technicians
-      const notificationPayloads = candidateTechs.map((tech: any, idx: number) => {
-        const isHighest = (idx === 0);
+      // Create system notifications for candidate technicians using customer priority_type
+      const priorityLabel = (repair.priority_type || 'Normal').charAt(0).toUpperCase() + (repair.priority_type || 'Normal').slice(1);
+      const notificationPayloads = candidateTechs.map((tech: any) => {
         return {
           user_id: tech.profile_id,
-          title: isHighest ? '🔥 Highest Priority Repair Offer' : 'New Repair Offer Available',
-          message: `${isHighest ? '[Highest Priority]' : '[Normal Priority]'} Job Offer: ${repair.brand} ${repair.model}. Distance: ${tech.distance.toFixed(1)} KM. [Repair ID: ${repairId.slice(0, 8)}]`,
+          title: `${priorityLabel} Repair Offer`,
+          message: `[${priorityLabel} Priority] Job Offer: ${repair.brand} ${repair.model}. Distance: ${tech.distance.toFixed(1)} KM. [Repair ID: ${repairId.slice(0, 8)}]`,
           notification_type: 'System',
           is_read: false
         };
