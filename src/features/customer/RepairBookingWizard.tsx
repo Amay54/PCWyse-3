@@ -15,7 +15,6 @@ import type { IssueCategory, PriorityLevel } from '@/services/engines/pricingEng
 import { fileEngine } from '@/services/engines/fileEngine';
 import { auditEngine } from '@/utils/auditEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
-import { assignmentEngine } from '@/services/engines/assignmentEngine';
 import { Map } from '@/components/ui/Map';
 const TOMORROW_DATE_STRING = new Date(Date.now() + 86400000).toISOString().split('T')[0];
 
@@ -800,12 +799,7 @@ export const RepairBookingWizard: React.FC = () => {
         console.error('[DIAGNOSTIC] notifications trigger failed:', notifErr);
       }
 
-      // Trigger candidate technician offer matching and notification dispatch
-      console.log('[TRACE] RepairBookingWizard.tsx:801 EXPLICIT CALL: assignmentEngine.autoDispatchTechnicians(', repairId, ')');
-      assignmentEngine.autoDispatchTechnicians(repairId).catch((dispatchErr) => {
-        console.error('[TRACE] RepairBookingWizard.tsx:802 ❌ autoDispatchTechnicians error:', dispatchErr);
-      });
-
+      // Note: Dispatch is handled entirely on the backend via PostgreSQL AFTER INSERT trigger (SECURITY DEFINER)
       localStorage.removeItem('booking_draft_v1');
       toast.success('Laptop repair request booked successfully!');
       navigate('/customer/dashboard');
