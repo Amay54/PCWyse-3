@@ -357,9 +357,13 @@ export const TechnicianDashboard: React.FC = () => {
       } else {
         console.log(`✅ SUCCESS: ${afterFilterCount} offers ready for display in Incoming Pool Jobs!`);
       }
-      console.log('=== [INSTRUMENTATION] FETCH DASHBOARD JOBS END ===\n');
+      console.log('=== REACT STATE BEFORE setAvailableJobs ===');
+      console.log('Available Jobs count before setAvailableJobs:', availableJobs.length);
+      console.log('Array passed to setAvailableJobs:', processedOffers.filter((r: any) => r !== null));
 
       setAvailableJobs(processedOffers.filter((r: any) => r !== null));
+
+      console.log('=== REACT STATE ENQUEUED FOR setAvailableJobs ===');
 
       // 2. Fetch assigned active repairs (Accepted, Pickup Assigned, Laptop Picked, Diagnosis, Repairing, Testing, Returning, Delivered)
       const { data: activeData, error: activeErr } = await (supabase
@@ -980,6 +984,7 @@ export const TechnicianDashboard: React.FC = () => {
   };
 
   const renderJobsTab = () => {
+    console.log('=== JSX RENDER renderJobsTab incomingJobs.length:', availableJobs.length);
     return (
       <div className="space-y-8">
         {/* Stats widgets */}
