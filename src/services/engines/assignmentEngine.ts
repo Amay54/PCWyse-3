@@ -153,6 +153,8 @@ export const assignmentEngine = {
           technician_id: offer.technician_id,
           repair_status: 'Accepted',
           assignment_status: 'Accepted',
+          accepted_at: new Date().toISOString(),
+          service_flow: 'PendingSelection',
           updated_at: new Date().toISOString(),
         })
         .eq('id', offer.repair_request_id)
