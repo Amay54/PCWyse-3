@@ -200,11 +200,16 @@ export const assignmentEngine = {
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
   async autoDispatchTechnicians(repairRequest: any, _addressId?: string): Promise<void> {
     const id = typeof repairRequest === 'string' ? repairRequest : repairRequest?.id;
+    console.log('[TRACE] assignmentEngine.ts:201 autoDispatchTechnicians ENTERED');
+    console.log('[TRACE] assignmentEngine.ts:202 repairRequest raw arg:', typeof repairRequest, repairRequest);
+    console.log('[TRACE] assignmentEngine.ts:202 resolved id:', id);
+    if (!id) {
+      console.error('[TRACE] assignmentEngine.ts:202 EARLY RETURN — id is falsy:', id);
+      return;
+    }
     try {
-      console.log('[Assignment Engine] Starting smart location technician dispatch for request:', id);
-
-      // Update repair request status
-      await (supabase
+      console.log('[TRACE] assignmentEngine.ts:207 Updating repair_requests.assignment_status → Searching');
+      const { error: updErr } = await (supabase
         .from('repair_requests') as any)
         .update({
           search_radius: 10,
@@ -212,11 +217,17 @@ export const assignmentEngine = {
           updated_at: new Date().toISOString()
         })
         .eq('id', id);
+      if (updErr) {
+        console.error('[TRACE] assignmentEngine.ts:214 repair_requests UPDATE failed:', updErr);
+      } else {
+        console.log('[TRACE] assignmentEngine.ts:214 repair_requests UPDATE succeeded');
+      }
 
-      // Trigger first round of matching
+      console.log('[TRACE] assignmentEngine.ts:217 Calling this.dispatchNextTechnicianOffer(', id, ')');
       await this.dispatchNextTechnicianOffer(id);
+      console.log('[TRACE] assignmentEngine.ts:217 dispatchNextTechnicianOffer RETURNED');
     } catch (err) {
-      console.error('[Assignment Engine] Auto dispatch technicians failed:', err);
+      console.error('[TRACE] assignmentEngine.ts:219 autoDispatchTechnicians CAUGHT ERROR:', err);
     }
   },
 
@@ -224,152 +235,198 @@ export const assignmentEngine = {
    * Searches and dispatches a realtime job request offer to the next ranked technician.
    */
   async dispatchNextTechnicianOffer(repairId: string): Promise<void> {
+    console.log('[TRACE] assignmentEngine.ts:226 dispatchNextTechnicianOffer ENTERED');
+    console.log('[TRACE] assignmentEngine.ts:226 repairId:', repairId);
+    console.log('[TRACE] assignmentEngine.ts:226 timestamp:', new Date().toISOString());
     try {
-      console.log('[DIAGNOSTIC] dispatchNextTechnicianOffer START');
-      console.log('[DIAGNOSTIC] repair_id:', repairId);
-      console.log('[DIAGNOSTIC] timestamp:', new Date().toISOString());
-
-      // 1. Fetch current repair details
+      // 1. Fetch current repair details (independent query)
+      console.log('[DIAGNOSTIC] Querying repair_requests independently...');
       const { data: repair, error: repErr } = await (supabase
         .from('repair_requests') as any)
-        .select(`
-          *,
-          pickup_address:pickup_address_id(*)
-        `)
+        .select('*')
         .eq('id', repairId)
         .maybeSingle();
 
-      if (repErr || !repair) {
-        console.error('[DIAGNOSTIC] ABORT: Repair request not found. Error:', repErr);
-        throw new Error('Repair request not found.');
+      let pickup_address: any = null;
+      let addressErr: any = null;
+
+      if (repair?.pickup_address_id) {
+        console.log('[DIAGNOSTIC] Querying customer_addresses independently for address_id:', repair.pickup_address_id);
+        const { data: addrData, error: aErr } = await (supabase
+          .from('customer_addresses') as any)
+          .select('*')
+          .eq('id', repair.pickup_address_id)
+          .maybeSingle();
+        pickup_address = addrData;
+        addressErr = aErr;
       }
 
-      console.log('[DIAGNOSTIC] repair brand:', repair.brand);
-      console.log('[DIAGNOSTIC] search_radius:', repair.search_radius);
-      console.log('[DIAGNOSTIC] assignment_status:', repair.assignment_status);
-      console.log('[DIAGNOSTIC] repair_status:', repair.repair_status);
+      console.log('[DIAGNOSTIC] repair:', JSON.stringify(repair));
+      console.log('[DIAGNOSTIC] pickup_address:', JSON.stringify(pickup_address));
+      console.log('[DIAGNOSTIC] repErr:', JSON.stringify(repErr));
+      console.log('[DIAGNOSTIC] addressErr:', JSON.stringify(addressErr));
 
-      const custLat = repair.pickup_address?.latitude || 28.6139;
-      const custLng = repair.pickup_address?.longitude || 77.2090;
+      if (repErr || !repair) {
+        console.error('[DIAGNOSTIC] ABORT: repair_requests record not found or error:', repErr);
+        return;
+      }
+
+      console.log('[TRACE] assignmentEngine.ts:247 repair.brand:', repair.brand);
+      console.log('[TRACE] assignmentEngine.ts:248 repair.search_radius:', repair.search_radius);
+      console.log('[TRACE] assignmentEngine.ts:249 repair.assignment_status:', repair.assignment_status);
+      console.log('[TRACE] assignmentEngine.ts:250 repair.repair_status:', repair.repair_status);
+      console.log('[TRACE] assignmentEngine.ts:252 pickup_address:', JSON.stringify(pickup_address));
+
+      const custLat = pickup_address?.latitude || 28.6139;
+      const custLng = pickup_address?.longitude || 77.2090;
       const currentRadius = repair.search_radius || 10;
 
-      console.log('[DIAGNOSTIC] customer coordinates: lat =', custLat, ', lng =', custLng);
+      console.log('[TRACE] assignmentEngine.ts:256 custLat:', custLat, 'custLng:', custLng, 'currentRadius:', currentRadius);
 
       // 2. Fetch existing offers to exclude previously attempted technicians
+      console.log('[TRACE] assignmentEngine.ts:259 Fetching existing technician_offers...');
       const { data: existingOffers, error: existErr } = await (supabase
         .from('technician_offers') as any)
         .select('technician_id')
         .eq('repair_request_id', repairId);
 
       if (existErr) {
-        console.error('[DIAGNOSTIC] Error fetching existing offers:', existErr);
+        console.error('[TRACE] assignmentEngine.ts:264 existing offers SELECT error:', JSON.stringify(existErr));
       }
 
       const attemptedTechIds = (existingOffers || []).map((o: any) => o.technician_id);
-      console.log('[DIAGNOSTIC] attemptedTechIds:', attemptedTechIds);
+      console.log('[TRACE] assignmentEngine.ts:268 attemptedTechIds count:', attemptedTechIds.length, 'ids:', attemptedTechIds);
 
       // 3. Search eligible technicians in the current radius step
-      console.log('[DIAGNOSTIC] Invoking geoService.searchNearestEligibleTechnicians...');
+      console.log('[TRACE] assignmentEngine.ts:272 Calling geoService.searchNearestEligibleTechnicians...');
       const rankedTechs = await geoService.searchNearestEligibleTechnicians({
         customerLocation: { lat: custLat, lng: custLng },
         repairCategory: repair.brand,
         maxDistanceKm: currentRadius
       });
 
-      console.log('[DIAGNOSTIC] Ranked technicians returned count:', rankedTechs?.length || 0);
+      console.log('[TRACE] assignmentEngine.ts:279 rankedTechs returned:', rankedTechs?.length || 0);
+      if (rankedTechs && rankedTechs.length > 0) {
+        rankedTechs.slice(0, 5).forEach((t: any, i: number) => {
+          console.log(`[TRACE] assignmentEngine.ts:279 rankedTech[${i}]: id=${t.id} profile_id=${t.profile_id} distance=${t.distance?.toFixed(3)} profile.full_name=${t.profile?.full_name}`);
+        });
+      }
 
       // Filter out attempted technicians
       const candidateTechs = (rankedTechs || []).filter((t: any) => !attemptedTechIds.includes(t.id)).slice(0, 30);
-      console.log('[Assignment Engine] Broadcasting offer to top candidate technicians count:', candidateTechs.length);
+      console.log('[TRACE] assignmentEngine.ts:282 candidateTechs after filter:', candidateTechs.length);
 
-      if (candidateTechs.length > 0) {
-        // Persistent 24-hour expiration string so repair card stays visible until claimed/cancelled
-        const expiresAtStr = new Date(Date.now() + 86400000).toISOString();
+      if (candidateTechs.length === 0) {
+        console.log('[TRACE] assignmentEngine.ts:285 BRANCH — candidateTechs.length === 0, entering radius expansion');
 
-        // Create pending offer records for ALL 30 technicians
-        const offerPayloads = candidateTechs.map((tech: any) => ({
-          repair_request_id: repairId,
-          technician_id: tech.id,
-          status: 'Pending',
-          expires_at: expiresAtStr
-        }));
+        // 4. Radius expansion loop
+        const radiusSteps = [10, 20, 30, 40, 50, 75, 100];
+        const nextStepIndex = radiusSteps.indexOf(currentRadius) + 1;
+        console.log('[TRACE] assignmentEngine.ts:324 currentRadius:', currentRadius, 'nextStepIndex:', nextStepIndex);
 
-        await (supabase.from('technician_offers') as any)
-          .insert(offerPayloads)
-          .catch((err: any) => console.error('[Assignment Engine] Bulk offers insert error:', err));
+        if (nextStepIndex < radiusSteps.length) {
+          const nextRadius = radiusSteps[nextStepIndex];
+          console.log('[TRACE] assignmentEngine.ts:329 Expanding radius to', nextRadius, 'KM');
 
-        // Create system notifications for candidate technicians
-        const notificationPayloads = candidateTechs.map((tech: any, idx: number) => {
-          const isHighest = (idx === 0);
-          return {
-            user_id: tech.profile_id,
-            title: isHighest ? '🔥 Highest Priority Repair Offer' : 'New Repair Offer Available',
-            message: `${isHighest ? '[Highest Priority]' : '[Normal Priority]'} Job Offer: ${repair.brand} ${repair.model}. Distance: ${tech.distance.toFixed(1)} KM. [Repair ID: ${repairId.slice(0, 8)}]`,
-            notification_type: 'System',
-            is_read: false
-          };
-        });
+          await (supabase
+            .from('repair_requests') as any)
+            .update({
+              search_radius: nextRadius,
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', repairId);
 
-        await (supabase.from('notifications') as any)
-          .insert(notificationPayloads)
-          .catch((err: any) => console.error('[Assignment Engine] Bulk notifications insert error:', err));
+          await (supabase
+            .from('repair_status_history') as any)
+            .insert({
+              repair_request_id: repairId,
+              status: 'Submitted',
+              remarks: `No technicians available within ${currentRadius} KM. Expanding search radius to ${nextRadius} KM.`,
+              changed_by: repair.customer_id
+            });
 
-        console.log(`[Assignment Engine] ✅ Successfully broadcasted repair offer to ${candidateTechs.length} technicians.`);
+          await this.dispatchNextTechnicianOffer(repairId);
+        } else {
+          console.warn('[TRACE] assignmentEngine.ts:352 Max radius 100 KM reached. WaitingForManualAssignment.');
+
+          await (supabase
+            .from('repair_requests') as any)
+            .update({
+              assignment_status: 'WaitingForManualAssignment',
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', repairId);
+
+          await (supabase
+            .from('repair_status_history') as any)
+            .insert({
+              repair_request_id: repairId,
+              status: 'Submitted',
+              remarks: `No technicians accepted repair request within the maximum search radius of 100 KM. Assigned to queue for manual intervention.`,
+              changed_by: repair.customer_id
+            });
+        }
         return;
       }
 
-      console.log('[DIAGNOSTIC] No eligible candidates found in radius:', currentRadius, 'KM. Moving to escalation path.');
+      // ── candidateTechs.length > 0 ──
+      console.log('[TRACE] assignmentEngine.ts:285 BRANCH — candidateTechs.length > 0, inserting offers');
+      const expiresAtStr = new Date(Date.now() + 86400000).toISOString();
 
-      // 4. Radius expansion loop
-      const radiusSteps = [10, 20, 30, 40, 50, 75, 100];
-      const nextStepIndex = radiusSteps.indexOf(currentRadius) + 1;
+      const offerPayloads = candidateTechs.map((tech: any) => ({
+        repair_request_id: repairId,
+        technician_id: tech.id,
+        status: 'Pending',
+        expires_at: expiresAtStr
+      }));
 
-      if (nextStepIndex < radiusSteps.length) {
-        const nextRadius = radiusSteps[nextStepIndex];
-        console.log(`[Assignment Engine] No technicians found within ${currentRadius} KM. Expanding radius to ${nextRadius} KM.`);
+      console.log('[TRACE] assignmentEngine.ts:297 technician_offers INSERT payloads count:', offerPayloads.length);
+      console.log('[TRACE] assignmentEngine.ts:297 First payload:', JSON.stringify(offerPayloads[0]));
 
-        await (supabase
-          .from('repair_requests') as any)
-          .update({
-            search_radius: nextRadius,
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', repairId);
+      const { data: insertedOffers, error: offerInsertErr } = await (supabase.from('technician_offers') as any)
+        .insert(offerPayloads)
+        .select('id, technician_id');
 
-        await (supabase
-          .from('repair_status_history') as any)
-          .insert({
-            repair_request_id: repairId,
-            status: 'Submitted',
-            remarks: `No technicians available within ${currentRadius} KM. Expanding search radius to ${nextRadius} KM.`,
-            changed_by: repair.customer_id
-          });
-
-        // Recurse assignment search
-        await this.dispatchNextTechnicianOffer(repairId);
+      if (offerInsertErr) {
+        console.error('[TRACE] assignmentEngine.ts:299 ❌ technician_offers INSERT FAILED:', JSON.stringify(offerInsertErr));
       } else {
-        // Exceeded max search radius
-        console.warn(`[Assignment Engine] No technicians accepted after reaching maximum search radius of 100 KM.`);
-
-        await (supabase
-          .from('repair_requests') as any)
-          .update({
-            assignment_status: 'WaitingForManualAssignment',
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', repairId);
-
-        await (supabase
-          .from('repair_status_history') as any)
-          .insert({
-            repair_request_id: repairId,
-            status: 'Submitted',
-            remarks: `No technicians accepted repair request within the maximum search radius of 100 KM. Assigned to queue for manual intervention.`,
-            changed_by: repair.customer_id
-          });
+        console.log('[TRACE] assignmentEngine.ts:299 ✅ technician_offers INSERT SUCCEEDED. Count:', insertedOffers?.length);
+        (insertedOffers || []).forEach((o: any) => {
+          console.log('[TRACE] assignmentEngine.ts:299   inserted offer id:', o.id, 'technician_id:', o.technician_id);
+        });
       }
+
+      // Create system notifications for candidate technicians
+      const notificationPayloads = candidateTechs.map((tech: any, idx: number) => {
+        const isHighest = (idx === 0);
+        return {
+          user_id: tech.profile_id,
+          title: isHighest ? '🔥 Highest Priority Repair Offer' : 'New Repair Offer Available',
+          message: `${isHighest ? '[Highest Priority]' : '[Normal Priority]'} Job Offer: ${repair.brand} ${repair.model}. Distance: ${tech.distance.toFixed(1)} KM. [Repair ID: ${repairId.slice(0, 8)}]`,
+          notification_type: 'System',
+          is_read: false
+        };
+      });
+
+      console.log('[TRACE] assignmentEngine.ts:313 notifications INSERT payloads count:', notificationPayloads.length);
+      console.log('[TRACE] assignmentEngine.ts:313 First notification payload:', JSON.stringify(notificationPayloads[0]));
+
+      const { data: insertedNotifs, error: notifInsertErr } = await (supabase.from('notifications') as any)
+        .insert(notificationPayloads)
+        .select('id, user_id');
+
+      if (notifInsertErr) {
+        console.error('[TRACE] assignmentEngine.ts:315 ❌ notifications INSERT FAILED:', JSON.stringify(notifInsertErr));
+      } else {
+        console.log('[TRACE] assignmentEngine.ts:315 ✅ notifications INSERT SUCCEEDED. Count:', insertedNotifs?.length);
+        (insertedNotifs || []).forEach((n: any) => {
+          console.log('[TRACE] assignmentEngine.ts:315   inserted notification id:', n.id, 'user_id:', n.user_id);
+        });
+      }
+
+      console.log(`[TRACE] assignmentEngine.ts:317 ✅ Dispatch complete. Broadcasted to ${candidateTechs.length} technicians.`);
     } catch (err) {
-      console.error('[Assignment Engine] Dispatch technician offer failed:', err);
+      console.error('[TRACE] assignmentEngine.ts:372 dispatchNextTechnicianOffer CAUGHT ERROR:', err);
     }
   },
 

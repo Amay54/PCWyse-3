@@ -51,8 +51,11 @@ export const geoService = {
    * Searches and ranks technicians based on distance, active workload, ratings, and skills.
    */
   async searchNearestEligibleTechnicians(params: SmartTechnicianParams): Promise<any[]> {
+    console.log('[TRACE] geoService.ts:53 searchNearestEligibleTechnicians ENTERED');
+    console.log('[TRACE] geoService.ts:53 params:', JSON.stringify({ lat: params.customerLocation.lat, lng: params.customerLocation.lng, brand: params.repairCategory, radius: params.maxDistanceKm }));
     try {
       // 1. Fetch online, available, verified, active technicians who have approved KYC
+      console.log('[TRACE] geoService.ts:56 Fetching ALL technician_profiles...');
       const { data: technicians, error } = await (supabase
         .from('technician_profiles') as any)
         .select(`
@@ -60,14 +63,26 @@ export const geoService = {
           profile:profile_id(id, full_name, is_verified, account_status)
         `);
 
-      if (error) throw error;
-      if (!technicians) return [];
+      if (error) {
+        console.error('[TRACE] geoService.ts:63 technician_profiles SELECT error:', JSON.stringify(error));
+        throw error;
+      }
+      console.log('[TRACE] geoService.ts:64 technician_profiles rows returned:', technicians?.length || 0);
+      if (!technicians || technicians.length === 0) {
+        console.log('[TRACE] geoService.ts:64 EARLY RETURN — no technician_profiles rows');
+        return [];
+      }
 
       const customerLat = params.customerLocation.lat;
       const customerLng = params.customerLocation.lng;
       const searchRadius = params.maxDistanceKm || 10.0;
 
       // 2. Filter using smart parameters: skills, KYC, and operating radius
+      let filtered_noSkill = 0;
+      let filtered_notActive = 0;
+      let filtered_noGeo = 0;
+      let filtered_tooFar = 0;
+
       const eligible = technicians.filter((tech: any) => {
         const hasSkill = !Array.isArray(tech.supported_brands) ||
           tech.supported_brands.length === 0 ||
@@ -80,7 +95,9 @@ export const geoService = {
 
         const hasGeo = tech.latitude !== null && tech.longitude !== null;
         
-        if (!hasSkill || !isProfileActive || !hasGeo) return false;
+        if (!hasSkill) { filtered_noSkill++; return false; }
+        if (!isProfileActive) { filtered_notActive++; return false; }
+        if (!hasGeo) { filtered_noGeo++; return false; }
 
         const distance = this.calculateDistance(
           { lat: customerLat, lng: customerLng },
@@ -89,8 +106,14 @@ export const geoService = {
 
         // Must be within BOTH technician's operating radius and current search radius
         const techRadius = tech.service_radius || 10.0;
-        return distance <= techRadius && distance <= searchRadius;
+        if (distance > techRadius || distance > searchRadius) {
+          filtered_tooFar++;
+          return false;
+        }
+        return true;
       });
+
+      console.log('[TRACE] geoService.ts:93 Filter results: total=' + technicians.length + ' eligible=' + eligible.length + ' noSkill=' + filtered_noSkill + ' notActive=' + filtered_notActive + ' noGeo=' + filtered_noGeo + ' tooFar=' + filtered_tooFar);
 
       // 3. Compute distances and map scores
       const scoredTechs = eligible.map((tech: any) => {
@@ -114,12 +137,7 @@ export const geoService = {
         };
       });
 
-      // 4. Sort using weighted assignment priority rules:
-      //  - Shortest Distance (1st priority)
-      //  - Lowest Workload (2nd priority)
-      //  - Highest Rating (3rd priority)
-      //  - Experience (4th priority)
-      //  - Response Speed (5th priority)
+      // 4. Sort
       scoredTechs.sort((a: any, b: any) => {
         if (Math.abs(a.distance - b.distance) > 0.1) return a.distance - b.distance;
         if (a.workload !== b.workload) return a.workload - b.workload;
@@ -128,9 +146,10 @@ export const geoService = {
         return a.speed - b.speed;
       });
 
+      console.log('[TRACE] geoService.ts:131 Returning', scoredTechs.length, 'scored technicians');
       return scoredTechs;
     } catch (err) {
-      console.error('[GeoService] Smart technician search failed:', err);
+      console.error('[TRACE] geoService.ts:133 searchNearestEligibleTechnicians CAUGHT ERROR:', err);
       return [];
     }
   },

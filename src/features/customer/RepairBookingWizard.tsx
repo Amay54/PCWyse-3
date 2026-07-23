@@ -702,6 +702,7 @@ export const RepairBookingWizard: React.FC = () => {
           : 'Normal';
 
       // 4. Insert repair request record to Supabase
+      console.log('[TRACE] RepairBookingWizard.tsx:705 Inserting repair_requests record...');
       const { data: repairData, error: repError } = await (supabase.from('repair_requests') as any)
         .insert({
           customer_id: profile?.id || user?.id,
@@ -723,7 +724,7 @@ export const RepairBookingWizard: React.FC = () => {
         .single();
 
       if (repError) {
-        console.error('[DIAGNOSTIC] repair_requests INSERT failed:', {
+        console.error('[TRACE] RepairBookingWizard.tsx:726 ❌ repair_requests INSERT failed:', {
           code: repError.code,
           message: repError.message,
           details: repError.details,
@@ -732,6 +733,8 @@ export const RepairBookingWizard: React.FC = () => {
       }
 
       const repairId = repairData.id;
+      console.log('[TRACE] RepairBookingWizard.tsx:734 ✅ Booking API response received. Inserted repairId =', repairId);
+      console.log('[TRACE] RepairBookingWizard.tsx:734 repairData payload:', JSON.stringify(repairData));
 
       // 5. Create initial status history milestone log
       const { error: histError } = await (supabase
@@ -798,8 +801,9 @@ export const RepairBookingWizard: React.FC = () => {
       }
 
       // Trigger candidate technician offer matching and notification dispatch
+      console.log('[TRACE] RepairBookingWizard.tsx:801 EXPLICIT CALL: assignmentEngine.autoDispatchTechnicians(', repairId, ')');
       assignmentEngine.autoDispatchTechnicians(repairId).catch((dispatchErr) => {
-        console.error('[DIAGNOSTIC] autoDispatchTechnicians error:', dispatchErr);
+        console.error('[TRACE] RepairBookingWizard.tsx:802 ❌ autoDispatchTechnicians error:', dispatchErr);
       });
 
       localStorage.removeItem('booking_draft_v1');
