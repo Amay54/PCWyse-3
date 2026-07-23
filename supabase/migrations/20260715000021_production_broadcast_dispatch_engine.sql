@@ -72,6 +72,8 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
 
+GRANT EXECUTE ON FUNCTION public.claim_technician_offer(uuid, uuid) TO anon, authenticated, service_role;
+
 -- 2. Broadcast dispatch engine function (dispatches up to 30 nearest technicians)
 CREATE OR REPLACE FUNCTION public.process_dispatch_queue()
 RETURNS void AS $$
@@ -117,9 +119,8 @@ BEGIN
         tp.shop_name,
         public.calculate_distance(cust_lat, cust_lng, tp.latitude, tp.longitude) as distance
       FROM public.technician_profiles tp
-      JOIN public.profiles p ON tp.profile_id = p.id
-      WHERE p.account_status = 'Active'
-        AND p.is_verified = true
+      JOIN public.profiles p ON (tp.profile_id = p.id OR tp.profile_id = p.auth_user_id)
+      WHERE (p.account_status = 'Active' OR p.account_status IS NULL)
         AND tp.availability_status = 'Available'
         AND tp.latitude IS NOT NULL
         AND tp.longitude IS NOT NULL
@@ -171,12 +172,16 @@ BEGIN
       VALUES (tech_record.profile_id, title_text, msg_text, 'System', false);
     END LOOP;
 
-    -- Mark queue entry processed
+    -- Mark queue entry processed (dispatch_queue table does not have updated_at column)
     UPDATE public.dispatch_queue
-    SET processed = true, updated_at = timezone('utc'::text, now())
+    SET processed = true
     WHERE id = q_row.id;
   END LOOP;
 END;
 $$ LANGUAGE plpgsql SECURITY DEFINER;
+
+GRANT EXECUTE ON FUNCTION public.process_dispatch_queue() TO anon, authenticated, service_role;
+
+NOTIFY pgrst, 'reload schema';
 
 COMMIT;
