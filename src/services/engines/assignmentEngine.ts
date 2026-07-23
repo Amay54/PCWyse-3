@@ -468,7 +468,9 @@ export const assignmentEngine = {
         .eq('id', repairId)
         .maybeSingle();
 
-      if (repErr || !repair) throw new Error('Repair request not found.');
+      if (repErr || !repair) {
+        throw new Error(`Repair request not found for ID ${repairId}. Error: ${JSON.stringify(repErr)}`);
+      }
 
       // Source location depends on the leg direction
       const isReturnLeg = repair.repair_status === 'Ready for Delivery';
@@ -1197,6 +1199,68 @@ export const assignmentEngine = {
     } catch (err: any) {
       console.error('[Assignment Engine] Courier cancellation failed:', err);
       return { success: false, state: currentStatus, error: err.message || 'Courier cancellation request failed.' };
+    }
+  },
+
+  /**
+   * Updates the status of a delivery_assignment row.
+   * Also syncs a corresponding repair_requests.repair_status when relevant.
+   */
+  async updateDeliveryStatus(
+    assignmentId: string,
+    status: string
+  ): Promise<{ success: boolean; error?: string }> {
+    try {
+      const { data: assignment, error: fetchErr } = await (supabase
+        .from('delivery_assignments') as any)
+        .select('repair_request_id, delivery_partner_id')
+        .eq('id', assignmentId)
+        .maybeSingle();
+
+      if (fetchErr) throw fetchErr;
+      if (!assignment) throw new Error('Delivery assignment not found.');
+
+      // Update the assignment status
+      const { error: updateErr } = await (supabase
+        .from('delivery_assignments') as any)
+        .update({ status, updated_at: new Date().toISOString() })
+        .eq('id', assignmentId);
+
+      if (updateErr) throw updateErr;
+
+      // Map assignment status → repair_status
+      const repairStatusMap: Record<string, string> = {
+        Assigned: 'Pickup Assigned',
+        PickupOTPVerified: 'Pickup Verified',
+        DeviceCollected: 'Device Collected',
+        TravellingToTechnician: 'In Transit',
+        DeliveredToTechnician: 'Delivered to Technician',
+        CollectFromTechnician: 'Ready for Collection',
+        TravellingToCustomerForDelivery: 'Out for Delivery',
+        ReachedCustomerForDelivery: 'Reached Customer',
+        DeliveryOTPVerified: 'Delivery Verified',
+        Delivered: 'Delivered',
+        Cancelled: 'Delivery Cancelled',
+      };
+
+      const nextRepairStatus = repairStatusMap[status];
+      if (nextRepairStatus) {
+        await (supabase.from('repair_requests') as any)
+          .update({ repair_status: nextRepairStatus, updated_at: new Date().toISOString() })
+          .eq('id', assignment.repair_request_id);
+
+        await (supabase.from('repair_status_history') as any).insert({
+          repair_request_id: assignment.repair_request_id,
+          status: nextRepairStatus,
+          remarks: `Delivery assignment status updated to ${status} by courier.`,
+          changed_by: assignment.delivery_partner_id,
+        });
+      }
+
+      return { success: true };
+    } catch (err: any) {
+      console.error('[Assignment Engine] updateDeliveryStatus failed:', err);
+      return { success: false, error: err.message || 'Failed to update delivery status.' };
     }
   },
 };

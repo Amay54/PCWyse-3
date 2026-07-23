@@ -20,10 +20,16 @@ export class InternalDeliveryProvider implements DeliveryProvider {
     }
   }
 
-  async acceptDeliveryOffer(offerId: string, partnerId: string): Promise<{ success: boolean; error?: string }> {
+  /**
+   * Accept a delivery offer by its ID.
+   * Delegates to assignmentEngine.claimDeliveryOffer which performs the
+   * atomic lock, OTP generation, assignment insert, and notifications.
+   * The partnerId is already embedded in the offer row; no need to pass it.
+   */
+  async acceptDeliveryOffer(offerId: string, _partnerId: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await assignmentEngine.acceptDeliveryOffer(offerId, partnerId);
-      return { success: true };
+      const result = await assignmentEngine.claimDeliveryOffer(offerId);
+      return result;
     } catch (err: any) {
       return { success: false, error: err.message || 'Failed to accept delivery offer.' };
     }
@@ -31,8 +37,8 @@ export class InternalDeliveryProvider implements DeliveryProvider {
 
   async updateDeliveryStatus(assignmentId: string, status: string): Promise<{ success: boolean; error?: string }> {
     try {
-      await assignmentEngine.updateDeliveryStatus(assignmentId, status as any);
-      return { success: true };
+      const result = await assignmentEngine.updateDeliveryStatus(assignmentId, status as any);
+      return result;
     } catch (err: any) {
       return { success: false, error: err.message || 'Failed to update delivery status.' };
     }
