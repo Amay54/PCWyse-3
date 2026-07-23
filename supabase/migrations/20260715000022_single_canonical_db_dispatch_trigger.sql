@@ -14,11 +14,37 @@ CREATE POLICY "Allow authenticated update dispatch_queue" ON public.dispatch_que
 
 GRANT ALL ON public.dispatch_queue TO anon, authenticated, service_role;
 
--- 2. Drop any existing duplicate trigger definitions
+-- 2. Enable RLS and grant policies on technician_offers
+ALTER TABLE public.technician_offers ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow authenticated insert technician offers" ON public.technician_offers;
+DROP POLICY IF EXISTS "Allow authenticated select technician offers" ON public.technician_offers;
+DROP POLICY IF EXISTS "Allow authenticated update technician offers" ON public.technician_offers;
+
+CREATE POLICY "Allow authenticated insert technician offers" ON public.technician_offers FOR INSERT WITH CHECK (true);
+CREATE POLICY "Allow authenticated select technician offers" ON public.technician_offers FOR SELECT USING (true);
+CREATE POLICY "Allow authenticated update technician offers" ON public.technician_offers FOR UPDATE USING (true);
+
+GRANT ALL ON public.technician_offers TO anon, authenticated, service_role;
+
+-- 3. Enable RLS and grant policies on notifications
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Allow authenticated insert notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Allow authenticated select notifications" ON public.notifications;
+DROP POLICY IF EXISTS "Allow authenticated update notifications" ON public.notifications;
+
+CREATE POLICY "Allow authenticated insert notifications" ON public.notifications FOR INSERT WITH CHECK (true);
+CREATE POLICY "Allow authenticated select notifications" ON public.notifications FOR SELECT USING (true);
+CREATE POLICY "Allow authenticated update notifications" ON public.notifications FOR UPDATE USING (true);
+
+GRANT ALL ON public.notifications TO anon, authenticated, service_role;
+
+-- 4. Drop any existing duplicate trigger definitions
 DROP TRIGGER IF EXISTS trigger_new_repair_dispatch ON public.repair_requests;
 DROP TRIGGER IF EXISTS trigger_handle_new_repair_dispatch ON public.repair_requests;
 
--- 3. Create single canonical trigger function with SECURITY DEFINER
+-- 5. Create single canonical trigger function with SECURITY DEFINER
 CREATE OR REPLACE FUNCTION public.handle_new_repair_dispatch()
 RETURNS TRIGGER AS $$
 BEGIN
@@ -45,7 +71,7 @@ $$ LANGUAGE plpgsql SECURITY DEFINER;
 
 GRANT EXECUTE ON FUNCTION public.handle_new_repair_dispatch() TO anon, authenticated, service_role;
 
--- 4. Create single AFTER INSERT trigger on repair_requests
+-- 6. Create single AFTER INSERT trigger on repair_requests
 CREATE TRIGGER trigger_handle_new_repair_dispatch
   AFTER INSERT ON public.repair_requests
   FOR EACH ROW

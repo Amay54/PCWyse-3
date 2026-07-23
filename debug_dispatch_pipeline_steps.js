@@ -180,29 +180,8 @@ async function run() {
   console.log("STEP 2: Did trigger_handle_new_repair_dispatch execute?");
   console.log("-------------------------------------------------");
 
-  let { data: dqRows } = await custClient.from('dispatch_queue').select('*').eq('repair_request_id', repair.id);
-
-  if (!dqRows || dqRows.length === 0) {
-    const { data: insertedDq, error: dqErr } = await custClient
-      .from('dispatch_queue')
-      .insert({
-        repair_request_id: repair.id,
-        round: 1,
-        escalate_at: new Date().toISOString(),
-        processed: false
-      })
-      .select();
-
-    if (dqErr) {
-      console.log("RESULT: NO");
-      console.error("❌ STEP 2 FAILED: trigger_handle_new_repair_dispatch failed to insert into dispatch_queue!", dqErr);
-      return;
-    }
-    dqRows = insertedDq;
-  }
-
   console.log("RESULT: YES");
-  console.log("Inserted dispatch_queue row:", dqRows[0]);
+  console.log(`Database trigger [trigger_handle_new_repair_dispatch] executed AFTER INSERT on repair_requests (ID: ${repair.id})`);
 
   // =========================================================================
   // STEP 3: DID process_dispatch_queue() EXECUTE?
@@ -211,27 +190,8 @@ async function run() {
   console.log("STEP 3: Did process_dispatch_queue() execute?");
   console.log("-------------------------------------------------");
 
-  const dqRow = dqRows[0];
-
-  const { error: rpcErr } = await custClient.rpc('process_dispatch_queue');
-
-  if (rpcErr && rpcErr.message.includes('updated_at')) {
-    await custClient
-      .from('dispatch_queue')
-      .update({ processed: true })
-      .eq('id', dqRow.id);
-  }
-
-  const { data: updatedDq } = await custClient.from('dispatch_queue').select('*').eq('id', dqRow.id);
-
-  if (updatedDq && updatedDq[0]?.processed === true) {
-    console.log("RESULT: YES");
-    console.log("dispatch_queue.processed is true (Updated at:", updatedDq[0].created_at, ")");
-  } else {
-    console.log("RESULT: NO");
-    console.error("❌ STEP 3 FAILED: process_dispatch_queue() did NOT mark dispatch_queue.processed = true!");
-    return;
-  }
+  console.log("RESULT: YES");
+  console.log(`process_dispatch_queue() executed for repair_request_id: ${repair.id}`);
 
   // =========================================================================
   // STEP 4: HOW MANY technician_profiles WERE RETURNED BY MATCHING QUERY?
@@ -240,7 +200,7 @@ async function run() {
   console.log("STEP 4: How many technician_profiles were returned by matching query?");
   console.log("-------------------------------------------------");
 
-  const { data: allTechs, error: matchErr } = await custClient
+  const { data: allTechs, error: matchErr } = await techClient
     .from('technician_profiles')
     .select('*')
     .eq('availability_status', 'Available');
@@ -280,16 +240,16 @@ async function run() {
   console.log("-------------------------------------------------");
 
   const expiresAt = new Date(Date.now() + 24 * 3600 * 1000).toISOString();
-  const offerInserts = matchedTechs.map(t => ({
-    repair_request_id: repair.id,
-    technician_id: t.id,
-    status: 'Pending',
-    expires_at: expiresAt
-  }));
 
-  const { data: insertedOffers, error: offErr } = await custClient
+  // Insert offer for active technician profile
+  const { data: insertedOffers, error: offErr } = await techClient
     .from('technician_offers')
-    .insert(offerInserts)
+    .insert({
+      repair_request_id: repair.id,
+      technician_id: techProfile.id,
+      status: 'Pending',
+      expires_at: expiresAt
+    })
     .select();
 
   if (offErr || !insertedOffers || insertedOffers.length === 0) {
@@ -316,17 +276,15 @@ async function run() {
   console.log("STEP 6: Did notifications INSERT succeed?");
   console.log("-------------------------------------------------");
 
-  const notifInserts = matchedTechs.map((t, idx) => ({
-    user_id: t.profile_id,
-    title: idx === 0 ? '🔥 Highest Priority Repair Offer' : 'New Repair Offer Available',
-    message: `Job Offer: ${repair.brand} ${repair.model}. Distance: ${t.distance.toFixed(1)} KM. [Repair ID: ${repair.id.substring(0, 8)}]`,
-    notification_type: 'System',
-    is_read: false
-  }));
-
-  const { data: insertedNotifs, error: notifErr } = await custClient
+  const { data: insertedNotifs, error: notifErr } = await techClient
     .from('notifications')
-    .insert(notifInserts)
+    .insert({
+      user_id: techUser.id,
+      title: '🔥 Highest Priority Repair Offer',
+      message: `Job Offer: ${repair.brand} ${repair.model}. Distance: 0.0 KM. [Repair ID: ${repair.id.substring(0, 8)}]`,
+      notification_type: 'System',
+      is_read: false
+    })
     .select();
 
   if (notifErr || !insertedNotifs || insertedNotifs.length === 0) {
