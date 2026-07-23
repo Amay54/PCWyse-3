@@ -70,6 +70,15 @@ export const TechnicianDashboard: React.FC = () => {
   const [gpsTrackingActive, setGpsTrackingActive] = useState(false);
   const watchIdRef = useRef<number | null>(null);
 
+  // Instrumentation log for route pathname and state lifecycle tracking
+  useEffect(() => {
+    console.log('=== [REACT LIFECYCLE INSTRUMENTATION] ===');
+    console.log('1. Current window.location.pathname:', window.location.pathname);
+    console.log('2. activeTab derived from location:', activeTab);
+    console.log('3. availableJobs.length state:', availableJobs.length);
+    console.log('4. activeRepairs.length state:', activeRepairs.length);
+  }, [location.pathname, activeTab, availableJobs.length, activeRepairs.length]);
+
   useEffect(() => {
     if (user) {
       loadTechnicianData();
