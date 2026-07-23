@@ -12,6 +12,7 @@ import { supabase } from '@/lib/supabase';
 import { Button } from '@/components/ui/Button';
 import { Dialog } from '@/components/ui/Dialog';
 import { assignmentEngine } from '@/services/engines/assignmentEngine';
+import { deliveryService } from '@/services/delivery/deliveryService';
 
 interface NavItem {
   label: string;
@@ -398,8 +399,12 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
       });
 
       if (flowType === 'PickupRequired') {
-        // Auto-dispatch nearest delivery partner
-        await assignmentEngine.autoDispatchDeliveryPartners(pendingServiceFlowRepairId);
+        // Auto-dispatch logistics via provider-agnostic DeliveryService
+        await deliveryService.dispatchDelivery({
+          repairId: pendingServiceFlowRepairId,
+          sourceLocation: { lat: 28.6139, lng: 77.2090 },
+          targetLocation: { lat: 28.6139, lng: 77.2090 }
+        });
         toast.success('Repair accepted! Searching for a nearby courier partner.');
       } else {
         toast.success('Repair accepted! Opening your workbench to begin.');

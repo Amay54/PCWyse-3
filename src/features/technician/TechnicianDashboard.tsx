@@ -15,6 +15,7 @@ import { TableSkeleton } from '@/components/ui/Loaders';
 import { NoJobs } from '@/components/ui/EmptyStates';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { assignmentEngine } from '@/services/engines/assignmentEngine';
+import { deliveryService } from '@/services/delivery/deliveryService';
 import { pricingEngine } from '@/services/engines/pricingEngine';
 import { videoEngine } from '@/services/engines/videoEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
@@ -602,8 +603,12 @@ export const TechnicianDashboard: React.FC = () => {
 
         toast.success('Device pickup requested. Matching courier...');
         
-        // Dispatch logistics immediately
-        await assignmentEngine.autoDispatchDeliveryPartners(repair.id);
+        // Dispatch logistics via provider-agnostic DeliveryService
+        await deliveryService.dispatchDelivery({
+          repairId: repair.id,
+          sourceLocation: { lat: techProfile.latitude || 28.6139, lng: techProfile.longitude || 77.2090 },
+          targetLocation: { lat: repair.pickup_address?.latitude || 28.6139, lng: repair.pickup_address?.longitude || 77.2090 }
+        });
       }
       fetchDashboardJobs(techProfile.id);
     } catch (err: any) {
