@@ -58,11 +58,17 @@ export const ConsultationBooking: React.FC = () => {
   async function fetchAndCalculateSlots() {
     setIsLoadingSlots(true);
     try {
-      // Query bookings scheduled on selected day
-      const { data, error } = await (supabase
-        .from('consultation_bookings') as any)
+      const selectedRepair = repairs.find((r) => r.id === selectedRepairId);
+      let query = (supabase.from('consultation_bookings') as any)
         .select('*')
-        .eq('scheduled_date', bookingDate);
+        .eq('scheduled_date', bookingDate)
+        .in('consultation_status', ['Booked', 'Accepted']);
+
+      if (selectedRepair?.technician_id) {
+        query = query.eq('technician_id', selectedRepair.technician_id);
+      }
+
+      const { data, error } = await query;
 
       if (error) throw error;
 
@@ -99,7 +105,7 @@ export const ConsultationBooking: React.FC = () => {
     if (bookingDate) {
       fetchAndCalculateSlots();
     }
-  }, [bookingDate]);
+  }, [bookingDate, selectedRepairId]);
 
   const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -123,7 +129,7 @@ export const ConsultationBooking: React.FC = () => {
 
     try {
       // 1. Perform database double-booking validation checks
-      const isFree = await videoEngine.isSlotAvailable(scheduledTimestamp, 30);
+      const isFree = await videoEngine.isSlotAvailable(bookingDate, selectedSlotTime, selectedRepair.technician_id);
       if (!isFree) {
         toast.error('The selected slot time has just been claimed. Please choose another.');
         fetchAndCalculateSlots();

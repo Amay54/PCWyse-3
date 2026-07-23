@@ -13,7 +13,7 @@ export interface ConsultationBooking {
   repairId: string;
   scheduledAt: string; // ISO date-time
   durationMinutes: number;
-  status: MeetingStatus;
+  status: string;
   meetingLink: string | null;
 }
 
@@ -45,19 +45,16 @@ export const videoEngine = {
     const defaultSlots = this.getBusinessTimeSlots();
     
     return defaultSlots.map((slot) => {
-      // Create slot timestamp: YYYY-MM-DDTslot:00
-      const slotTimeStr = `${dateString}T${slot}:00`;
-      const slotDate = new Date(slotTimeStr).getTime();
-
       // Check if any existing active booking overlaps this slot
       const isBooked = activeBookings.some((booking) => {
-        if (booking.status === 'cancelled') return false;
+        const st = (booking.status || '').toLowerCase();
+        if (st === 'cancelled' || st === 'completed') return false;
 
-        const bookingStart = new Date(booking.scheduledAt).getTime();
-        const bookingEnd = bookingStart + booking.durationMinutes * 60 * 1000;
+        const bookingTime = booking.scheduledAt.includes('T')
+          ? booking.scheduledAt.split('T')[1].slice(0, 5)
+          : booking.scheduledAt;
 
-        // Slot overlaps booking if slotTime matches or falls inside duration window
-        return slotDate >= bookingStart && slotDate < bookingEnd;
+        return bookingTime === slot;
       });
 
       return {
@@ -69,34 +66,38 @@ export const videoEngine = {
 
   /**
    * Database check to verify if a slot time is currently free.
+   * Only active bookings ('Booked', 'Accepted') for the SAME technician block a slot.
    */
   async isSlotAvailable(
-    scheduledAt: string,
-    durationMinutes: number = 30
+    scheduledDateOrTimestamp: string,
+    timeOrDuration?: string | number,
+    technicianId?: string
   ): Promise<boolean> {
-    const start = new Date(scheduledAt);
-    const end = new Date(start.getTime() + durationMinutes * 60 * 1000);
+    let scheduledDate = scheduledDateOrTimestamp;
+    let scheduledTime = typeof timeOrDuration === 'string' ? timeOrDuration : '';
+
+    if (scheduledDateOrTimestamp.includes('T')) {
+      const parts = scheduledDateOrTimestamp.split('T');
+      scheduledDate = parts[0];
+      scheduledTime = parts[1].slice(0, 5);
+    }
 
     try {
-      const { data, error } = await (supabase
+      let query = (supabase
         .from('consultation_bookings') as any)
-        .select('id, scheduled_at, duration_minutes')
-        .neq('status', 'cancelled');
+        .select('id, scheduled_date, scheduled_time, consultation_status')
+        .eq('scheduled_date', scheduledDate)
+        .eq('scheduled_time', scheduledTime)
+        .in('consultation_status', ['Booked', 'Accepted']);
 
+      if (technicianId) {
+        query = query.eq('technician_id', technicianId);
+      }
+
+      const { data, error } = await query;
       if (error) throw error;
 
-      // Check if any booking overlaps with requested slot
-      const overlaps = (data || []).some((booking: any) => {
-        const bStart = new Date(booking.scheduled_at).getTime();
-        const bEnd = bStart + booking.duration_minutes * 60 * 1000;
-
-        const reqStart = start.getTime();
-        const reqEnd = end.getTime();
-
-        return reqStart < bEnd && reqEnd > bStart;
-      });
-
-      return !overlaps;
+      return !data || data.length === 0;
     } catch (err) {
       console.error('Booking slot validation failed:', err);
       return false;
@@ -139,7 +140,6 @@ export const videoEngine = {
   async createMeetingRoom(
     bookingId: string
   ): Promise<{ success: boolean; meetingLink?: string; error?: string }> {
-    // Simulate Daily.co / Zoom API room creation
     const mockRoomUrl = `https://meet.pcwyse.com/rooms/${bookingId}`;
 
     try {
@@ -147,7 +147,7 @@ export const videoEngine = {
         .from('consultation_bookings') as any)
         .update({
           meeting_link: mockRoomUrl,
-          status: 'scheduled',
+          consultation_status: 'Booked',
         })
         .eq('id', bookingId);
 
@@ -161,3 +161,4 @@ export const videoEngine = {
   },
 };
 export default videoEngine;
+
