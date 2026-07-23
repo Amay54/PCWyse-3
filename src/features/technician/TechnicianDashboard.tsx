@@ -233,11 +233,26 @@ export const TechnicianDashboard: React.FC = () => {
   async function fetchDashboardJobs(techId: string) {
     try {
       const authUser = (await supabase.auth.getUser()).data.user;
+      let targetTechId = techId;
+
+      // Identity Guard: If passed techId is auth.uid() or profile.id, resolve to technician_profiles.id
+      if (targetTechId === authUser?.id || targetTechId === profile?.id) {
+        const { data: resolvedTechProf } = await (supabase
+          .from('technician_profiles') as any)
+          .select('id')
+          .or(`profile_id.eq.${authUser?.id},profile_id.eq.${profile?.id}`)
+          .maybeSingle();
+        if (resolvedTechProf?.id) {
+          targetTechId = resolvedTechProf.id;
+        }
+      }
+
       console.log('=== [INSTRUMENTATION] FETCH DASHBOARD JOBS START ===');
       console.log('1. LOGGED-IN TECHNICIAN IDENTITIES:');
       console.log('   - auth.uid():', authUser?.id);
       console.log('   - profiles.id:', profile?.id);
       console.log('   - technician_profiles.id (passed techId):', techId);
+      console.log('   - resolved targetTechId:', targetTechId);
       console.log('   - techProfile state id:', techProfile?.id);
 
       // 1. Fetch available jobs from technician_offers where status is Pending
@@ -251,7 +266,7 @@ export const TechnicianDashboard: React.FC = () => {
             pickup_address:pickup_address_id(*)
           )
         `)
-        .eq('technician_id', techId)
+        .eq('technician_id', targetTechId)
         .eq('status', 'Pending')
         .order('created_at', { ascending: false });
 
@@ -259,7 +274,7 @@ export const TechnicianDashboard: React.FC = () => {
         console.error('2. RAW TECHNICIAN_OFFERS QUERY ERROR:', offersErr);
       } else {
         console.log('2. RAW TECHNICIAN_OFFERS RETURNED FROM SUPABASE:');
-        console.log(`   - Count for technician_id ${techId}: ${offersData?.length || 0}`);
+        console.log(`   - Count for technician_id ${targetTechId}: ${offersData?.length || 0}`);
         console.log('   - Rows:', offersData);
       }
 
