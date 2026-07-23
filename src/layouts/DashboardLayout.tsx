@@ -146,7 +146,7 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
 
   const [roleProfileId, setRoleProfileId] = useState<string | null>(null);
   const [activeOffer, setActiveOffer] = useState<any>(null);
-  const [offerSecondsLeft, setOfferSecondsLeft] = useState(30);
+  const [offerSecondsLeft, setOfferSecondsLeft] = useState(60);
   const [isProcessingOffer, setIsProcessingOffer] = useState(false);
   const offerTimerRef = useRef<any>(null);
 

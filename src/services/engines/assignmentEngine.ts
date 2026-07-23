@@ -317,7 +317,7 @@ export const assignmentEngine = {
 
       if (nextEligible.length > 0) {
         const targetTech = nextEligible[0];
-        const expiresAtStr = new Date(Date.now() + 30000).toISOString();
+        const expiresAtStr = new Date(Date.now() + 60000).toISOString();
 
         console.log('[DIAGNOSTIC] About to insert technician offer:', {
           repair_id: repairId,
@@ -389,7 +389,7 @@ export const assignmentEngine = {
         await (supabase.from('notifications') as any).insert({
           user_id: targetTech.profile_id,
           title: 'New Repair Offer Available',
-          message: `Job Offer: ${repair.brand} ${repair.model}. Estimated earnings: $40. Distance: ${targetTech.distance.toFixed(1)} KM. Response required in 30s. [Repair ID: ${repairId.slice(0, 8)}]`,
+          message: `Job Offer: ${repair.brand} ${repair.model}. Estimated earnings: $40. Distance: ${targetTech.distance.toFixed(1)} KM. Response required in 60s. [Repair ID: ${repairId.slice(0, 8)}]`,
           notification_type: 'System',
           is_read: false
         });
@@ -537,7 +537,7 @@ export const assignmentEngine = {
             repair_request_id: repairId,
             delivery_partner_id: targetPartner.id,
             status: 'Pending',
-            expires_at: new Date(Date.now() + 30000).toISOString() // 30s timeout
+            expires_at: new Date(Date.now() + 60000).toISOString() // 60s timeout
           });
 
         if (offErr) throw offErr;
@@ -558,7 +558,7 @@ export const assignmentEngine = {
         await (supabase.from('notifications') as any).insert({
           user_id: targetPartner.id,
           title: 'New Delivery Offer Available',
-          message: `Delivery Offer: ${repair.brand} ${repair.model}. Distance: ${targetPartner.distance.toFixed(1)} KM. Response required in 30s. [Repair ID: ${repairId.slice(0, 8)}]`,
+          message: `Delivery Offer: ${repair.brand} ${repair.model}. Distance: ${targetPartner.distance.toFixed(1)} KM. Response required in 60s. [Repair ID: ${repairId.slice(0, 8)}]`,
           notification_type: 'System',
           is_read: false
         });

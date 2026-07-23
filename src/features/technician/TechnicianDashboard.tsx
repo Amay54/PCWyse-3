@@ -252,19 +252,58 @@ export const TechnicianDashboard: React.FC = () => {
 
       if (offersErr) throw offersErr;
 
-      const activeOffers = (offersData || [])
-        .map((off: any) => {
-          if (!off.repair) return null;
-          return {
-            ...off.repair,
-            offer_id: off.id,
-            expires_at: off.expires_at,
-            secondsLeft: Math.max(0, Math.floor((new Date(off.expires_at).getTime() - Date.now()) / 1000))
-          };
-        })
-        .filter((r: any) => r !== null);
+      console.log(`[Jobs Board Diagnostic] fetchDashboardJobs for techId=${techId}, raw offers count=${offersData?.length || 0}`);
 
-      setAvailableJobs(activeOffers);
+      const activeOffers = await Promise.all((offersData || []).map(async (off: any) => {
+        let repair = off.repair;
+        if (!repair && off.repair_request_id) {
+          console.log(`[Jobs Board Diagnostic] Nested repair join returned null for offer ${off.id}, fetching repair directly...`);
+          const { data: directRepair, error: dirErr } = await (supabase
+            .from('repair_requests') as any)
+            .select('*')
+            .eq('id', off.repair_request_id)
+            .maybeSingle();
+          if (dirErr) console.error('[Jobs Board Diagnostic] Direct repair fetch error:', dirErr);
+          repair = directRepair;
+        }
+
+        if (!repair) {
+          console.warn('[Jobs Board Diagnostic] ABORT: Repair record could not be loaded for offer:', off.id);
+          return null;
+        }
+
+        if (!repair.customer && repair.customer_id) {
+          const { data: cust } = await (supabase
+            .from('profiles') as any)
+            .select('full_name, email, phone_number')
+            .eq('id', repair.customer_id)
+            .maybeSingle();
+          repair.customer = cust;
+        }
+
+        if (!repair.pickup_address && repair.pickup_address_id) {
+          const { data: addr } = await (supabase
+            .from('customer_addresses') as any)
+            .select('*')
+            .eq('id', repair.pickup_address_id)
+            .maybeSingle();
+          repair.pickup_address = addr;
+        }
+
+        const secs = Math.max(0, Math.floor((new Date(off.expires_at).getTime() - Date.now()) / 1000));
+        console.log(`[Jobs Board Diagnostic] Successfully built job card for repair #${repair.id.slice(0, 8)}, secondsLeft=${secs}`);
+
+        return {
+          ...repair,
+          offer_id: off.id,
+          expires_at: off.expires_at,
+          secondsLeft: secs
+        };
+      }));
+
+      const validOffers = activeOffers.filter((r: any) => r !== null);
+      console.log(`[Jobs Board Diagnostic] Final activeOffers count set to availableJobs: ${validOffers.length}`);
+      setAvailableJobs(validOffers);
 
       // 2. Fetch assigned active repairs (Accepted, Pickup Assigned, Laptop Picked, Diagnosis, Repairing, Testing, Returning, Delivered)
       const { data: activeData, error: activeErr } = await (supabase
