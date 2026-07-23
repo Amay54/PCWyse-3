@@ -134,18 +134,15 @@ export const TechnicianDashboard: React.FC = () => {
     };
   }, [activeRepairs, techProfile]);
 
-  // Real-time dispatch offer countdown tick & escalation watcher
+  // Real-time offer ticker (for notification reminders and travel time updates)
   useEffect(() => {
     const timer = setInterval(() => {
       setAvailableJobs((prev) => {
-        return prev
-          .map((job) => {
-            const secs = Math.max(0, Math.floor((new Date(job.expires_at).getTime() - Date.now()) / 1000));
-            return { ...job, secondsLeft: secs };
-          })
-          .filter((job) => job.secondsLeft > 0);
+        return prev.map((job) => {
+          const secs = Math.max(0, Math.floor((new Date(job.expires_at).getTime() - Date.now()) / 1000));
+          return { ...job, secondsLeft: secs };
+        });
       });
-      assignmentEngine.checkAndEscalateOffers();
     }, 1000);
 
     return () => clearInterval(timer);
@@ -1033,7 +1030,9 @@ export const TechnicianDashboard: React.FC = () => {
                     <div>
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-xs font-bold text-primary uppercase">{job.problem_category}</span>
-                        <Badge variant="primary">{job.priority_type}</Badge>
+                        <Badge variant={dist <= 5.0 ? 'warning' : 'primary'}>
+                          {dist <= 5.0 ? '🔥 Highest Priority' : 'Normal Priority'}
+                        </Badge>
                       </div>
                       <h4 className="font-bold text-slate-800 text-lg">{job.brand} {job.model}</h4>
                       <p className="text-[11px] text-slate-400 mb-2">Request ID: #{job.id.slice(0, 8)}</p>

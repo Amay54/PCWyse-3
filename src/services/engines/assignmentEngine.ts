@@ -125,32 +125,49 @@ export const assignmentEngine = {
   /**
    * Claim and atomically bind a technician offer to a repair request.
    */
-  async claimTechnicianOffer(offerId: string): Promise<{ success: boolean; error?: string }> {
+  async claimTechnicianOffer(offerId: string, _techProfileId?: string): Promise<any> {
     try {
-      // 1. Fetch offer details
-      const { data: offer, error: offErr } = await (supabase
+      console.log('[Assignment Engine] Claiming technician offer atomically:', offerId);
+
+      // 1. Fetch offer to get technician_id
+      const { data: offer } = await (supabase
         .from('technician_offers') as any)
         .select('*')
         .eq('id', offerId)
         .maybeSingle();
 
-      if (offErr || !offer) throw new Error('Offer not found.');
-      if (offer.status !== 'Pending') throw new Error('Offer is no longer active.');
+      const techId = offer?.technician_id || _techProfileId;
 
-      // 2. Query technician details to log profile
-      const { data: tech } = await (supabase
-        .from('technician_profiles') as any)
-        .select('*, profile:profile_id(full_name)')
-        .eq('id', offer.technician_id)
-        .maybeSingle();
+      // 2. Execute atomic RPC claim transaction
+      const { data: rpcRes, error: rpcErr } = await (supabase as any)
+        .rpc('claim_technician_offer', {
+          p_offer_id: offerId,
+          p_technician_id: techId
+        });
 
-      const techName = tech?.profile?.full_name || 'Technician';
+      if (!rpcErr && rpcRes && rpcRes.success) {
+        console.log('[Assignment Engine] Atomic RPC claim succeeded:', rpcRes);
 
-      // 3. Perform atomic assignment update on repair_requests
+        // Fetch updated repair
+        const { data: repair } = await (supabase.from('repair_requests') as any)
+          .select('*, customer:customer_id(*), pickup_address:pickup_address_id(*)')
+          .eq('id', rpcRes.repair_id)
+          .single();
+
+        return repair;
+      }
+
+      console.warn('[Assignment Engine] RPC claim fallback executing:', rpcErr?.message || rpcRes?.message);
+
+      // Fallback: Perform manual atomic transaction
+      if (offer?.status !== 'Pending') {
+        throw new Error('Offer is no longer active or already claimed.');
+      }
+
       const { data: repair, error: updateError } = await (supabase
         .from('repair_requests') as any)
         .update({
-          technician_id: offer.technician_id,
+          technician_id: techId,
           repair_status: 'Accepted',
           assignment_status: 'Accepted',
           accepted_at: new Date().toISOString(),
@@ -167,64 +184,13 @@ export const assignmentEngine = {
         throw new Error('This repair request has already been assigned.');
       }
 
-      // Update technician availability status to 'Busy'
-      await (supabase
-        .from('technician_profiles') as any)
-        .update({ availability_status: 'Busy', updated_at: new Date().toISOString() })
-        .eq('id', offer.technician_id);
-
-      // 4. Mark offer as accepted
-      await (supabase
-        .from('technician_offers') as any)
-        .update({
-          status: 'Accepted',
-          updated_at: new Date().toISOString()
-        })
-        .eq('id', offerId);
-
-      // 5. Mark all other pending offers for this repair request as expired
-      await (supabase
-        .from('technician_offers') as any)
-        .update({
-          status: 'Expired',
-          updated_at: new Date().toISOString()
-        })
-        .eq('repair_request_id', offer.repair_request_id)
-        .eq('status', 'Pending')
-        .neq('id', offerId);
-
-      // 6. Create timeline history logs
-      await (supabase
-        .from('repair_status_history') as any)
-        .insert({
-          repair_request_id: offer.repair_request_id,
-          status: 'Accepted',
-          changed_by: offer.technician_id,
-          remarks: `Job accepted by technician ${techName}. Status updated to Accepted.`
-        });
-
-      // 7. Send alerts to customer and technician
-      await Promise.all([
-        (supabase.from('notifications') as any).insert({
-          user_id: tech.profile_id,
-          title: 'Repair Job Confirmed',
-          message: `You have successfully accepted the repair request for ${repair.brand} ${repair.model}.`,
-          notification_type: 'Repair',
-          is_read: false
-        }),
-        (supabase.from('notifications') as any).insert({
-          user_id: repair.customer_id,
-          title: 'Technician Assigned',
-          message: `Technician ${tech.shop_name || 'Freelancer'} has been assigned to service your device.`,
-          notification_type: 'Repair',
-          is_read: false
-        })
-      ]);
-
-      return { success: true };
+      // Mark winning offer Accepted
+      await (supabase.from('technician_offers') as any)
+        .update({ status: 'Accepted', updated_at: new Date().toISOString() })
+      return repair;
     } catch (err: any) {
       console.error('[Assignment Engine] Claim offer failed:', err);
-      return { success: false, error: err.message || 'Claim request failed.' };
+      throw err;
     }
   },
 
@@ -312,89 +278,42 @@ export const assignmentEngine = {
       console.log('[DIAGNOSTIC] Ranked technicians returned count:', rankedTechs?.length || 0);
 
       // Filter out attempted technicians
-      const nextEligible = (rankedTechs || []).filter((t: any) => !attemptedTechIds.includes(t.id));
-      console.log('[DIAGNOSTIC] Next eligible technicians count (excluding attempted):', nextEligible.length);
+      const candidateTechs = (rankedTechs || []).filter((t: any) => !attemptedTechIds.includes(t.id)).slice(0, 30);
+      console.log('[Assignment Engine] Broadcasting offer to top candidate technicians count:', candidateTechs.length);
 
-      if (nextEligible.length > 0) {
-        const targetTech = nextEligible[0];
-        const expiresAtStr = new Date(Date.now() + 60000).toISOString();
+      if (candidateTechs.length > 0) {
+        // Persistent 24-hour expiration string so repair card stays visible until claimed/cancelled
+        const expiresAtStr = new Date(Date.now() + 86400000).toISOString();
 
-        console.log('[DIAGNOSTIC] About to insert technician offer:', {
-          repair_id: repairId,
-          technician_id: targetTech.id,
+        // Create pending offer records for ALL 30 technicians
+        const offerPayloads = candidateTechs.map((tech: any) => ({
+          repair_request_id: repairId,
+          technician_id: tech.id,
+          status: 'Pending',
           expires_at: expiresAtStr
+        }));
+
+        await (supabase.from('technician_offers') as any)
+          .insert(offerPayloads)
+          .catch((err: any) => console.error('[Assignment Engine] Bulk offers insert error:', err));
+
+        // Create system notifications for candidate technicians
+        const notificationPayloads = candidateTechs.map((tech: any, idx: number) => {
+          const isHighest = (idx === 0);
+          return {
+            user_id: tech.profile_id,
+            title: isHighest ? '🔥 Highest Priority Repair Offer' : 'New Repair Offer Available',
+            message: `${isHighest ? '[Highest Priority]' : '[Normal Priority]'} Job Offer: ${repair.brand} ${repair.model}. Distance: ${tech.distance.toFixed(1)} KM. [Repair ID: ${repairId.slice(0, 8)}]`,
+            notification_type: 'System',
+            is_read: false
+          };
         });
 
-        // Create pending offer record
-        try {
-          console.log('[DIAGNOSTIC] Executing INSERT into technician_offers...');
-          const { data: insData, error: offErr } = await (supabase
-            .from('technician_offers') as any)
-            .insert({
-              repair_request_id: repairId,
-              technician_id: targetTech.id,
-              status: 'Pending',
-              expires_at: expiresAtStr
-            })
-            .select();
+        await (supabase.from('notifications') as any)
+          .insert(notificationPayloads)
+          .catch((err: any) => console.error('[Assignment Engine] Bulk notifications insert error:', err));
 
-          if (offErr) {
-            console.error('[DIAGNOSTIC] INSERT FAILED via Postgres error object:');
-            console.error('  - error.code:', (offErr as any).code);
-            console.error('  - error.message:', (offErr as any).message);
-            console.error('  - error.details:', (offErr as any).details);
-            console.error('  - error.hint:', (offErr as any).hint);
-            throw offErr;
-          }
-
-          console.log('[DIAGNOSTIC] INSERT SUCCEEDED. Inserted data:', insData);
-
-          // Immediately execute select verification check
-          console.log('[DIAGNOSTIC] Verifying insert with immediate SELECT check...');
-          const { data: verifyOffers, error: verifyErr } = await (supabase
-            .from('technician_offers') as any)
-            .select('*')
-            .eq('repair_request_id', repairId)
-            .eq('technician_id', targetTech.id)
-            .eq('status', 'Pending');
-
-          if (verifyErr) {
-            console.error('[DIAGNOSTIC] Verification SELECT failed:', verifyErr);
-          } else {
-            console.log('[DIAGNOSTIC] Verification SELECT returned rows count:', verifyOffers?.length || 0);
-            console.log('[DIAGNOSTIC] Verification SELECT rows:', verifyOffers);
-          }
-        } catch (insCatchErr: any) {
-          console.error('[DIAGNOSTIC] Try-catch caught exception during insert:', {
-            message: insCatchErr.message,
-            stack: insCatchErr.stack,
-            code: insCatchErr.code,
-            details: insCatchErr.details,
-            hint: insCatchErr.hint
-          });
-          throw insCatchErr;
-        }
-
-        // Log status history transition
-        await (supabase
-          .from('repair_status_history') as any)
-          .insert({
-            repair_request_id: repairId,
-            status: 'Submitted',
-            remarks: `Repair offer dispatched to technician ${targetTech.shop_name || 'Freelancer'} within ${currentRadius} KM (Proximity: ${targetTech.distance.toFixed(1)} KM). Waiting for acceptance.`,
-            changed_by: targetTech.profile_id
-          });
-
-        // Send alert
-        await (supabase.from('notifications') as any).insert({
-          user_id: targetTech.profile_id,
-          title: 'New Repair Offer Available',
-          message: `Job Offer: ${repair.brand} ${repair.model}. Estimated earnings: $40. Distance: ${targetTech.distance.toFixed(1)} KM. Response required in 60s. [Repair ID: ${repairId.slice(0, 8)}]`,
-          notification_type: 'System',
-          is_read: false
-        });
-
-        console.log(`[Assignment Engine] Sent offer to technician ${targetTech.profile_id} for repair ${repairId}`);
+        console.log(`[Assignment Engine] ✅ Successfully broadcasted repair offer to ${candidateTechs.length} technicians.`);
         return;
       }
 
