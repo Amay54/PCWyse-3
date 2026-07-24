@@ -516,7 +516,7 @@ export const assignmentEngine = {
             repair_request_id: repairId,
             delivery_partner_id: targetPartner.id,
             status: 'Pending',
-            expires_at: new Date(Date.now() + 60000).toISOString() // 60s timeout
+            expires_at: new Date(Date.now() + 300000).toISOString() // 5 min timeout
           });
 
         if (offErr) throw offErr;

@@ -407,6 +407,37 @@ export const DeliveryDashboard: React.FC = () => {
       )
       .subscribe();
 
+    // New: listen for incoming dispatch offers targeted at this courier.
+    // Without this channel, the courier had to manually refresh within the
+    // 60s (now 5min) window to see a new offer — it never appeared automatically.
+    const offersChan = supabase
+      .channel(`delivery-offers-channel-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'delivery_offers',
+          filter: `delivery_partner_id=eq.${user.id}`
+        },
+        () => {
+          fetchDeliveryAssignments();
+        }
+      )
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'delivery_offers',
+          filter: `delivery_partner_id=eq.${user.id}`
+        },
+        () => {
+          fetchDeliveryAssignments();
+        }
+      )
+      .subscribe();
+
     const repairChan = supabase
       .channel('delivery-repair-requests-channel')
       .on(
@@ -435,9 +466,11 @@ export const DeliveryDashboard: React.FC = () => {
 
     return () => {
       supabase.removeChannel(deliveryChan);
+      supabase.removeChannel(offersChan);
       supabase.removeChannel(repairChan);
     };
   }, [user]);
+
 
   const triggerCancellationClick = () => {
     if (!selectedJob) return;
