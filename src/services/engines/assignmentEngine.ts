@@ -690,7 +690,7 @@ export const assignmentEngine = {
       });
 
       // 6. Insert delivery assignment
-      await (supabase
+      const { data: assignRes, error: assignErr } = await (supabase
         .from('delivery_assignments') as any)
         .insert({
           repair_request_id: repair.id,
@@ -714,7 +714,28 @@ export const assignmentEngine = {
               delivery_expires_at: deliveryOtpObj.expiresAt
             }
           ]
-        });
+        })
+        .select();
+
+      if (assignErr) {
+        console.error('[Assignment Engine] ❌ delivery_assignments INSERT failed:', assignErr);
+        throw new Error(`Failed to store delivery assignment & OTP: ${assignErr.message}`);
+      }
+
+      if (!assignRes || assignRes.length === 0) {
+        console.error('[Assignment Engine] ❌ delivery_assignments INSERT returned 0 rows!');
+        throw new Error('Failed to insert delivery assignment. RLS policy blocked the insertion.');
+      }
+
+      // Also sync hashed OTPs onto repair_requests table for dual-table compatibility
+      await (supabase
+        .from('repair_requests') as any)
+        .update({
+          pickup_otp: hashedPickupOtp,
+          delivery_otp: hashedDeliveryOtp,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', repair.id);
 
       // 7. Mark offer as accepted
       await (supabase
