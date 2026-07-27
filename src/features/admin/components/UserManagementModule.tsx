@@ -42,8 +42,8 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
   const [selectedUser, setSelectedUser] = useState<any | null>(null);
   const [showProfileModal, setShowProfileModal] = useState(false);
 
-  // Filtered list by role
-  const roleUsers = users.filter((u) => u.role === activeSubTab);
+  // Filtered list by role (exclude soft-deleted users)
+  const roleUsers = users.filter((u) => u.role === activeSubTab && (u.account_status || '').toLowerCase() !== 'deleted');
 
   const filteredUsers = roleUsers.filter((u) => {
     const searchMatch =
@@ -241,23 +241,100 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
   };
 
   const handleDeleteUser = async (user: any) => {
-    if (!window.confirm(`Are you sure you want to delete ${user.full_name || user.email}? This action cannot be undone.`)) {
+    if (!window.confirm(`Are you sure you want to delete ${user.full_name || user.email}? This action will remove the user from active management.`)) {
       return;
     }
     try {
-      const { error } = await (supabase.from('profiles') as any)
-        .delete()
-        .eq('id', user.id);
+      // 1. Check if historical records exist in repairs or payments
+      const { count: repairCount } = await (supabase.from('repair_requests') as any)
+        .select('id', { count: 'exact', head: true })
+        .or(`customer_id.eq.${user.id},technician_id.eq.${user.id}`);
 
-      if (error) throw error;
+      const { count: paymentCount } = await (supabase.from('payments') as any)
+        .select('id', { count: 'exact', head: true })
+        .eq('customer_id', user.id);
 
-      await auditEngine.logAdminAction('delete_user', user.id, {
-        userId: adminUserId,
-        role: 'admin',
-        metadata: { target_email: user.email }
-      });
+      const hasHistory = (repairCount && repairCount > 0) || (paymentCount && paymentCount > 0);
 
-      toast.success(`User ${user.email} removed.`);
+      if (hasHistory) {
+        // Soft delete user to preserve historical data integrity
+        const { data: updatedProfiles, error: softErr } = await (supabase.from('profiles') as any)
+          .update({
+            account_status: 'Deleted',
+            deleted_at: new Date().toISOString(),
+            deleted_by: adminUserId,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', user.id)
+          .select();
+
+        if (softErr) throw softErr;
+        if (!updatedProfiles || updatedProfiles.length === 0) {
+          throw new Error('Update blocked by RLS or no rows matched.');
+        }
+
+        // Set role-specific status to Offline
+        if (user.role === 'technician') {
+          await (supabase.from('technician_profiles') as any)
+            .update({ availability_status: 'Offline', updated_at: new Date().toISOString() })
+            .eq('profile_id', user.id)
+            .select();
+        } else if (user.role === 'delivery_partner') {
+          await (supabase.from('delivery_partner_profiles') as any)
+            .update({ availability: 'Offline', updated_at: new Date().toISOString() })
+            .eq('id', user.id)
+            .select();
+        }
+
+        await auditEngine.logAdminAction('User Soft Deleted', user.id, {
+          userId: adminUserId,
+          role: 'admin',
+          metadata: { target_email: user.email, target_role: user.role }
+        });
+
+        toast.success(`User ${user.full_name || user.email} soft deleted. Historical records preserved.`);
+      } else {
+        // Fresh user: Remove sub-profile records first, then hard delete profile
+        if (user.role === 'technician') {
+          await (supabase.from('technician_profiles') as any).delete().eq('profile_id', user.id);
+        } else if (user.role === 'delivery_partner') {
+          await (supabase.from('delivery_partner_profiles') as any).delete().eq('id', user.id);
+        }
+
+        const { data: deletedRows, error: hardErr } = await (supabase.from('profiles') as any)
+          .delete()
+          .eq('id', user.id)
+          .select();
+
+        if (hardErr || !deletedRows || deletedRows.length === 0) {
+          // Hard delete failed (e.g. FK constraint or RLS) -> Fallback to soft delete
+          const { data: softFallback, error: fallbackErr } = await (supabase.from('profiles') as any)
+            .update({
+              account_status: 'Deleted',
+              deleted_at: new Date().toISOString(),
+              deleted_by: adminUserId,
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', user.id)
+            .select();
+
+          if (fallbackErr) throw fallbackErr;
+          if (!softFallback || softFallback.length === 0) {
+            throw new Error('User deletion blocked by RLS or foreign key constraints.');
+          }
+
+          toast.success(`User ${user.full_name || user.email} soft deleted.`);
+        } else {
+          toast.success(`User ${user.full_name || user.email} permanently deleted.`);
+        }
+
+        await auditEngine.logAdminAction('User Deleted', user.id, {
+          userId: adminUserId,
+          role: 'admin',
+          metadata: { target_email: user.email, target_role: user.role }
+        });
+      }
+
       onRefresh();
     } catch (err: any) {
       toast.error(err.message || 'User deletion failed.');
