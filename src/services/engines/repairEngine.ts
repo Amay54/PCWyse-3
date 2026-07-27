@@ -43,6 +43,23 @@ export const repairEngine = {
    */
   isValidTransition(current: RepairStatus, target: RepairStatus): boolean {
     if (current === target) return true;
+    if (target === 'Cancelled') return !['Completed', 'Cancelled'].includes(current);
+
+    const statusRank: Record<string, number> = {
+      'Submitted': 10, 'Accepted': 20, 'Pickup Assigned': 30, 'Laptop Picked': 40,
+      'Diagnosis': 50, 'Repairing': 60, 'Testing': 70, 'Returning': 80,
+      'Delivered': 90, 'Completed': 100, 'Cancelled': 999
+    };
+
+    const currentRank = statusRank[current] || 0;
+    const targetRank = statusRank[target] || 0;
+
+    // Block any attempt to regress/revert status to a lower rank
+    if (targetRank < currentRank) {
+      console.warn(`[repairEngine] Prevented status regression from "${current}" (rank ${currentRank}) to "${target}" (rank ${targetRank})`);
+      return false;
+    }
+
     const allowed = validTransitions[current];
     return allowed ? allowed.includes(target) : false;
   },

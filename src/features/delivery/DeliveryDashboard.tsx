@@ -612,8 +612,21 @@ export const DeliveryDashboard: React.FC = () => {
           return;
         }
       } else {
-        const isReturnLeg = job.repair_status === 'Ready for Delivery';
-        const repairNextStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
+        const isReturnLeg = ['Testing', 'Returning', 'Out For Delivery', 'Ready for Delivery', 'Completed', 'Delivered'].includes(job.repair_status) ||
+          (job.delivery_assignment && ['Picked', 'Delivered to Technician'].includes(job.delivery_assignment?.status));
+
+        const statusRank: Record<string, number> = {
+          'Submitted': 10, 'Accepted': 20, 'Pickup Assigned': 30, 'Laptop Picked': 40,
+          'Diagnosis': 50, 'Repairing': 60, 'Testing': 70, 'Returning': 80,
+          'Out For Delivery': 80, 'Delivered': 90, 'Completed': 100, 'Cancelled': 999
+        };
+
+        const currentRank = statusRank[job.repair_status] || 0;
+        const targetStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
+        const targetRank = statusRank[targetStatus] || 0;
+
+        // Preserve higher status rank - NEVER revert status!
+        const repairNextStatus = targetRank >= currentRank ? targetStatus : job.repair_status;
         const assignmentNextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
 
         // Atomic lock setting delivery partner id
@@ -636,32 +649,57 @@ export const DeliveryDashboard: React.FC = () => {
           return;
         }
 
-        // Generate OTPs and HASH them using SubtleCrypto
-        const pickupOtpObj = otpEngine.generateOtp();
-        const deliveryOtpObj = otpEngine.generateOtp();
-        const hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
-        const hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
-
-        // Insert delivery assignment
-        const { error: insertErr } = await (supabase
+        // Check if delivery assignment or OTPs already exist
+        const { data: existingAssignment } = await (supabase
           .from('delivery_assignments') as any)
-          .insert({
-            repair_request_id: job.id,
-            delivery_partner_id: user.id,
-            pickup_otp: hashedPickupOtp,
-            delivery_otp: hashedDeliveryOtp,
-            status: assignmentNextStatus,
-            otp_attempts: 0,
-            otp_locked: false,
-            otp_logs: [{
-              event: 'generated',
-              timestamp: new Date().toISOString(),
-              pickup_expires_at: pickupOtpObj.expiresAt,
-              delivery_expires_at: deliveryOtpObj.expiresAt
-            }]
-          });
+          .select('pickup_otp, delivery_otp')
+          .eq('repair_request_id', job.id)
+          .maybeSingle();
 
-        if (insertErr) throw insertErr;
+        let hashedPickupOtp = existingAssignment?.pickup_otp;
+        let hashedDeliveryOtp = existingAssignment?.delivery_otp;
+        let pickupOtpCode = '******';
+
+        if (!hashedPickupOtp) {
+          const pickupOtpObj = otpEngine.generateOtp();
+          hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
+          pickupOtpCode = pickupOtpObj.code;
+        }
+
+        if (!hashedDeliveryOtp) {
+          const deliveryOtpObj = otpEngine.generateOtp();
+          hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
+        }
+
+        // Insert or update delivery assignment
+        if (existingAssignment) {
+          await (supabase
+            .from('delivery_assignments') as any)
+            .update({
+              delivery_partner_id: user.id,
+              status: assignmentNextStatus,
+              updated_at: new Date().toISOString()
+            })
+            .eq('repair_request_id', job.id);
+        } else {
+          const { error: insertErr } = await (supabase
+            .from('delivery_assignments') as any)
+            .insert({
+              repair_request_id: job.id,
+              delivery_partner_id: user.id,
+              pickup_otp: hashedPickupOtp,
+              delivery_otp: hashedDeliveryOtp,
+              status: assignmentNextStatus,
+              otp_attempts: 0,
+              otp_locked: false,
+              otp_logs: [{
+                event: 'generated',
+                timestamp: new Date().toISOString()
+              }]
+            });
+
+          if (insertErr) throw insertErr;
+        }
 
         await (supabase
           .from('delivery_partner_profiles') as any)
@@ -680,7 +718,7 @@ export const DeliveryDashboard: React.FC = () => {
         await (supabase.from('notifications') as any).insert({
           user_id: job.customer_id,
           title: 'Courier Claimed Order',
-          message: `Logistics courier ${profile.full_name} is arriving to handle device transfer. OTP code is: ${pickupOtpObj.code}`,
+          message: `Logistics courier ${profile.full_name} is arriving to handle device transfer. OTP code is: ${pickupOtpCode}`,
           notification_type: 'System',
           is_read: false
         });

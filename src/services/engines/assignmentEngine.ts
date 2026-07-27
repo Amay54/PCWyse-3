@@ -630,8 +630,21 @@ export const assignmentEngine = {
       const partnerName = partnerProfile?.full_name || 'Courier';
 
       // 4. Perform atomic update on repair_requests
-      const isReturnLeg = repair.repair_status === 'Ready for Delivery';
-      const repairNextStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
+      const isReturnLeg = ['Testing', 'Returning', 'Out For Delivery', 'Ready for Delivery', 'Completed', 'Delivered'].includes(repair.repair_status) ||
+        (repair.delivery_assignment && ['Picked', 'Delivered to Technician'].includes(repair.delivery_assignment?.status));
+
+      const statusRank: Record<string, number> = {
+        'Submitted': 10, 'Accepted': 20, 'Pickup Assigned': 30, 'Laptop Picked': 40,
+        'Diagnosis': 50, 'Repairing': 60, 'Testing': 70, 'Returning': 80,
+        'Out For Delivery': 80, 'Delivered': 90, 'Completed': 100, 'Cancelled': 999
+      };
+
+      const currentRank = statusRank[repair.repair_status] || 0;
+      const targetStatus = isReturnLeg ? 'Returning' : 'Pickup Assigned';
+      const targetRank = statusRank[targetStatus] || 0;
+
+      // Preserve existing higher status rank - NEVER revert status!
+      const repairNextStatus = targetRank >= currentRank ? targetStatus : repair.repair_status;
       const assignmentNextStatus = isReturnLeg ? 'CollectFromTechnician' : 'Assigned';
 
       const { data: updatedRepair, error: updateErr } = await (supabase
@@ -658,11 +671,31 @@ export const assignmentEngine = {
         .update({ current_status: 'Busy', updated_at: new Date().toISOString() })
         .eq('id', offer.delivery_partner_id);
 
-      // 5. Generate secure OTPs and hashes
-      const pickupOtpObj = otpEngine.generateOtp();
-      const deliveryOtpObj = otpEngine.generateOtp();
-      const hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
-      const hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
+      // 5. Generate secure OTPs and hashes ONLY IF NOT ALREADY GENERATED
+      const { data: existingAssignment } = await (supabase
+        .from('delivery_assignments') as any)
+        .select('pickup_otp, delivery_otp')
+        .eq('repair_request_id', repair.id)
+        .maybeSingle();
+
+      let hashedPickupOtp = existingAssignment?.pickup_otp;
+      let hashedDeliveryOtp = existingAssignment?.delivery_otp;
+      let pickupOtpCode = '******';
+      let pickupExpiresAt = new Date(Date.now() + 600000).toISOString();
+      let deliveryExpiresAt = new Date(Date.now() + 600000).toISOString();
+
+      if (!hashedPickupOtp) {
+        const pickupOtpObj = otpEngine.generateOtp();
+        hashedPickupOtp = await otpEngine.hashOtp(pickupOtpObj.code);
+        pickupOtpCode = pickupOtpObj.code;
+        pickupExpiresAt = pickupOtpObj.expiresAt;
+      }
+
+      if (!hashedDeliveryOtp) {
+        const deliveryOtpObj = otpEngine.generateOtp();
+        hashedDeliveryOtp = await otpEngine.hashOtp(deliveryOtpObj.code);
+        deliveryExpiresAt = deliveryOtpObj.expiresAt;
+      }
 
       // Estimate distance and cost
       const sourceLat = isReturnLeg ? (repair.technician?.latitude || 28.6139) : (repair.pickup_address?.latitude || 28.6139);
@@ -710,8 +743,8 @@ export const assignmentEngine = {
             {
               event: 'generated',
               timestamp: new Date().toISOString(),
-              pickup_expires_at: pickupOtpObj.expiresAt,
-              delivery_expires_at: deliveryOtpObj.expiresAt
+              pickup_expires_at: pickupExpiresAt,
+              delivery_expires_at: deliveryExpiresAt
             }
           ]
         })
@@ -782,13 +815,13 @@ export const assignmentEngine = {
           user_id: repair.customer_id,
           repair_id: repair.id,
           title: 'Delivery Partner Assigned',
-          message: `Your courier is ${partnerName}. Pickup Verification OTP code is: ${pickupOtpObj.code} (Expires in 10 minutes).`,
+          message: `Your courier is ${partnerName}. Pickup Verification OTP code is: ${pickupOtpCode} (Expires in 10 minutes).`,
           notification_type: 'System',
           priority: 'High',
           is_read: false,
           metadata: {
-            pickup_otp: pickupOtpObj.code,
-            pickup_expires_at: pickupOtpObj.expiresAt,
+            pickup_otp: pickupOtpCode,
+            pickup_expires_at: pickupExpiresAt,
             courier_name: partnerName
           }
         })
