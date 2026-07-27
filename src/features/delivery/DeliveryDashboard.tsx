@@ -108,12 +108,14 @@ export const DeliveryDashboard: React.FC = () => {
   }
 
   // 2. Fetch jobs list
-  async function fetchDeliveryAssignments() {
+  async function fetchDeliveryAssignments(isBackground = false) {
     if (!user) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (!isBackground) {
+      setLoading(true);
+    }
     try {
       const { data, error } = await (supabase
         .from('delivery_assignments') as any)
@@ -175,19 +177,21 @@ export const DeliveryDashboard: React.FC = () => {
 
       setAvailableJobs(activeOffers);
 
-      // Default active selected job
-      if (active.length > 0) {
-        setSelectedJob(active[0]);
-        const lat = active[0].repair?.pickup_address?.latitude || 28.6139;
-        const lng = active[0].repair?.pickup_address?.longitude || 77.2090;
-        setCourierLocation({ lat, lng });
-      } else if (completed.length > 0) {
-        setSelectedJob(completed[0]);
+      // Default active selected job (do not overwrite if already selected)
+      if (!selectedJobRef.current) {
+        if (active.length > 0) {
+          setSelectedJob(active[0]);
+          const lat = active[0].repair?.pickup_address?.latitude || 28.6139;
+          const lng = active[0].repair?.pickup_address?.longitude || 77.2090;
+          setCourierLocation({ lat, lng });
+        } else if (completed.length > 0) {
+          setSelectedJob(completed[0]);
+        }
       }
     } catch {
-      toast.error('Failed to load delivery assignments.');
+      if (!isBackground) toast.error('Failed to load delivery assignments.');
     } finally {
-      setLoading(false);
+      if (!isBackground) setLoading(false);
     }
   }
 
@@ -357,7 +361,7 @@ export const DeliveryDashboard: React.FC = () => {
 
   // Effect hooks for sync loops and cleanup
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (!user?.id) return;
     checkProfileAndKyc();
     fetchDeliveryAssignments();
     window.addEventListener('online', syncOfflineCoordinates);
@@ -368,9 +372,9 @@ export const DeliveryDashboard: React.FC = () => {
       clearInterval(offlineSyncInterval);
       stopLiveTracking();
     };
-  }, [user]);
+  }, [user?.id]);
 
-  // Real-time dispatch offer countdown tick & escalation watcher
+  // Real-time dispatch offer countdown tick (pure local UI timer, no DB queries)
   useEffect(() => {
     const timer = setInterval(() => {
       setAvailableJobs((prev) => {
@@ -381,7 +385,6 @@ export const DeliveryDashboard: React.FC = () => {
           })
           .filter((job) => job.secondsLeft > 0);
       });
-      assignmentEngine.checkAndEscalateOffers();
     }, 1000);
 
     return () => clearInterval(timer);
@@ -390,14 +393,13 @@ export const DeliveryDashboard: React.FC = () => {
   // Stop tracking on complete or unmount
   useEffect(() => {
     if (selectedJob && ['Completed', 'Cancelled', 'Rejected'].includes(selectedJob.status)) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
       stopLiveTracking();
     }
   }, [selectedJob?.status]);
 
-  // Realtime Supabase change hooks
+  // Realtime Supabase change hooks (stable user.id dependency, targeted filters only)
   useEffect(() => {
-    if (!user) return;
+    if (!user?.id) return;
 
     const deliveryChan = supabase
       .channel(`delivery-dashboard-channel-${user.id}`)
@@ -405,15 +407,12 @@ export const DeliveryDashboard: React.FC = () => {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'delivery_assignments', filter: `delivery_partner_id=eq.${user.id}` },
         () => {
-          fetchDeliveryAssignments();
+          fetchDeliveryAssignments(true);
           checkProfileAndKyc();
         }
       )
       .subscribe();
 
-    // New: listen for incoming dispatch offers targeted at this courier.
-    // Without this channel, the courier had to manually refresh within the
-    // 60s (now 5min) window to see a new offer — it never appeared automatically.
     const offersChan = supabase
       .channel(`delivery-offers-channel-${user.id}`)
       .on(
@@ -425,7 +424,7 @@ export const DeliveryDashboard: React.FC = () => {
           filter: `delivery_partner_id=eq.${user.id}`
         },
         () => {
-          fetchDeliveryAssignments();
+          fetchDeliveryAssignments(true);
         }
       )
       .on(
@@ -437,33 +436,7 @@ export const DeliveryDashboard: React.FC = () => {
           filter: `delivery_partner_id=eq.${user.id}`
         },
         () => {
-          fetchDeliveryAssignments();
-        }
-      )
-      .subscribe();
-
-    const repairChan = supabase
-      .channel('delivery-repair-requests-channel')
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'repair_requests' },
-        (payload: any) => {
-          fetchDeliveryAssignments();
-          if (payload.new && selectedJobRef.current && payload.new.id === selectedJobRef.current.repair_request_id) {
-            if (payload.new.repair_status === 'Cancelled') {
-              setCustomerCancelledJob(payload.new);
-              stopLiveTracking();
-              if (profile) {
-                (supabase
-                  .from('delivery_partner_profiles') as any)
-                  .update({ current_status: 'Available', updated_at: new Date().toISOString() })
-                  .eq('id', profile.id)
-                  .then(({ error }: any) => {
-                    if (error) console.error('Failed to reset courier status:', error);
-                  });
-              }
-            }
-          }
+          fetchDeliveryAssignments(true);
         }
       )
       .subscribe();
@@ -471,9 +444,8 @@ export const DeliveryDashboard: React.FC = () => {
     return () => {
       supabase.removeChannel(deliveryChan);
       supabase.removeChannel(offersChan);
-      supabase.removeChannel(repairChan);
     };
-  }, [user]);
+  }, [user?.id]);
 
 
   const triggerCancellationClick = () => {

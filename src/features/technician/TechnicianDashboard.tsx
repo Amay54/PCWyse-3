@@ -28,6 +28,193 @@ import { cn } from '@/lib/utils';
 import { TechnicianProfile } from './TechnicianProfile';
 import { getCurrentLifecycleState } from '@/services/lifecycle/lifecycleHelper';
 
+interface CustomerImagesGalleryProps {
+  imageUrl?: string | null;
+  videoUrl?: string | null;
+}
+
+const CustomerImagesGallery: React.FC<CustomerImagesGalleryProps> = ({ imageUrl, videoUrl }) => {
+  const [imageUrls, setImageUrls] = useState<{ original: string; resolvedUrl: string; error?: string }[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [previewImage, setPreviewImage] = useState<string | null>(null);
+  const [zoomLevel, setZoomLevel] = useState(1);
+  const [rotation, setRotation] = useState(0);
+
+  useEffect(() => {
+    if (!imageUrl) {
+      setImageUrls([]);
+      return;
+    }
+
+    const resolveImages = async () => {
+      setLoading(true);
+      try {
+        let rawPaths: string[] = [];
+        if (typeof imageUrl === 'string' && imageUrl.startsWith('[') && imageUrl.endsWith(']')) {
+          try {
+            rawPaths = JSON.parse(imageUrl);
+          } catch {
+            rawPaths = [imageUrl];
+          }
+        } else if (typeof imageUrl === 'string' && imageUrl.includes(',')) {
+          rawPaths = imageUrl.split(',').map(s => s.trim());
+        } else if (imageUrl) {
+          rawPaths = [imageUrl];
+        }
+
+        const resolvedList = await Promise.all(
+          rawPaths.map(async (path) => {
+            if (!path) return null;
+            if (path.startsWith('http://') || path.startsWith('https://') || path.startsWith('data:')) {
+              return { original: path, resolvedUrl: path };
+            }
+
+            try {
+              const cleanPath = path.replace(/^repair-images\//, '');
+              const { data: publicData } = supabase.storage.from('repair-images').getPublicUrl(cleanPath);
+
+              if (publicData && publicData.publicUrl) {
+                return { original: path, resolvedUrl: publicData.publicUrl };
+              }
+
+              const { data: signedData, error: signedErr } = await supabase.storage
+                .from('repair-images')
+                .createSignedUrl(cleanPath, 3600);
+
+              if (signedErr) {
+                return { original: path, resolvedUrl: '', error: `Storage Error: ${signedErr.message}` };
+              }
+
+              return { original: path, resolvedUrl: signedData.signedUrl };
+            } catch (err: any) {
+              return { original: path, resolvedUrl: '', error: `Failed to resolve image path: ${err.message}` };
+            }
+          })
+        );
+
+        setImageUrls(resolvedList.filter(Boolean) as any);
+      } catch (err: any) {
+        console.error('Image resolution error:', err);
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    resolveImages();
+  }, [imageUrl]);
+
+  if (!imageUrl && !videoUrl) {
+    return (
+      <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 text-xs">
+        <p className="text-[10px] font-bold uppercase text-slate-400">Customer Attachments</p>
+        <p className="text-slate-400 italic mt-1">No images or video uploaded by customer during booking.</p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-200/80 space-y-3 text-xs">
+      <div className="flex justify-between items-center">
+        <p className="text-[10px] font-bold uppercase text-slate-500 tracking-wider">
+          📸 Customer Uploaded Photos & Attachments ({imageUrls.length})
+        </p>
+        {loading && <span className="text-[10px] text-indigo-600 font-bold animate-pulse">Resolving image URLs...</span>}
+      </div>
+
+      {/* Image Thumbnails Grid */}
+      {imageUrls.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+          {imageUrls.map((img, idx) => (
+            <div key={idx} className="relative group">
+              {img.error ? (
+                <div className="h-24 bg-rose-50 border border-rose-200 rounded-lg p-2 flex flex-col justify-center items-center text-center">
+                  <span className="text-rose-500 font-bold text-[10px]">⚠️ Storage Error</span>
+                  <p className="text-[8px] text-rose-600 mt-1 line-clamp-2">{img.error}</p>
+                </div>
+              ) : (
+                <div
+                  onClick={() => {
+                    setPreviewImage(img.resolvedUrl);
+                    setZoomLevel(1);
+                    setRotation(0);
+                  }}
+                  className="h-24 bg-slate-200 rounded-lg overflow-hidden border border-slate-300 shadow-sm cursor-pointer relative group hover:ring-2 hover:ring-indigo-500 transition-all"
+                >
+                  <img
+                    src={img.resolvedUrl}
+                    alt={`Customer Image ${idx + 1}`}
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                    onError={(e: any) => {
+                      e.target.style.display = 'none';
+                      if (e.target.nextSibling) e.target.nextSibling.style.display = 'flex';
+                    }}
+                  />
+                  <div className="hidden absolute inset-0 bg-rose-50 flex flex-col items-center justify-center p-2 text-center text-[10px] text-rose-600 font-bold">
+                    <span>⚠️ Image Load Failed</span>
+                    <span className="text-[8px] text-slate-400 font-mono mt-0.5">{img.original}</span>
+                  </div>
+                  <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs">
+                    🔍 Zoom / View
+                  </div>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Video Attachment Player */}
+      {videoUrl && (
+        <div className="mt-2 space-y-1">
+          <p className="text-[10px] font-bold uppercase text-slate-500">🎥 Customer Video Recording</p>
+          <video controls src={videoUrl} className="w-full max-h-48 rounded-lg border border-slate-300 bg-black" />
+        </div>
+      )}
+
+      {/* Full-Screen Zoom & Preview Modal */}
+      {previewImage && (
+        <Dialog
+          isOpen={!!previewImage}
+          onClose={() => setPreviewImage(null)}
+          title="Customer Uploaded Photo Preview"
+        >
+          <div className="space-y-4">
+            <div className="flex items-center justify-between bg-slate-100 p-2 rounded-lg text-xs font-bold text-slate-700">
+              <div className="flex gap-2">
+                <Button size="sm" variant="outline" onClick={() => setZoomLevel(prev => Math.min(prev + 0.5, 3))}>
+                  🔍 Zoom In ({Math.round(zoomLevel * 100)}%)
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setZoomLevel(prev => Math.max(prev - 0.5, 0.5))}>
+                  🔍 Zoom Out
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => setRotation(prev => (prev + 90) % 360)}>
+                  🔄 Rotate
+                </Button>
+                <Button size="sm" variant="outline" onClick={() => { setZoomLevel(1); setRotation(0); }}>
+                  Reset
+                </Button>
+              </div>
+              <span className="text-slate-400 text-[10px]">Click image background or Close to exit</span>
+            </div>
+
+            <div className="w-full h-[60vh] bg-slate-900 rounded-xl flex items-center justify-center overflow-auto p-4 border border-slate-800 shadow-inner">
+              <img
+                src={previewImage}
+                alt="Preview"
+                style={{
+                  transform: `scale(${zoomLevel}) rotate(${rotation}deg)`,
+                  transition: 'transform 0.2s ease-out'
+                }}
+                className="max-w-full max-h-full object-contain shadow-2xl rounded"
+              />
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+};
+
 export const TechnicianDashboard: React.FC = () => {
   const { user, profile } = useAuth();
   const location = useLocation();
@@ -1275,22 +1462,33 @@ export const TechnicianDashboard: React.FC = () => {
                 <div className="space-y-2 border-r pr-4">
                   <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Customer Details</h4>
                   <p className="font-semibold text-slate-600"><strong>Name:</strong> {activeSelected.customer?.full_name || 'PCWyse Customer'}</p>
-                  <p className="font-semibold text-slate-600"><strong>Phone:</strong> {activeSelected.customer?.phone_number || ''}</p>
-                  <p className="font-semibold text-slate-600"><strong>Email:</strong> {activeSelected.customer?.email || ''}</p>
+                  <p className="font-semibold text-slate-600"><strong>Phone:</strong> {activeSelected.customer?.phone_number || 'N/A'}</p>
+                  <p className="font-semibold text-slate-600"><strong>Email:</strong> {activeSelected.customer?.email || 'N/A'}</p>
                   <p className="font-semibold text-slate-600 leading-relaxed">
-                    <strong>Pickup Address:</strong> {activeSelected.pickup_address?.address_line || 'Address line'}, {activeSelected.pickup_address?.area || ''}, {activeSelected.pickup_address?.city || ''}
+                    <strong>Pickup Address:</strong> {activeSelected.pickup_address?.address_line || 'Address line'}, {activeSelected.pickup_address?.landmark ? `(Landmark: ${activeSelected.pickup_address.landmark}), ` : ''}{activeSelected.pickup_address?.area || ''}, {activeSelected.pickup_address?.city || ''}
                   </p>
                 </div>
 
-                {/* Device & Status Details */}
+                {/* Device & Service Parameter Details */}
                 <div className="space-y-2 pl-2">
                   <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Service Parameter</h4>
-                  <p className="font-semibold text-slate-600"><strong>Priority Category:</strong> <Badge variant="primary">{activeSelected.priority_type}</Badge></p>
-                  <p className="font-semibold text-slate-600"><strong>Appointment Date:</strong> {activeSelected.preferred_date}</p>
-                  <p className="font-semibold text-slate-600"><strong>Time Window:</strong> {activeSelected.preferred_time}</p>
+                  <p className="font-semibold text-slate-600"><strong>Device Model:</strong> {activeSelected.brand} {activeSelected.model} {activeSelected.serial_number ? `(S/N: ${activeSelected.serial_number})` : ''}</p>
+                  <p className="font-semibold text-slate-600"><strong>Service Category:</strong> {activeSelected.problem_category || 'General Repair'}</p>
+                  <p className="font-semibold text-slate-600"><strong>Priority Level:</strong> <Badge variant="primary">{activeSelected.priority_type || 'Normal'}</Badge></p>
+                  <p className="font-semibold text-slate-600"><strong>Appointment Date:</strong> {activeSelected.preferred_date || 'N/A'}</p>
+                  <p className="font-semibold text-slate-600"><strong>Time Window:</strong> {activeSelected.preferred_time || 'N/A'}</p>
                   <p className="font-semibold text-slate-600"><strong>Estimated Bill:</strong> <span className="font-extrabold text-success">₹{activeSelected.estimated_price}</span></p>
                 </div>
               </div>
+
+              {/* Full Problem Description */}
+              <div className="bg-indigo-50/60 p-4 rounded-xl border border-indigo-100 space-y-1.5 text-xs shadow-sm">
+                <p className="text-[10px] font-extrabold uppercase tracking-wider text-indigo-700">📝 Customer Problem Description</p>
+                <p className="text-slate-800 font-semibold leading-relaxed whitespace-pre-wrap">{activeSelected.problem_description || 'No description provided by customer.'}</p>
+              </div>
+
+              {/* Customer Uploaded Photos & Video Attachments Gallery */}
+              <CustomerImagesGallery imageUrl={activeSelected.image_url} videoUrl={activeSelected.video_url} />
 
               {/* Map of customer location */}
               {customerLoc && (
