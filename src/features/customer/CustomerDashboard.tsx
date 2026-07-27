@@ -28,7 +28,7 @@ import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { getCurrentLifecycleState } from '@/services/lifecycle/lifecycleHelper';
 
 export const CustomerDashboard: React.FC = () => {
-  const { user, profile } = useAuth();
+  const { user, profile, refreshProfile } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -683,6 +683,9 @@ export const CustomerDashboard: React.FC = () => {
         .eq('id', user.id);
 
       if (error) throw error;
+
+      // Force refresh AuthContext profile state so React memory immediately receives fresh profile data
+      await refreshProfile();
 
       // Check if default address exists
       const { data: existingAddr, error: addrError } = await (supabase

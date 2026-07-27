@@ -64,8 +64,13 @@ const parseLandmarkText = (landmarkStr: string): string => {
 };
 
 export const RepairBookingWizard: React.FC = () => {
-  const { user, profile } = useAuth();
+  const { user, profile, refreshProfile } = useAuth();
   const navigate = useNavigate();
+
+  // Always fetch fresh profile on mount to prevent stale phone_number banner issue
+  useEffect(() => {
+    refreshProfile();
+  }, []);
 
   // Draft Recovery states
   const [showRestoreModal, setShowRestoreModal] = useState(false);
