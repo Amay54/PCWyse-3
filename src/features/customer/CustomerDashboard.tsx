@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, Link, useLocation } from 'react-router-dom';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
@@ -249,19 +249,33 @@ export const CustomerDashboard: React.FC = () => {
   
   // State variables
   const [activeTab, setActiveTab] = useState('active-repairs');
+  const phoneInputRef = useRef<HTMLInputElement>(null);
 
-  // Synchronize activeTab state with URL path
+  // Synchronize activeTab state with URL path & auto-focus phone input when requested
   useEffect(() => {
+    const isProfileRoute = 
+      location.pathname === '/customer/profile' ||
+      location.pathname === '/customer/dashboard/profile' ||
+      location.pathname === '/customer/dashboard/addresses' ||
+      location.search.includes('tab=profile') ||
+      location.search.includes('from=booking');
+
     if (location.pathname === '/customer/dashboard/consultations') {
       setActiveTab('consultations');
-    } else if (location.pathname === '/customer/dashboard/addresses') {
+    } else if (isProfileRoute) {
       setActiveTab('settings');
+      setTimeout(() => {
+        if (phoneInputRef.current) {
+          phoneInputRef.current.focus();
+          phoneInputRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }, 150);
     } else if (location.pathname === '/customer/dashboard/history') {
       setActiveTab('history');
     } else {
       setActiveTab('active-repairs');
     }
-  }, [location.pathname]);
+  }, [location.pathname, location.search]);
   const [repairs, setRepairs] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [consultations, setConsultations] = useState<any[]>([]);
@@ -648,9 +662,22 @@ export const CustomerDashboard: React.FC = () => {
     setIsSavingProfile(true);
     try {
       if (!user) return;
+
+      // Indian mobile phone number validation
+      const indianMobileRegex = /^[6-9]\d{9}$/;
+      const normalizedPhone = phoneNum.replace(/[\s\-+]/g, '').replace(/^91/, '');
+      if (!normalizedPhone || !indianMobileRegex.test(normalizedPhone)) {
+        toast.error('A valid 10-digit Indian mobile number starting with 6, 7, 8, or 9 is required.');
+        setIsSavingProfile(false);
+        if (phoneInputRef.current) {
+          phoneInputRef.current.focus();
+        }
+        return;
+      }
+
       const { error } = await (supabase.from('profiles') as any)
         .update({
-          phone_number: phoneNum,
+          phone_number: normalizedPhone,
           updated_at: new Date().toISOString(),
         })
         .eq('id', user.id);
@@ -697,7 +724,20 @@ export const CustomerDashboard: React.FC = () => {
         role: 'customer',
       });
 
-      toast.success('Profile and address details saved.');
+      toast.success('Profile and address details saved successfully.');
+
+      // Automatically return to booking wizard if user navigated from booking
+      if (
+        location.pathname === '/customer/profile' ||
+        location.pathname === '/customer/dashboard/profile' ||
+        location.search.includes('from=booking') ||
+        location.search.includes('fromBooking=true')
+      ) {
+        toast.info('Redirecting back to Repair Booking Wizard...');
+        setTimeout(() => {
+          navigate('/customer/book');
+        }, 800);
+      }
     } catch (err: any) {
       toast.error(err.message || 'Failed to update settings.');
     } finally {
@@ -1268,12 +1308,17 @@ export const CustomerDashboard: React.FC = () => {
                     <Input value={profile?.full_name || ''} disabled className="bg-slate-100 cursor-not-allowed" />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700">Phone Contact</label>
+                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      Phone Contact <span className="text-rose-500 font-extrabold">*</span>
+                    </label>
                     <Input
-                      placeholder="Enter phone number"
+                      ref={phoneInputRef}
+                      placeholder="Enter 10-digit Indian mobile number (e.g. 9876543210)"
                       value={phoneNum}
                       onChange={(e) => setPhoneNum(e.target.value)}
+                      className="focus:ring-2 focus:ring-amber-500 border-amber-300 font-semibold"
                     />
+                    <p className="text-[10px] text-slate-400 font-medium">Must be a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.</p>
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-slate-700">Delivery Address</label>

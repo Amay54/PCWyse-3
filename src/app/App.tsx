@@ -415,6 +415,30 @@ export default function App() {
                 }
               />
               <Route
+                path="/customer/profile"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['customer']}>
+                      <RoleErrorBoundary>
+                        <CustomerDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
+                path="/customer/dashboard/profile"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['customer']}>
+                      <RoleErrorBoundary>
+                        <CustomerDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
                 path="/customer/book"
                 element={
                   <AuthGuard>

@@ -867,12 +867,12 @@ export const RepairBookingWizard: React.FC = () => {
               </p>
             </div>
           </div>
-          <a
-            href="/customer/profile"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-sm transition shadow"
+          <Button
+            onClick={() => navigate('/customer/profile?from=booking')}
+            className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-sm transition shadow cursor-pointer"
           >
             ✏️ Update Profile Phone Number
-          </a>
+          </Button>
         </div>
       )}
       {/* Wizard Progress Stepper */}
