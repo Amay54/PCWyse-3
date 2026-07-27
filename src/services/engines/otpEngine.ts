@@ -34,10 +34,26 @@ export const otpEngine = {
   },
 
   /**
-   * Generates a random 6-digit numeric OTP code.
+   * Generates a cryptographically secure 6-digit numeric OTP code using crypto.getRandomValues().
    */
   generateOtp(): { code: string; expiresAt: string } {
-    const rawCode = Math.floor(100000 + Math.random() * 900000).toString();
+    let num: number;
+    const cryptoObj = (typeof window !== 'undefined' && window.crypto) ||
+                      (typeof globalThis !== 'undefined' && globalThis.crypto) ||
+                      (typeof self !== 'undefined' && self.crypto);
+
+    if (cryptoObj && cryptoObj.getRandomValues) {
+      const array = new Uint32Array(1);
+      cryptoObj.getRandomValues(array);
+      num = 100000 + (array[0] % 900000);
+    } else {
+      // Browser / Web worker crypto fallback
+      const array = new Uint32Array(1);
+      crypto.getRandomValues(array);
+      num = 100000 + (array[0] % 900000);
+    }
+
+    const rawCode = num.toString().padStart(6, '0');
     const expiresAt = new Date(Date.now() + this.EXPIRY_MINUTES * 60000).toISOString();
     return { code: rawCode, expiresAt };
   },
