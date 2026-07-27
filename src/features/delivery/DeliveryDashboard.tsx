@@ -633,12 +633,13 @@ export const DeliveryDashboard: React.FC = () => {
         await (supabase.from('notifications') as any).insert({
           user_id: job.repair.customer_id,
           repair_id: job.repair_request_id,
-          title: 'Delivery Verification OTP Code',
-          message: `Your Delivery Verification OTP is: ${otpObj.code}. Provide this 6-digit code to courier ${profile?.full_name || 'Partner'} upon device handback to confirm successful return. Valid for 10 minutes. [Repair ID: ${job.repair_request_id.slice(0, 8)}]`,
+          title: 'Return Delivery OTP',
+          message: `Your Return Delivery OTP is: ${otpObj.code}. Provide this 6-digit code to courier ${profile?.full_name || 'Partner'} upon device handback to confirm successful return. Valid for 10 minutes. [Repair ID: ${job.repair_request_id.slice(0, 8)}]`,
           metadata: {
             delivery_otp: otpObj.code,
             delivery_expires_at: otpObj.expiresAt,
-            repair_id: job.repair_request_id
+            repair_id: job.repair_request_id,
+            customer_id: job.repair.customer_id
           },
           notification_type: 'System',
           priority: 'High',

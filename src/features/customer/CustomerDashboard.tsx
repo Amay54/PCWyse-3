@@ -323,7 +323,13 @@ export const CustomerDashboard: React.FC = () => {
     const matchingNotif = customerNotifications.find((n: any) =>
       n.user_id === profile.id &&
       (n.repair_id === repair.id || (n.message && n.message.includes(repair.id.slice(0, 8)))) &&
-      (n.message?.includes('Delivery Verification OTP') || n.metadata?.delivery_otp)
+      (
+        n.title?.includes('Return Delivery OTP') ||
+        n.title?.includes('Delivery Verification') ||
+        n.message?.includes('Delivery Verification OTP') ||
+        n.message?.includes('Return Delivery OTP') ||
+        n.metadata?.delivery_otp
+      )
     );
 
     if (matchingNotif?.metadata?.delivery_otp) {
@@ -819,7 +825,13 @@ export const CustomerDashboard: React.FC = () => {
           table: 'notifications',
           filter: `user_id=eq.${profile.id}`,
         },
-        () => {
+        (payload: any) => {
+          if (payload.new) {
+            setCustomerNotifications((prev: any[]) => [payload.new, ...prev]);
+            if (payload.new.title?.includes('OTP')) {
+              toast.info(`📦 ${payload.new.title}: Code ${payload.new.metadata?.delivery_otp || 'Received'}`);
+            }
+          }
           fetchCustomerData();
         }
       )
