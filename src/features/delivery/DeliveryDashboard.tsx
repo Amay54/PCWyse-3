@@ -617,14 +617,43 @@ export const DeliveryDashboard: React.FC = () => {
         changed_by: user!.id
       });
 
-      // 4. Send Notifications
-      await (supabase.from('notifications') as any).insert({
-        user_id: job.repair.customer_id,
-        title: `Logistics Update: ${nextState}`,
-        message: remarks,
-        notification_type: 'System',
-        is_read: false
-      });
+      // 4. Send Notifications & Delivery OTP Generation on Return Delivery Leg
+      if (nextState === 'TravellingToCustomerForDelivery' || nextState === 'ReachedCustomerForDelivery') {
+        const otpObj = otpEngine.generateOtp();
+        const hashedDelOtp = await otpEngine.hashOtp(otpObj.code);
+
+        await (supabase.from('delivery_assignments') as any)
+          .update({
+            delivery_otp: hashedDelOtp,
+            delivery_otp_expires_at: otpObj.expiresAt,
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', job.id);
+
+        await (supabase.from('notifications') as any).insert({
+          user_id: job.repair.customer_id,
+          repair_id: job.repair_request_id,
+          title: 'Delivery Verification OTP Code',
+          message: `Your Delivery Verification OTP is: ${otpObj.code}. Provide this 6-digit code to courier ${profile?.full_name || 'Partner'} upon device handback to confirm successful return. Valid for 10 minutes. [Repair ID: ${job.repair_request_id.slice(0, 8)}]`,
+          metadata: {
+            delivery_otp: otpObj.code,
+            delivery_expires_at: otpObj.expiresAt,
+            repair_id: job.repair_request_id
+          },
+          notification_type: 'System',
+          priority: 'High',
+          is_read: false
+        });
+      } else {
+        await (supabase.from('notifications') as any).insert({
+          user_id: job.repair.customer_id,
+          repair_id: job.repair_request_id,
+          title: `Logistics Update: ${nextState}`,
+          message: remarks,
+          notification_type: 'System',
+          is_read: false
+        });
+      }
 
       toast.success(`Logistics status moved to: ${nextState}`);
       fetchDeliveryAssignments();

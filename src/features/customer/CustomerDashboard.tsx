@@ -1057,8 +1057,14 @@ export const CustomerDashboard: React.FC = () => {
                           {/* Prominent Pickup Verification OTP Card */}
                           {(() => {
                             const otpCode = getPickupOtpForRepair(repair);
-                            const isPickupActive = ['Accepted', 'Pickup Assigned', 'PickupAssigned', 'TravellingToCustomer', 'ReachedCustomer'].includes(repair.repair_status) ||
-                              (repair.delivery_assignment && !['Completed', 'Delivered'].includes(repair.delivery_assignment.status));
+                            const assignmentStatus = repair.delivery_assignment?.status || (Array.isArray(repair.delivery_assignment) ? repair.delivery_assignment[0]?.status : null);
+                            const isReturnLeg = ['Returning', 'Out For Delivery', 'Delivered'].includes(repair.repair_status) ||
+                              ['CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified'].includes(assignmentStatus);
+
+                            const isPickupActive = !isReturnLeg && (
+                              ['Accepted', 'Pickup Assigned', 'PickupAssigned', 'TravellingToCustomer', 'ReachedCustomer'].includes(repair.repair_status) ||
+                              ['Assigned', 'TravellingToCustomer', 'ReachedCustomer'].includes(assignmentStatus)
+                            );
 
                             if (otpCode && isPickupActive) {
                               return (
@@ -1099,7 +1105,9 @@ export const CustomerDashboard: React.FC = () => {
                           {/* Prominent Return Delivery Verification OTP Card */}
                           {(() => {
                             const delOtpCode = getDeliveryOtpForRepair(repair);
-                            const isDeliveryActive = ['Returning', 'Out For Delivery', 'Delivered'].includes(repair.repair_status);
+                            const assignmentStatus = repair.delivery_assignment?.status || (Array.isArray(repair.delivery_assignment) ? repair.delivery_assignment[0]?.status : null);
+                            const isDeliveryActive = ['Returning', 'Out For Delivery', 'Delivered'].includes(repair.repair_status) ||
+                              ['CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified'].includes(assignmentStatus);
 
                             if (delOtpCode && isDeliveryActive) {
                               return (
