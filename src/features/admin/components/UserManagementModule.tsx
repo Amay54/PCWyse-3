@@ -101,20 +101,28 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
 
   const handleExecuteUnsuspend = async (user: any) => {
     try {
-      const { error } = await (supabase.from('profiles') as any)
+      const { data: updatedProfiles, error: profileErr } = await (supabase.from('profiles') as any)
         .update({ account_status: 'Active', updated_at: new Date().toISOString() })
-        .eq('id', user.id);
+        .eq('id', user.id)
+        .select();
 
-      if (error) throw error;
+      if (profileErr) throw profileErr;
+      if (!updatedProfiles || updatedProfiles.length === 0) {
+        throw new Error('Update blocked by RLS or no rows matched.');
+      }
 
       if (user.role === 'technician') {
-        await (supabase.from('technician_profiles') as any)
+        const { error: techErr } = await (supabase.from('technician_profiles') as any)
           .update({ availability_status: 'Available', updated_at: new Date().toISOString() })
-          .eq('profile_id', user.id);
+          .eq('profile_id', user.id)
+          .select();
+        if (techErr) console.error('Failed to update technician_profiles availability:', techErr);
       } else if (user.role === 'delivery_partner') {
-        await (supabase.from('delivery_partner_profiles') as any)
+        const { error: dpErr } = await (supabase.from('delivery_partner_profiles') as any)
           .update({ availability: 'Available', updated_at: new Date().toISOString() })
-          .eq('id', user.id);
+          .eq('id', user.id)
+          .select();
+        if (dpErr) console.error('Failed to update delivery_partner_profiles availability:', dpErr);
       }
 
       await auditEngine.logAdminAction('User Activated', user.id, {
@@ -147,31 +155,39 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
 
     setIsSubmittingSuspend(true);
     try {
-      // 1. Update profiles table
-      const { error: profileErr } = await (supabase.from('profiles') as any)
+      // 1. Update profiles table with .select() and strict row validation
+      const { data: updatedProfiles, error: profileErr } = await (supabase.from('profiles') as any)
         .update({
           account_status: 'Suspended',
           updated_at: new Date().toISOString()
         })
-        .eq('id', targetSuspendUser.id);
+        .eq('id', targetSuspendUser.id)
+        .select();
 
       if (profileErr) throw profileErr;
+      if (!updatedProfiles || updatedProfiles.length === 0) {
+        throw new Error('Update blocked by RLS or no rows matched.');
+      }
 
-      // 2. Update role-specific profile status
+      // 2. Update role-specific profile status with .select()
       if (targetSuspendUser.role === 'technician') {
-        await (supabase.from('technician_profiles') as any)
+        const { error: techErr } = await (supabase.from('technician_profiles') as any)
           .update({
             availability_status: 'Offline',
             updated_at: new Date().toISOString()
           })
-          .eq('profile_id', targetSuspendUser.id);
+          .eq('profile_id', targetSuspendUser.id)
+          .select();
+        if (techErr) console.error('Failed to update technician_profiles availability:', techErr);
       } else if (targetSuspendUser.role === 'delivery_partner') {
-        await (supabase.from('delivery_partner_profiles') as any)
+        const { error: dpErr } = await (supabase.from('delivery_partner_profiles') as any)
           .update({
             availability: 'Offline',
             updated_at: new Date().toISOString()
           })
-          .eq('id', targetSuspendUser.id);
+          .eq('id', targetSuspendUser.id)
+          .select();
+        if (dpErr) console.error('Failed to update delivery_partner_profiles availability:', dpErr);
       }
 
       // 3. Log Audit Action
