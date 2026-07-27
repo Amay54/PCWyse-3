@@ -15,7 +15,7 @@ interface AuthContextType {
   isVerified: boolean;
   accountStatus: Profile['account_status'] | null;
   isProfileComplete: boolean;
-  refreshProfile: () => Promise<void>;
+  refreshProfile: (silent?: boolean) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -26,8 +26,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
 
-  const fetchAndSetProfile = async (userId: string, currentUser?: User | null) => {
-    setLoading(true);
+  const fetchAndSetProfile = async (userId: string, currentUser?: User | null, showLoading = true) => {
+    if (showLoading) {
+      setLoading(true);
+    }
     try {
       let userProfile = await authService.getProfile(userId);
       if (userProfile && currentUser) {
@@ -38,7 +40,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           setUser(null);
           setSession(null);
           await supabase.auth.signOut();
-          setLoading(false);
+          if (showLoading) setLoading(false);
           return;
         }
 
@@ -67,13 +69,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       console.error("Error fetching user profile:", err);
       setProfile(null);
     } finally {
-      setLoading(false);
+      if (showLoading) {
+        setLoading(false);
+      }
     }
   };
 
-  const refreshProfile = async () => {
+  const refreshProfile = async (silent = true) => {
     if (user) {
-      await fetchAndSetProfile(user.id, user);
+      await fetchAndSetProfile(user.id, user, !silent);
     }
   };
 

@@ -67,9 +67,9 @@ export const RepairBookingWizard: React.FC = () => {
   const { user, profile, refreshProfile } = useAuth();
   const navigate = useNavigate();
 
-  // Always fetch fresh profile on mount to prevent stale phone_number banner issue
+  // Always fetch fresh profile on mount to prevent stale phone_number banner issue (silent mode)
   useEffect(() => {
-    refreshProfile();
+    refreshProfile(true);
   }, []);
 
   // Draft Recovery states
