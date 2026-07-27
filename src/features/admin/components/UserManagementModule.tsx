@@ -10,6 +10,8 @@ import { auditEngine } from '@/utils/auditEngine';
 import { supabase } from '@/lib/supabase';
 import { toast } from '@/components/ui/Toast';
 
+const cn = (...classes: (string | boolean | undefined | null)[]) => classes.filter(Boolean).join(' ');
+
 interface UserManagementModuleProps {
   users: any[];
   technicianProfiles: any[];
@@ -533,63 +535,99 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
       {/* User Profile Detail Modal */}
       {showProfileModal && selectedUser && (() => {
         const details = getUserProfileDetails(selectedUser);
+        const isSuspended = (selectedUser.account_status || '').toLowerCase() === 'suspended';
         return (
           <Dialog
             isOpen={showProfileModal}
             onClose={() => setShowProfileModal(false)}
             title={`User Profile: ${selectedUser.full_name || selectedUser.email}`}
           >
-            <div className="space-y-4 max-h-[75vh] overflow-y-auto pr-1 text-xs">
-              {/* Personal Information */}
-              <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-lg border border-slate-200 dark:border-slate-700 space-y-2">
-                <h4 className="font-extrabold text-slate-800 dark:text-slate-100 border-b pb-1 text-xs">👤 Personal Information</h4>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="text-slate-400 font-bold">Full Name:</span>
-                    <p className="font-bold text-slate-800 dark:text-slate-200">{selectedUser.full_name || 'N/A'}</p>
+            <div className="space-y-5 max-h-[75vh] overflow-y-auto pr-1 text-xs">
+              {/* Personal Information Card */}
+              <div className="bg-slate-50 dark:bg-slate-900/90 p-4 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-3 shadow-sm">
+                <div className="flex justify-between items-center border-b border-slate-200 dark:border-slate-800 pb-2">
+                  <h4 className="font-extrabold text-sm text-slate-900 dark:text-white flex items-center gap-2">
+                    <span>👤</span> Personal Information
+                  </h4>
+                  <div className="flex gap-2">
+                    <span className={cn(
+                      "px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border",
+                      selectedUser.is_verified 
+                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20" 
+                        : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                    )}>
+                      {selectedUser.is_verified ? "✓ Verified" : "⏳ Pending"}
+                    </span>
+                    <span className={cn(
+                      "px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border",
+                      isSuspended
+                        ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20"
+                        : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                    )}>
+                      {isSuspended ? "🔴 Suspended" : "🟢 Active"}
+                    </span>
                   </div>
-                  <div>
-                    <span className="text-slate-400 font-bold">Email Address:</span>
-                    <p className="font-bold text-slate-800 dark:text-slate-200">{selectedUser.email}</p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300 block mb-0.5">Full Name</span>
+                    <p className="font-extrabold text-slate-900 dark:text-white text-sm">{selectedUser.full_name || 'N/A'}</p>
                   </div>
-                  <div>
-                    <span className="text-slate-400 font-bold">Phone Number:</span>
-                    <p className="font-bold text-slate-800 dark:text-slate-200">{selectedUser.phone_number || 'N/A'}</p>
+
+                  <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300 block mb-0.5">Email Address</span>
+                    <p className="font-bold text-slate-900 dark:text-white text-xs font-mono select-all truncate">{selectedUser.email}</p>
                   </div>
-                  <div>
-                    <span className="text-slate-400 font-bold">Role:</span>
-                    <p className="font-bold text-indigo-600 uppercase">{selectedUser.role}</p>
+
+                  <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300 block mb-0.5">Phone Number</span>
+                    <p className="font-bold text-slate-900 dark:text-white text-xs">{selectedUser.phone_number || 'N/A'}</p>
                   </div>
-                  <div>
-                    <span className="text-slate-400 font-bold">Verification:</span>
-                    <p className="font-bold">{selectedUser.is_verified ? 'Verified' : 'Pending'}</p>
-                  </div>
-                  <div>
-                    <span className="text-slate-400 font-bold">Account Status:</span>
-                    <p className="font-bold">{selectedUser.account_status || 'active'}</p>
+
+                  <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-300 block mb-0.5">User Role</span>
+                    <p className="font-black text-indigo-600 dark:text-indigo-300 uppercase text-xs tracking-wider">{selectedUser.role}</p>
                   </div>
                 </div>
               </div>
 
-              {/* Specific Profile Meta */}
+              {/* Specific Profile Credentials */}
               {details?.extraProfile && (
-                <div className="bg-slate-50 dark:bg-slate-800/80 p-3 rounded-lg border border-slate-200 dark:border-slate-700 space-y-2">
-                  <h4 className="font-extrabold text-slate-800 dark:text-slate-100 border-b pb-1 text-xs">🛠️ Professional Credentials</h4>
+                <div className="bg-slate-50 dark:bg-slate-900/90 p-4 rounded-xl border border-slate-200 dark:border-slate-700/80 space-y-3 shadow-sm">
+                  <h4 className="font-extrabold text-sm text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 pb-2 flex items-center gap-2">
+                    <span>🛠️</span> Professional Credentials
+                  </h4>
                   {selectedUser.role === 'technician' && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <p><strong>Shop Name:</strong> {details.extraProfile.shop_name || 'N/A'}</p>
-                      <p><strong>Shop Address:</strong> {details.extraProfile.shop_address || 'N/A'}</p>
-                      <p><strong>Experience:</strong> {details.extraProfile.experience_years} years</p>
-                      <p><strong>Rating:</strong> ★ {details.extraProfile.average_rating || 0}</p>
-                      <p><strong>Availability:</strong> {details.extraProfile.availability_status}</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                        <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-300 block mb-0.5">Shop Name</span>
+                        <p className="font-bold text-slate-900 dark:text-white text-xs">{details.extraProfile.shop_name || 'N/A'}</p>
+                      </div>
+                      <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                        <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-300 block mb-0.5">Shop Address</span>
+                        <p className="font-bold text-slate-900 dark:text-white text-xs truncate">{details.extraProfile.shop_address || 'N/A'}</p>
+                      </div>
+                      <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                        <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-300 block mb-0.5">Experience & Rating</span>
+                        <p className="font-bold text-slate-900 dark:text-white text-xs">{details.extraProfile.experience_years} Years | ★ {details.extraProfile.average_rating || 0}</p>
+                      </div>
+                      <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                        <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-300 block mb-0.5">Availability Status</span>
+                        <p className="font-extrabold text-emerald-600 dark:text-emerald-400 text-xs">{details.extraProfile.availability_status || 'Offline'}</p>
+                      </div>
                     </div>
                   )}
                   {selectedUser.role === 'delivery_partner' && (
-                    <div className="grid grid-cols-2 gap-2">
-                      <p><strong>Vehicle:</strong> {details.extraProfile.vehicle_type || 'Bike'} ({details.extraProfile.vehicle_number || 'N/A'})</p>
-                      <p><strong>License #:</strong> {details.extraProfile.driving_license_number || 'N/A'}</p>
-                      <p><strong>Rating:</strong> ★ {details.extraProfile.rating || 5.0}</p>
-                      <p><strong>Status:</strong> {details.extraProfile.current_status || 'Offline'}</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                        <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-300 block mb-0.5">Vehicle Details</span>
+                        <p className="font-bold text-slate-900 dark:text-white text-xs">{details.extraProfile.vehicle_type || 'Bike'} ({details.extraProfile.vehicle_number || 'N/A'})</p>
+                      </div>
+                      <div className="bg-white dark:bg-slate-800/80 p-2.5 rounded-lg border border-slate-100 dark:border-slate-700/50">
+                        <span className="text-[10px] font-bold uppercase text-slate-500 dark:text-slate-300 block mb-0.5">Driving License #</span>
+                        <p className="font-bold text-slate-900 dark:text-white text-xs font-mono">{details.extraProfile.driving_license_number || 'N/A'}</p>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -597,37 +635,14 @@ export const UserManagementModule: React.FC<UserManagementModuleProps> = ({
 
               {/* Order & Revenue Stats */}
               <div className="grid grid-cols-2 gap-3">
-                <div className="bg-indigo-50 dark:bg-indigo-950/50 p-3 rounded-lg border border-indigo-200 dark:border-indigo-800">
-                  <p className="text-slate-500 font-bold">Total Associated Orders</p>
-                  <h4 className="text-lg font-black text-indigo-700 dark:text-indigo-300">{details?.userRepairs.length || 0}</h4>
+                <div className="bg-indigo-50/80 dark:bg-indigo-950/70 p-3.5 rounded-xl border border-indigo-200 dark:border-indigo-800/80 shadow-sm">
+                  <p className="text-[11px] font-bold text-indigo-900 dark:text-indigo-200 uppercase tracking-wider">Total Associated Orders</p>
+                  <h4 className="text-xl font-black text-indigo-700 dark:text-indigo-300 mt-1">{details?.userRepairs.length || 0}</h4>
                 </div>
-                <div className="bg-emerald-50 dark:bg-emerald-950/50 p-3 rounded-lg border border-emerald-200 dark:border-emerald-800">
-                  <p className="text-slate-500 font-bold">Total Revenue Generated</p>
-                  <h4 className="text-lg font-black text-emerald-700 dark:text-emerald-300">₹{(details?.totalRevenueGenerated || 0).toLocaleString()}</h4>
+                <div className="bg-emerald-50/80 dark:bg-emerald-950/70 p-3.5 rounded-xl border border-emerald-200 dark:border-emerald-800/80 shadow-sm">
+                  <p className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200 uppercase tracking-wider">Total Revenue Generated</p>
+                  <h4 className="text-xl font-black text-emerald-700 dark:text-emerald-300 mt-1">₹{(details?.totalRevenueGenerated || 0).toLocaleString()}</h4>
                 </div>
-              </div>
-
-              {/* Orders History Summary */}
-              <div className="space-y-2">
-                <h4 className="font-extrabold text-slate-800 dark:text-slate-100 border-b pb-1 text-xs">📋 Recent Repair Orders</h4>
-                {details?.userRepairs.length === 0 ? (
-                  <p className="text-slate-400 italic">No orders found for this user.</p>
-                ) : (
-                  <div className="space-y-1.5">
-                    {details?.userRepairs.slice(0, 5).map((r: any) => (
-                      <div key={r.id} className="flex justify-between items-center p-2 rounded bg-slate-100 dark:bg-slate-800">
-                        <div>
-                          <p className="font-bold text-slate-800 dark:text-slate-200">{r.brand} {r.model}</p>
-                          <p className="text-[10px] text-slate-400">ID: #{r.id.slice(0, 8)}</p>
-                        </div>
-                        <div className="text-right">
-                          <span className="font-bold text-emerald-600">₹{r.estimated_price}</span>
-                          <p className="text-[10px] text-slate-400">{r.repair_status}</p>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
             </div>
           </Dialog>

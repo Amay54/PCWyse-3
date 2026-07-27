@@ -42,6 +42,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return;
         }
 
+        // Auto-sync admin role to user_metadata so PostgreSQL RLS auth.jwt() recognizes admin status
+        if (userProfile.role === 'admin' && currentUser.user_metadata?.role !== 'admin') {
+          supabase.auth.updateUser({ data: { role: 'admin' } }).catch(console.error);
+        }
+
         const isEmailConfirmed = !!currentUser.email_confirmed_at;
         const isOauth = currentUser.app_metadata?.provider && currentUser.app_metadata.provider !== 'email';
         
