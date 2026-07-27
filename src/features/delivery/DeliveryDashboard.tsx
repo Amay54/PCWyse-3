@@ -140,11 +140,23 @@ export const DeliveryDashboard: React.FC = () => {
 
       if (error) throw error;
 
-      const active = (data || []).filter((j: any) => j.status !== 'Completed');
-      const completed = (data || []).filter((j: any) => j.status === 'Completed');
+      const active = (data || []).filter((j: any) => j.status !== 'Completed' && j.status !== 'Delivered' && j.status !== 'Cancelled');
+      const completed = (data || []).filter((j: any) => j.status === 'Completed' || j.status === 'Delivered');
 
       setActiveJobs(active);
       setCompletedJobs(completed);
+
+      // Auto-sync database status to Available when courier has 0 active transit jobs
+      if (user?.id) {
+        const targetStatus = active.length > 0 ? 'Busy' : 'Available';
+        await (supabase.from('delivery_partner_profiles') as any)
+          .update({
+            current_status: targetStatus,
+            availability: 'Online',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', user.id);
+      }
 
       // Query available delivery jobs from active offers
       const { data: offersData, error: offersErr } = await (supabase
