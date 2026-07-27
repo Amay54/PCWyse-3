@@ -955,10 +955,11 @@ export const TechnicianDashboard: React.FC = () => {
     } else if (nextSubStatus === 'Ready for Delivery') {
       parentStatus = (repair.service_flow === 'PickupRequired' || repair.delivery_required) ? 'Returning' : 'Delivered';
       remarks = 'Device is fully serviced and prepared for final delivery.';
-    } else if (nextSubStatus === 'Completed') {
-      parentStatus = 'Completed';
-      remarks = 'Repair order is completed and closed.';
     } else if (nextSubStatus === 'Delivered') {
+      if (repair.service_flow === 'PickupRequired' || repair.delivery_required) {
+        toast.error('Delivered status can only be completed via Courier Delivery OTP verification.');
+        return;
+      }
       parentStatus = 'Delivered';
       remarks = 'Device has been successfully delivered and returned to the client.';
     }
@@ -1656,11 +1657,17 @@ export const TechnicianDashboard: React.FC = () => {
                             </Button>
                           )}
 
-                          {/* Ready for Delivery / Returning -> Delivered */}
+                          {/* Ready for Delivery / Returning -> Courier Delivery In Transit */}
                           {rState === 'Returning' && (
-                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Delivered')}>
-                              Mark Returned to Client
-                            </Button>
+                            activeSelected.service_flow === 'OnsiteRepair' ? (
+                              <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Delivered')}>
+                                Mark Handed to Client
+                              </Button>
+                            ) : (
+                              <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-2">
+                                🚚 Courier Return Delivery In Progress (Awaiting Customer OTP Verification)
+                              </div>
+                            )
                           )}
 
                           {/* Delivered -> Completed */}

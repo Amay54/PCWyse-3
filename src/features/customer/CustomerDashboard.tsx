@@ -280,14 +280,39 @@ export const CustomerDashboard: React.FC = () => {
   const [otpModalCode, setOtpModalCode] = useState<string | null>(null);
 
   const getPickupOtpForRepair = (repair: any) => {
-    if (!repair) return null;
+    if (!repair || !profile) return null;
+
+    // STRICT UNIQUE MATCH: Must match user_id === profile.id AND repair_id === repair.id
     const matchingNotif = customerNotifications.find((n: any) =>
-      (n.repair_id === repair.id || n.message?.includes(repair.id?.slice(0, 8))) &&
+      n.user_id === profile.id &&
+      (n.repair_id === repair.id || (n.message && n.message.includes(repair.id.slice(0, 8)))) &&
       (n.message?.includes('Pickup Verification OTP') || n.metadata?.pickup_otp)
-    ) || customerNotifications.find((n: any) => n.message?.includes('Pickup Verification OTP'));
+    );
 
     if (matchingNotif?.metadata?.pickup_otp) {
       return matchingNotif.metadata.pickup_otp;
+    }
+
+    if (matchingNotif?.message) {
+      const match = matchingNotif.message.match(/\b\d{6}\b/);
+      if (match) return match[0];
+    }
+
+    return null;
+  };
+
+  const getDeliveryOtpForRepair = (repair: any) => {
+    if (!repair || !profile) return null;
+
+    // STRICT UNIQUE MATCH: Must match user_id === profile.id AND repair_id === repair.id
+    const matchingNotif = customerNotifications.find((n: any) =>
+      n.user_id === profile.id &&
+      (n.repair_id === repair.id || (n.message && n.message.includes(repair.id.slice(0, 8)))) &&
+      (n.message?.includes('Delivery Verification OTP') || n.metadata?.delivery_otp)
+    );
+
+    if (matchingNotif?.metadata?.delivery_otp) {
+      return matchingNotif.metadata.delivery_otp;
     }
 
     if (matchingNotif?.message) {
@@ -980,6 +1005,47 @@ export const CustomerDashboard: React.FC = () => {
                                   </div>
                                   <p className="text-[10px] text-amber-700 font-semibold">
                                     Provide this 6-digit code to courier <strong>{repair.delivery?.full_name || 'Partner'}</strong> upon device handoff for physical verification.
+                                  </p>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
+
+                          {/* Prominent Return Delivery Verification OTP Card */}
+                          {(() => {
+                            const delOtpCode = getDeliveryOtpForRepair(repair);
+                            const isDeliveryActive = ['Returning', 'Out For Delivery', 'Delivered'].includes(repair.repair_status);
+
+                            if (delOtpCode && isDeliveryActive) {
+                              return (
+                                <div className="bg-emerald-50 border-2 border-emerald-300 rounded-xl p-4 my-4 shadow-md space-y-2 animate-fadeIn">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-xs font-black uppercase text-emerald-800 tracking-wider flex items-center gap-1.5">
+                                      📦 Return Delivery Verification OTP Code
+                                    </span>
+                                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-200/60 px-2.5 py-0.5 rounded-full">
+                                      Share with Courier
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-emerald-200 shadow-inner">
+                                    <div>
+                                      <p className="text-[10px] font-bold text-slate-400 uppercase">Verification Code</p>
+                                      <p className="text-2xl font-black text-emerald-900 tracking-widest font-mono">{delOtpCode}</p>
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(delOtpCode);
+                                        toast.success('Delivery OTP code copied to clipboard!');
+                                      }}
+                                    >
+                                      📋 Copy Code
+                                    </Button>
+                                  </div>
+                                  <p className="text-[10px] text-emerald-700 font-semibold">
+                                    Provide this 6-digit code to courier <strong>{repair.delivery?.full_name || 'Partner'}</strong> upon device handback to confirm successful delivery.
                                   </p>
                                 </div>
                               );

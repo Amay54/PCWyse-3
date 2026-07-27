@@ -54,14 +54,21 @@ export const repairEngine = {
     const currentRank = statusRank[current] || 0;
     const targetRank = statusRank[target] || 0;
 
-    // Block any attempt to regress/revert status to a lower rank
+    // 1. Block any attempt to regress/revert status to a lower rank
     if (targetRank < currentRank) {
-      console.warn(`[repairEngine] Prevented status regression from "${current}" (rank ${currentRank}) to "${target}" (rank ${targetRank})`);
+      console.warn(`[repairEngine] Rejected invalid status regression from "${current}" (rank ${currentRank}) to "${target}" (rank ${targetRank})`);
       return false;
     }
 
+    // 2. Enforce explicit valid forward transitions
     const allowed = validTransitions[current];
-    return allowed ? allowed.includes(target) : false;
+    const isAllowed = allowed ? allowed.includes(target) : false;
+
+    if (!isAllowed) {
+      console.warn(`[repairEngine] Rejected invalid status skip transition from "${current}" to "${target}". Allowed next states: [${(allowed || []).join(', ')}]`);
+    }
+
+    return isAllowed;
   },
 
   /**
