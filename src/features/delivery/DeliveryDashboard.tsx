@@ -125,13 +125,14 @@ export const DeliveryDashboard: React.FC = () => {
           *,
           repair:repair_request_id(
             id,
+            customer_id,
             brand,
             model,
             problem_category,
             repair_status,
             priority_type,
             pickup_address:pickup_address_id(address_line, landmark, city, state, postal_code, latitude, longitude),
-            customer:customer_id(full_name, phone_number),
+            customer:customer_id(id, full_name, phone_number),
             technician:technician_id(shop_name, shop_address, latitude, longitude, profile:profile_id(full_name, phone_number))
           )
         `)
@@ -618,7 +619,9 @@ export const DeliveryDashboard: React.FC = () => {
       });
 
       // 4. Send Notifications & Delivery OTP Generation on Return Delivery Leg
-      if (nextState === 'TravellingToCustomerForDelivery' || nextState === 'ReachedCustomerForDelivery') {
+      const targetCustomerId = job.repair?.customer_id || job.repair?.customer?.id || job.customer_id;
+
+      if ((nextState === 'TravellingToCustomerForDelivery' || nextState === 'ReachedCustomerForDelivery') && targetCustomerId) {
         const otpObj = otpEngine.generateOtp();
         const hashedDelOtp = await otpEngine.hashOtp(otpObj.code);
 
@@ -630,7 +633,7 @@ export const DeliveryDashboard: React.FC = () => {
           .eq('id', job.id);
 
         await (supabase.from('notifications') as any).insert({
-          user_id: job.repair.customer_id,
+          user_id: targetCustomerId,
           repair_id: job.repair_request_id,
           title: 'Return Delivery OTP',
           message: `Your Return Delivery OTP is: ${otpObj.code}. Provide this 6-digit code to courier ${profile?.full_name || 'Partner'} upon device handback to confirm successful return. Valid for 10 minutes. [Repair ID: ${job.repair_request_id.slice(0, 8)}]`,
@@ -638,15 +641,15 @@ export const DeliveryDashboard: React.FC = () => {
             delivery_otp: otpObj.code,
             delivery_expires_at: otpObj.expiresAt,
             repair_id: job.repair_request_id,
-            customer_id: job.repair.customer_id
+            customer_id: targetCustomerId
           },
           notification_type: 'System',
           priority: 'High',
           is_read: false
         });
-      } else {
+      } else if (targetCustomerId) {
         await (supabase.from('notifications') as any).insert({
-          user_id: job.repair.customer_id,
+          user_id: targetCustomerId,
           repair_id: job.repair_request_id,
           title: `Logistics Update: ${nextState}`,
           message: remarks,
@@ -827,6 +830,12 @@ export const DeliveryDashboard: React.FC = () => {
 
   const handleResendOtp = async () => {
     if (!selectedJob || !user) return;
+    const targetCustomerId = selectedJob.repair?.customer_id || selectedJob.repair?.customer?.id;
+    if (!targetCustomerId) {
+      toast.error('Customer profile ID not found for OTP dispatch.');
+      return;
+    }
+
     try {
       const rateLimit = await otpRateLimiter.checkRateLimit(selectedJob.repair_request_id, user.id);
       if (!rateLimit.allowed) {
@@ -845,17 +854,28 @@ export const DeliveryDashboard: React.FC = () => {
         })
         .eq('id', selectedJob.id);
 
+      const isReturnLeg = otpType === 'delivery' || selectedJob.status === 'ReachedCustomerForDelivery';
+      const notifTitle = isReturnLeg ? 'Return Delivery OTP' : 'Pickup Verification OTP Code';
+
       await (supabase.from('notifications') as any).insert({
-        user_id: selectedJob.repair?.customer_id,
-        title: `Resent ${otpType === 'pickup' ? 'Pickup' : 'Delivery'} OTP Code`,
-        message: `Your verification OTP is: ${newOtpObj.code}. Valid for 10 minutes.`,
+        user_id: targetCustomerId,
+        repair_id: selectedJob.repair_request_id,
+        title: notifTitle,
+        message: `Your ${isReturnLeg ? 'Return Delivery' : 'Pickup Verification'} OTP is: ${newOtpObj.code}. Provide this 6-digit code to courier ${profile?.full_name || 'Partner'} to confirm ${isReturnLeg ? 'return delivery' : 'pickup'}. Valid for 10 minutes. [Repair ID: ${selectedJob.repair_request_id.slice(0, 8)}]`,
+        metadata: {
+          [otpType === 'pickup' ? 'pickup_otp' : 'delivery_otp']: newOtpObj.code,
+          [otpType === 'pickup' ? 'pickup_expires_at' : 'delivery_expires_at']: newOtpObj.expiresAt,
+          repair_id: selectedJob.repair_request_id,
+          customer_id: targetCustomerId
+        },
         notification_type: 'System',
+        priority: 'High',
         is_read: false
       });
 
-      toast.success(`${otpType === 'pickup' ? 'Pickup' : 'Delivery'} OTP resent to customer.`);
+      toast.success(`${isReturnLeg ? 'Delivery' : 'Pickup'} OTP sent to customer.`);
     } catch (err: any) {
-      toast.error(err.message || 'Failed to resend OTP.');
+      toast.error(err.message || 'Failed to send OTP.');
     }
   };
 
