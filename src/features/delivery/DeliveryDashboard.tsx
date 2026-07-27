@@ -625,7 +625,6 @@ export const DeliveryDashboard: React.FC = () => {
         await (supabase.from('delivery_assignments') as any)
           .update({
             delivery_otp: hashedDelOtp,
-            delivery_otp_expires_at: otpObj.expiresAt,
             updated_at: new Date().toISOString()
           })
           .eq('id', job.id);
