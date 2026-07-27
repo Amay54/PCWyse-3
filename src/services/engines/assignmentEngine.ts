@@ -780,10 +780,17 @@ export const assignmentEngine = {
         }),
         (supabase.from('notifications') as any).insert({
           user_id: repair.customer_id,
+          repair_id: repair.id,
           title: 'Delivery Partner Assigned',
           message: `Your courier is ${partnerName}. Pickup Verification OTP code is: ${pickupOtpObj.code} (Expires in 10 minutes).`,
           notification_type: 'System',
-          is_read: false
+          priority: 'High',
+          is_read: false,
+          metadata: {
+            pickup_otp: pickupOtpObj.code,
+            pickup_expires_at: pickupOtpObj.expiresAt,
+            courier_name: partnerName
+          }
         })
       ];
 

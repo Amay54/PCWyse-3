@@ -265,6 +265,7 @@ export const CustomerDashboard: React.FC = () => {
   const [repairs, setRepairs] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [consultations, setConsultations] = useState<any[]>([]);
+  const [customerNotifications, setCustomerNotifications] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   
   // Selected repair for actions
@@ -275,6 +276,27 @@ export const CustomerDashboard: React.FC = () => {
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showReviewModal, setShowReviewModal] = useState(false);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
+  const [showOtpModal, setShowOtpModal] = useState(false);
+  const [otpModalCode, setOtpModalCode] = useState<string | null>(null);
+
+  const getPickupOtpForRepair = (repair: any) => {
+    if (!repair) return null;
+    const matchingNotif = customerNotifications.find((n: any) =>
+      (n.repair_id === repair.id || n.message?.includes(repair.id?.slice(0, 8))) &&
+      (n.message?.includes('Pickup Verification OTP') || n.metadata?.pickup_otp)
+    ) || customerNotifications.find((n: any) => n.message?.includes('Pickup Verification OTP'));
+
+    if (matchingNotif?.metadata?.pickup_otp) {
+      return matchingNotif.metadata.pickup_otp;
+    }
+
+    if (matchingNotif?.message) {
+      const match = matchingNotif.message.match(/\b\d{6}\b/);
+      if (match) return match[0];
+    }
+
+    return null;
+  };
 
   // Form states
   const [addressLine, setAddressLine] = useState('');
@@ -370,6 +392,15 @@ export const CustomerDashboard: React.FC = () => {
 
       if (conError) throw conError;
       setConsultations(consultData || []);
+
+      // 4. Fetch notifications for OTP extraction
+      const { data: notifData } = await (supabase
+        .from('notifications') as any)
+        .select('*')
+        .eq('user_id', profile.id)
+        .order('created_at', { ascending: false });
+
+      setCustomerNotifications(notifData || []);
 
     } catch (err: any) {
       console.error(err);
@@ -913,10 +944,72 @@ export const CustomerDashboard: React.FC = () => {
                               <CustomerLiveTrackingMap repair={repair} />
                             </div>
                           )}
+
+                          {/* Prominent Pickup Verification OTP Card */}
+                          {(() => {
+                            const otpCode = getPickupOtpForRepair(repair);
+                            const isPickupActive = ['Accepted', 'Pickup Assigned', 'PickupAssigned', 'TravellingToCustomer', 'ReachedCustomer'].includes(repair.repair_status) ||
+                              (repair.delivery_assignment && !['Completed', 'Delivered'].includes(repair.delivery_assignment.status));
+
+                            if (otpCode && isPickupActive) {
+                              return (
+                                <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 my-4 shadow-md space-y-2 animate-fadeIn">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-xs font-black uppercase text-amber-800 tracking-wider flex items-center gap-1.5">
+                                      🔐 Pickup Verification OTP Code
+                                    </span>
+                                    <span className="text-[10px] font-bold text-amber-700 bg-amber-200/60 px-2.5 py-0.5 rounded-full">
+                                      Share with Courier
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-amber-200 shadow-inner">
+                                    <div>
+                                      <p className="text-[10px] font-bold text-slate-400 uppercase">Verification Code</p>
+                                      <p className="text-2xl font-black text-amber-900 tracking-widest font-mono">{otpCode}</p>
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(otpCode);
+                                        toast.success('Pickup OTP code copied to clipboard!');
+                                      }}
+                                    >
+                                      📋 Copy Code
+                                    </Button>
+                                  </div>
+                                  <p className="text-[10px] text-amber-700 font-semibold">
+                                    Provide this 6-digit code to courier <strong>{repair.delivery?.full_name || 'Partner'}</strong> upon device handoff for physical verification.
+                                  </p>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
 
                         {/* Interactive Actions Grid */}
                         <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
+                          {(() => {
+                            const otpCode = getPickupOtpForRepair(repair);
+                            if (otpCode) {
+                              return (
+                                <Button
+                                  variant="primary"
+                                  size="sm"
+                                  onClick={() => {
+                                    setOtpModalCode(otpCode);
+                                    setSelectedRepair(repair);
+                                    setShowOtpModal(true);
+                                  }}
+                                >
+                                  🔐 View Pickup OTP
+                                </Button>
+                              );
+                            }
+                            return null;
+                          })()}
+
                           <Button variant="outline" size="sm" onClick={() => handleOpenTimeline(repair)}>
                             Timeline Log
                           </Button>
@@ -1320,14 +1413,62 @@ export const CustomerDashboard: React.FC = () => {
                   onChange={(e) => setComment(e.target.value)}
                 />
               </div>
-              <Button type="submit" loading={isSubmittingReview} className="w-full mt-4">
-                Submit Review
+
+              <Button type="submit" loading={isSubmittingReview} className="w-full mt-2">
+                Submit Rating & Review
               </Button>
             </form>
           )}
         </Dialog>
 
-        {/* MODAL 5: Cancel confirmation */}
+        {/* MODAL 5: Pickup Verification OTP Modal */}
+        <Dialog
+          isOpen={showOtpModal}
+          onClose={() => setShowOtpModal(false)}
+          title="Pickup Verification OTP Code"
+        >
+          {selectedRepair && (
+            <div className="space-y-4 text-center py-2">
+              <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-6 shadow-inner space-y-3">
+                <p className="text-xs font-bold text-amber-800 uppercase tracking-wider">
+                  🔐 6-Digit Pickup Verification Code
+                </p>
+                <h2 className="text-4xl font-black text-amber-900 tracking-widest font-mono select-all">
+                  {otpModalCode || '******'}
+                </h2>
+                <p className="text-xs text-amber-700 font-semibold leading-relaxed">
+                  Share this code with your courier <strong>{selectedRepair.delivery?.full_name || 'Partner'}</strong> when they arrive for device pickup.
+                </p>
+              </div>
+
+              <div className="bg-slate-50 border p-3 rounded-lg text-left text-xs text-slate-600 space-y-1">
+                <p><strong>Device:</strong> {selectedRepair.brand} {selectedRepair.model}</p>
+                <p><strong>Courier:</strong> {selectedRepair.delivery?.full_name || 'Courier Partner'}</p>
+                <p><strong>Status:</strong> <span className="font-bold text-primary">{selectedRepair.repair_status}</span></p>
+              </div>
+
+              <div className="flex gap-2 justify-center pt-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (otpModalCode) {
+                      navigator.clipboard.writeText(otpModalCode);
+                      toast.success('Pickup OTP code copied to clipboard!');
+                    }
+                  }}
+                >
+                  📋 Copy OTP Code
+                </Button>
+                <Button size="sm" onClick={() => setShowOtpModal(false)}>
+                  Close
+                </Button>
+              </div>
+            </div>
+          )}
+        </Dialog>
+
+        {/* MODAL 6: Cancel confirmation */}
         <ConfirmDialog
           isOpen={showCancelConfirm}
           onClose={() => setShowCancelConfirm(false)}
