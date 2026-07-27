@@ -128,7 +128,16 @@ export const RepairManagementModule: React.FC<RepairManagementModuleProps> = ({
         updatePayload.delivery_partner_id = assignedCourierId;
         updatePayload.delivery_assignment_status = 'Assigned';
 
-        // 1. Create active pending delivery offer for courier
+        // 1. Reset courier profile status to Available & Online so courier receives notifications & offers
+        await (supabase.from('delivery_partner_profiles') as any)
+          .update({
+            current_status: 'Available',
+            availability: 'Online',
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', assignedCourierId);
+
+        // 2. Create active pending delivery offer for courier
         await (supabase.from('delivery_offers') as any).insert({
           repair_request_id: selectedRepair.id,
           delivery_partner_id: assignedCourierId,
@@ -136,7 +145,31 @@ export const RepairManagementModule: React.FC<RepairManagementModuleProps> = ({
           expires_at: new Date(Date.now() + 30 * 60000).toISOString()
         });
 
-        // 2. Insert notification directly for assigned courier user_id
+        // 3. Create or update delivery assignment
+        const { data: existingAssignment } = await (supabase.from('delivery_assignments') as any)
+          .select('id')
+          .eq('repair_request_id', selectedRepair.id)
+          .maybeSingle();
+
+        if (existingAssignment) {
+          await (supabase.from('delivery_assignments') as any)
+            .update({
+              delivery_partner_id: assignedCourierId,
+              status: 'Assigned',
+              updated_at: new Date().toISOString()
+            })
+            .eq('id', existingAssignment.id);
+        } else {
+          await (supabase.from('delivery_assignments') as any).insert({
+            repair_request_id: selectedRepair.id,
+            delivery_partner_id: assignedCourierId,
+            status: 'Assigned',
+            pickup_otp: '123456',
+            delivery_otp: '654321'
+          });
+        }
+
+        // 4. Insert notification directly for assigned courier user_id
         await (supabase.from('notifications') as any).insert({
           user_id: assignedCourierId,
           repair_id: selectedRepair.id,

@@ -21,6 +21,8 @@ export interface ConfirmDialogProps {
   title?: string;
   description?: string;
   loading?: boolean;
+  confirmLabel?: string;
+  cancelLabel?: string;
 }
 
 export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
@@ -31,6 +33,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   title,
   description,
   loading = false,
+  confirmLabel,
+  cancelLabel,
 }) => {
   const getActionColors = (): { btnVariant: 'primary' | 'danger' | 'success' | 'outline' } => {
     switch (action) {
@@ -42,8 +46,8 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       case 'Reject':
       case 'Refund':
       case 'Remove':
-        return { btnVariant: 'danger' };
       case 'Cancel':
+        return { btnVariant: 'danger' };
       case 'Archive':
       default:
         return { btnVariant: 'outline' };
@@ -54,6 +58,9 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
   const defaultTitle = `Confirm ${action}`;
   const defaultDescription = `Are you sure you want to perform this action? This operation might be irreversible.`;
 
+  const finalConfirmLabel = confirmLabel || (action === 'Cancel' ? 'Confirm Cancellation' : action);
+  const finalCancelLabel = cancelLabel || (action === 'Cancel' ? 'Close' : 'Cancel');
+
   return (
     <Dialog
       isOpen={isOpen}
@@ -62,10 +69,10 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       footerActions={
         <>
           <Button variant="outline" size="sm" onClick={onClose} disabled={loading}>
-            Cancel
+            {finalCancelLabel}
           </Button>
           <Button variant={btnVariant} size="sm" onClick={onConfirm} loading={loading}>
-            {action}
+            {finalConfirmLabel}
           </Button>
         </>
       }

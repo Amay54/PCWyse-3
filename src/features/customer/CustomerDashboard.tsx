@@ -398,10 +398,13 @@ export const CustomerDashboard: React.FC = () => {
             id,
             full_name,
             phone_number,
-            courier_profile:delivery_partner_profiles(vehicle_type)
+            email
           ),
           pickup_address:pickup_address_id(*),
-          delivery_assignment:delivery_assignments(*),
+          delivery_assignment:delivery_assignments(
+            *,
+            courier:delivery_partner_id(id, full_name, phone_number, email)
+          ),
           history:repair_status_history(*)
         `)
         .eq('customer_id', profile.id)
@@ -982,27 +985,65 @@ export const CustomerDashboard: React.FC = () => {
                                   🚗 Delivery Not Required (Onsite Repair Flow Selected)
                                 </div>
                               ) : repair.service_flow === 'PickupRequired' ? (
-                                repair.delivery ? (
-                                  <div className="space-y-1 bg-white p-2.5 rounded-lg border border-slate-150 shadow-sm">
-                                    <p className="font-extrabold text-slate-800">{repair.delivery.full_name}</p>
-                                    <p className="text-slate-500 font-semibold">{repair.delivery.phone_number}</p>
-                                    <div className="flex items-center gap-x-2 text-[10px] text-slate-450 mt-1 pt-1 border-t border-slate-50">
-                                      <span>⭐ {repair.delivery.courier_profile?.rating || '5.00'}</span>
-                                      <span>•</span>
-                                      <span className="capitalize">{repair.delivery.courier_profile?.vehicle_type || 'Motorcycle'}</span>
-                                    </div>
-                                  </div>
-                                ) : repair.delivery_assignment_status === 'Searching' ? (
-                                  <div className="flex items-center gap-2 text-primary italic font-semibold p-2 bg-primary/5 border border-primary/10 rounded-lg animate-pulse">
-                                    <span className="w-2 h-2 rounded-full bg-primary animate-ping" />
-                                    <span>Searching nearby courier...</span>
-                                  </div>
-                                ) : (
-                                  <p className="text-slate-400 italic p-2 bg-slate-50 border rounded-lg font-semibold">Awaiting courier dispatch...</p>
-                                )
-                              ) : (
-                                <p className="text-slate-400 italic p-2 bg-slate-50 border rounded-lg font-semibold">Awaiting service flow decision...</p>
-                              )}
+                                 (() => {
+                                   const assignment = Array.isArray(repair.delivery_assignment)
+                                     ? repair.delivery_assignment[0]
+                                     : repair.delivery_assignment;
+                                   const courier = repair.delivery || assignment?.courier;
+
+                                   if (courier) {
+                                     const currentStatus = assignment?.status || repair.delivery_assignment_status || 'Assigned';
+                                     return (
+                                       <div className="space-y-1.5 bg-white p-3 rounded-lg border border-slate-200 shadow-sm">
+                                         <div className="flex items-center justify-between">
+                                           <p className="font-extrabold text-slate-800 text-xs">{courier.full_name || 'Assigned Courier'}</p>
+                                           <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                             {currentStatus}
+                                           </span>
+                                         </div>
+                                         <div className="text-[11px] text-slate-600 space-y-0.5 font-medium">
+                                           <p><strong>Phone:</strong> {courier.phone_number || 'N/A'}</p>
+                                           <p><strong>Email:</strong> {courier.email || 'N/A'}</p>
+                                           <p><strong>Vehicle:</strong> Motorcycle / Bike</p>
+                                         </div>
+                                         {courier.phone_number && (
+                                           <div className="pt-1 border-t border-slate-100 flex items-center justify-between">
+                                             <a
+                                               href={`tel:${courier.phone_number}`}
+                                               className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 px-3 py-1 rounded-md transition-colors"
+                                             >
+                                               📞 Call Courier
+                                             </a>
+                                             {courier.email && (
+                                               <a
+                                                 href={`mailto:${courier.email}`}
+                                                 className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-3 py-1 rounded-md transition-colors"
+                                               >
+                                                 ✉️ Email Courier
+                                               </a>
+                                             )}
+                                           </div>
+                                         )}
+                                       </div>
+                                     );
+                                   }
+
+                                   if (repair.delivery_assignment_status === 'Searching') {
+                                     return (
+                                       <div className="flex items-center gap-2 text-primary italic font-semibold p-2 bg-primary/5 border border-primary/10 rounded-lg animate-pulse">
+                                         <span className="w-2 h-2 rounded-full bg-primary animate-ping" />
+                                         <span>Searching nearby courier...</span>
+                                       </div>
+                                     );
+                                   }
+
+                                   return (
+                                     <p className="text-slate-400 italic p-2 bg-slate-50 border rounded-lg font-semibold text-xs">Awaiting courier dispatch...</p>
+                                   );
+                                 })()
+                               ) : (
+                                 <p className="text-slate-400 italic p-2 bg-slate-50 border rounded-lg font-semibold text-xs">Awaiting service flow decision...</p>
+                               )}
                             </div>
                           </div>
 
