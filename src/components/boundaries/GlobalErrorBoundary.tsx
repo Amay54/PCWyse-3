@@ -1,6 +1,7 @@
 import { Component } from 'react';
 import type { ErrorInfo, ReactNode } from 'react';
 import { Button } from '../ui/Button';
+import { monitoringEngine } from '@/services/monitoringEngine';
 
 interface Props {
   children?: ReactNode;
@@ -23,6 +24,7 @@ export class GlobalErrorBoundary extends Component<Props, State> {
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     console.error('Uncaught global error:', error, errorInfo);
+    monitoringEngine.captureException(error, errorInfo);
   }
 
   private handleReset = () => {

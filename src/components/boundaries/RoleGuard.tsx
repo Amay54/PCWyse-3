@@ -34,7 +34,7 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({
   }
 
   // 2. Check Account Status (Active, Pending, Suspended, Blocked)
-  if (accountStatus === 'Suspended') {
+  if ((accountStatus || '').toLowerCase() === 'suspended') {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center bg-slate-50 p-6 text-center">
         <h1 className="text-3xl font-bold text-danger">Account Suspended</h1>

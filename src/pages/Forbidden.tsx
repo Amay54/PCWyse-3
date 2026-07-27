@@ -21,3 +21,5 @@ export const Forbidden: React.FC = () => {
     </div>
   );
 };
+
+export default Forbidden;

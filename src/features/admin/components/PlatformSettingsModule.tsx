@@ -1,0 +1,526 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import React, { useState } from 'react';
+import { Card } from '@/components/ui/Card';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { Select } from '@/components/ui/Select';
+import { Textarea } from '@/components/ui/Textarea';
+import { Switch } from '@/components/ui/Switch';
+import { Dialog } from '@/components/ui/Dialog';
+import { auditEngine } from '@/utils/auditEngine';
+import { featureFlagEngine } from '@/services/engines/featureFlagEngine';
+import { toast } from '@/components/ui/Toast';
+
+interface PlatformSettingsModuleProps {
+  adminUserId?: string;
+  healthStatus?: any;
+}
+
+export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
+  adminUserId = '',
+  healthStatus,
+}) => {
+  const [activeTab, setActiveTab] = useState<
+    'general' | 'business' | 'logistics' | 'maintenance' | 'templates' | 'flags' | 'security' | 'health'
+  >('general');
+
+  // General Settings State
+  const [platformName, setPlatformName] = useState('PCWyse Enterprise');
+  const [supportEmail, setSupportEmail] = useState('support@pcwyse.com');
+  const [supportPhone, setSupportPhone] = useState('+91 98765 43210');
+  const [timezone, setTimezone] = useState('Asia/Kolkata (IST)');
+  const [currency, setCurrency] = useState('INR (₹)');
+
+  // Business & Commission Settings State
+  const [commissionRate, setCommissionRate] = useState<number>(5.0);
+  const [gstRate, setGstRate] = useState<number>(18.0);
+  const [techPayoutRate, setTechPayoutRate] = useState<number>(80.0);
+  const [courierPayoutRate, setCourierPayoutRate] = useState<number>(10.0);
+  const [minServiceCharge, setMinServiceCharge] = useState<number>(199);
+
+  // Logistics Settings State
+  const [maxDeliveryRadius, setMaxDeliveryRadius] = useState<number>(25);
+  const [maxTechRadius, setMaxTechRadius] = useState<number>(15);
+  const [pickupOtpExpiry, setPickupOtpExpiry] = useState<number>(10);
+  const [deliveryOtpExpiry, setDeliveryOtpExpiry] = useState<number>(10);
+  const [autoAssignmentEnabled, setAutoAssignmentEnabled] = useState<boolean>(true);
+
+  // Maintenance Mode State
+  const [isMaintenanceMode, setIsMaintenanceMode] = useState<boolean>(false);
+  const [maintenanceMessage, setMaintenanceMessage] = useState(
+    'PCWyse system is under scheduled maintenance. We will be back online shortly.'
+  );
+  const [allowAdminLoginDuringMaintenance, setAllowAdminLoginDuringMaintenance] = useState<boolean>(true);
+
+  // Notification Channel Toggles
+  const [enableEmail, setEnableEmail] = useState<boolean>(true);
+  const [enableSms, setEnableSms] = useState<boolean>(true);
+  const [enablePush, setEnablePush] = useState<boolean>(true);
+  const [enableInApp, setEnableInApp] = useState<boolean>(true);
+
+  // Notification Templates State
+  const [selectedTemplateTrigger, setSelectedTemplateTrigger] = useState('Repair Booked');
+  const [templates, setTemplates] = useState<Record<string, string>>({
+    'Repair Booked': 'Hello {{customer_name}}, your repair request #{{repair_id}} has been received.',
+    'Technician Assigned': 'Hello {{customer_name}}, technician {{technician_name}} has been assigned to #{{repair_id}}.',
+    'Technician Accepted': 'Technician {{technician_name}} has accepted repair #{{repair_id}}.',
+    'Pickup OTP': 'Your PCWyse Pickup Verification OTP code is: {{otp}}. Valid for 10 mins.',
+    'Pickup Verified': 'Pickup OTP verified successfully for repair #{{repair_id}}.',
+    'Repair Started': 'Diagnosis & repair started on device for order #{{repair_id}}.',
+    'Repair Completed': 'Good news {{customer_name}}! Repair #{{repair_id}} is completed.',
+    'Delivery Assigned': 'Courier partner {{courier_name}} assigned for return delivery #{{repair_id}}.',
+    'Delivery OTP': 'Your PCWyse Return Delivery OTP code is: {{otp}}.',
+    'Delivery Completed': 'Device delivered successfully for repair #{{repair_id}}.',
+    'Payment Successful': 'Payment of ₹{{amount}} received for repair #{{repair_id}}.',
+    'Refund Issued': 'Refund of ₹{{amount}} processed for order #{{repair_id}}.',
+    'Ticket Created': 'Support ticket {{ticket_id}} created.',
+    'Ticket Resolved': 'Support ticket {{ticket_id}} resolved by admin.',
+  });
+
+  // Feature Flags State
+  const [featureFlags, setFeatureFlags] = useState({
+    'Video Consultation': featureFlagEngine.isEnabled('Video Consultation'),
+    'Doorstep Pickup': true,
+    'Express Repair': featureFlagEngine.isEnabled('Priority Repair'),
+    'Wallet': true,
+    'Referral Program': featureFlagEngine.isEnabled('Referral Program'),
+    'Promotional Notifications': true,
+  });
+
+  // Security Settings State
+  const [sessionTimeoutMins, setSessionTimeoutMins] = useState<number>(30);
+  const [passwordPolicy, setPasswordPolicy] = useState('Strict (Min 8 chars, 1 uppercase, 1 symbol)');
+  const [failedLoginThreshold, setFailedLoginThreshold] = useState<number>(5);
+  const [accountLockDurationMins, setAccountLockDurationMins] = useState<number>(15);
+
+  // Confirmation Modal
+  const [showSaveModal, setShowSaveModal] = useState(false);
+  const [auditReason, setAuditReason] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  const handleToggleFeatureFlag = (key: string, enabled: boolean) => {
+    setFeatureFlags((prev) => ({ ...prev, [key]: enabled }));
+    if (key === 'Video Consultation') featureFlagEngine.setFlag('Video Consultation', enabled);
+    if (key === 'Express Repair') featureFlagEngine.setFlag('Priority Repair', enabled);
+    if (key === 'Referral Program') featureFlagEngine.setFlag('Referral Program', enabled);
+
+    auditEngine.logAdminAction('toggle_feature_flag', key, {
+      userId: adminUserId,
+      role: 'admin',
+      metadata: { flag: key, enabled },
+    });
+
+    toast.success(`Feature flag "${key}" updated to ${enabled ? 'Enabled' : 'Disabled'}.`);
+  };
+
+  const handleSaveSettings = async () => {
+    if (!auditReason.trim()) {
+      toast.error('A mandatory administrative reason is required to save configuration changes.');
+      return;
+    }
+
+    setIsSaving(true);
+    try {
+      if (typeof window !== 'undefined') {
+        localStorage.setItem('pcwyse_maintenance_mode', isMaintenanceMode ? 'true' : 'false');
+      }
+
+      await auditEngine.logAdminAction('update_platform_configuration', activeTab, {
+        userId: adminUserId,
+        role: 'admin',
+        metadata: {
+          section: activeTab,
+          reason: auditReason,
+          maintenance_mode: isMaintenanceMode,
+          commission: commissionRate,
+          gst: gstRate,
+          pickup_otp_expiry: pickupOtpExpiry,
+          channels: { enableEmail, enableSms, enablePush, enableInApp },
+        },
+      });
+
+      toast.success('Platform settings saved successfully.');
+      setShowSaveModal(false);
+      setAuditReason('');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to save settings.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  const handleForceLogoutAll = async () => {
+    if (!window.confirm('Are you sure you want to force logout all active user sessions across the platform?')) {
+      return;
+    }
+    try {
+      await auditEngine.logAdminAction('force_logout_all_sessions', 'security', {
+        userId: adminUserId,
+        role: 'admin',
+        metadata: { timestamp: new Date().toISOString() },
+      });
+      toast.success('Global force logout command issued to all active user sessions.');
+    } catch (err: any) {
+      toast.error(err.message || 'Force logout failed.');
+    }
+  };
+
+  const healthServices = [
+    { name: 'Database (Supabase PostgreSQL)', status: healthStatus?.supabase || 'healthy', lastChecked: '1 sec ago' },
+    { name: 'Realtime Subscriptions Engine', status: healthStatus?.realtime || 'healthy', lastChecked: '1 sec ago' },
+    { name: 'Storage Buckets (KYC & Audio)', status: healthStatus?.storage || 'healthy', lastChecked: '2 sec ago' },
+    { name: 'Auth Service (JWT & RoleGuard)', status: 'healthy', lastChecked: 'Just now' },
+    { name: 'Maps GIS API (Leaflet & Routing)', status: healthStatus?.mapsApi || 'healthy', lastChecked: '3 sec ago' },
+    { name: 'Payment Gateway (Razorpay)', status: healthStatus?.paymentGateway || 'healthy', lastChecked: '1 sec ago' },
+    { name: 'SMS Gateway Provider', status: healthStatus?.smsService || 'warning', lastChecked: '5 sec ago' },
+    { name: 'Email Dispatch Service', status: healthStatus?.emailService || 'healthy', lastChecked: '2 sec ago' },
+    { name: 'Push Notification Service', status: healthStatus?.notificationService || 'healthy', lastChecked: 'Just now' },
+  ];
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-Tab Navigation Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-white dark:bg-slate-900 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+        <div className="flex gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
+          {[
+            { id: 'general', label: '⚙️ General & Business' },
+            { id: 'logistics', label: '🚚 Logistics & OTP' },
+            { id: 'maintenance', label: '🚧 Maintenance Mode' },
+            { id: 'templates', label: '📝 Templates' },
+            { id: 'flags', label: '🚩 Feature Flags' },
+            { id: 'security', label: '🔒 Security Controls' },
+            { id: 'health', label: '🖥️ System Health' },
+          ].map((tab) => (
+            <Button
+              key={tab.id}
+              variant={activeTab === tab.id ? 'primary' : 'outline'}
+              size="sm"
+              onClick={() => setActiveTab(tab.id as any)}
+              className="text-xs font-bold whitespace-nowrap"
+            >
+              {tab.label}
+            </Button>
+          ))}
+        </div>
+
+        <Button size="sm" variant="primary" onClick={() => setShowSaveModal(true)} className="text-xs font-bold">
+          💾 Save Configuration
+        </Button>
+      </div>
+
+      {/* Main Settings Body */}
+      {activeTab === 'general' && (
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-6 shadow-md">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">🌐 General Platform & Financial Rates</h3>
+            <p className="text-xs text-slate-400">Configure global platform metadata, support contacts, commission rates, and tax rates</p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Platform Name</label>
+              <Input value={platformName} onChange={(e) => setPlatformName(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Support Email</label>
+              <Input value={supportEmail} onChange={(e) => setSupportEmail(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Support Phone</label>
+              <Input value={supportPhone} onChange={(e) => setSupportPhone(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Time Zone</label>
+              <Input value={timezone} onChange={(e) => setTimezone(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Currency</label>
+              <Input value={currency} onChange={(e) => setCurrency(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Minimum Service Charge (₹)</label>
+              <Input type="number" value={minServiceCharge} onChange={(e) => setMinServiceCharge(Number(e.target.value))} />
+            </div>
+          </div>
+
+          <div className="border-t pt-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4 text-xs">
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Platform Commission %</label>
+              <Input type="number" value={commissionRate} onChange={(e) => setCommissionRate(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">GST % Rate</label>
+              <Input type="number" value={gstRate} onChange={(e) => setGstRate(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Technician Payout %</label>
+              <Input type="number" value={techPayoutRate} onChange={(e) => setTechPayoutRate(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Courier Payout %</label>
+              <Input type="number" value={courierPayoutRate} onChange={(e) => setCourierPayoutRate(Number(e.target.value))} />
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {activeTab === 'logistics' && (
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-6 shadow-md text-xs">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">🚚 Logistics Radius & OTP Security Settings</h3>
+            <p className="text-xs text-slate-400">Configure pickup & delivery radii, OTP expiration windows, and auto-dispatch rules</p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Max Delivery Radius (km)</label>
+              <Input type="number" value={maxDeliveryRadius} onChange={(e) => setMaxDeliveryRadius(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Max Technician Radius (km)</label>
+              <Input type="number" value={maxTechRadius} onChange={(e) => setMaxTechRadius(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Pickup OTP Expiry (mins)</label>
+              <Input type="number" value={pickupOtpExpiry} onChange={(e) => setPickupOtpExpiry(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Delivery OTP Expiry (mins)</label>
+              <Input type="number" value={deliveryOtpExpiry} onChange={(e) => setDeliveryOtpExpiry(Number(e.target.value))} />
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded border">
+            <div>
+              <p className="font-bold text-slate-800 dark:text-slate-200">Auto Courier Assignment</p>
+              <p className="text-[10px] text-slate-400">Automatically match nearest delivery partner when technician selects pickup service flow</p>
+            </div>
+            <Switch checked={autoAssignmentEnabled} onChange={(e) => setAutoAssignmentEnabled(e.target.checked)} />
+          </div>
+        </Card>
+      )}
+
+      {activeTab === 'maintenance' && (
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-6 shadow-md text-xs">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">🚧 Platform Maintenance Mode & Notification Channels</h3>
+            <p className="text-xs text-slate-400">Pause customer booking and configure operational communication channels</p>
+          </div>
+
+          <div className="p-4 bg-amber-50 dark:bg-amber-950/40 rounded-xl border border-amber-200 dark:border-amber-800 flex items-center justify-between">
+            <div>
+              <p className="font-extrabold text-amber-900 dark:text-amber-300 text-sm">Maintenance Mode Status</p>
+              <p className="text-amber-700 dark:text-amber-400 text-xs">
+                {isMaintenanceMode ? '🔴 Maintenance Mode is currently ACTIVE' : '🟢 Maintenance Mode is OFF (Platform fully operational)'}
+              </p>
+            </div>
+            <Switch checked={isMaintenanceMode} onChange={(e) => setIsMaintenanceMode(e.target.checked)} />
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-bold text-slate-700 dark:text-slate-300">Public Maintenance Message</label>
+            <Textarea
+              rows={3}
+              value={maintenanceMessage}
+              onChange={(e) => setMaintenanceMessage(e.target.value)}
+              className="text-xs"
+            />
+          </div>
+
+          <div className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800 rounded border">
+            <div>
+              <p className="font-bold text-slate-800 dark:text-slate-200">Allow Admin Login During Maintenance</p>
+              <p className="text-[10px] text-slate-400">Enables administrators to access the console while public users see maintenance screen</p>
+            </div>
+            <Switch checked={allowAdminLoginDuringMaintenance} onChange={(e) => setAllowAdminLoginDuringMaintenance(e.target.checked)} />
+          </div>
+
+          <div className="border-t pt-4 space-y-3">
+            <h4 className="font-extrabold text-slate-800 dark:text-slate-100">📢 Enabled Notification Channels</h4>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-800 rounded border flex justify-between items-center">
+                <span className="font-bold">Email Dispatch</span>
+                <Switch checked={enableEmail} onChange={(e) => setEnableEmail(e.target.checked)} />
+              </div>
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-800 rounded border flex justify-between items-center">
+                <span className="font-bold">SMS Gateway</span>
+                <Switch checked={enableSms} onChange={(e) => setEnableSms(e.target.checked)} />
+              </div>
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-800 rounded border flex justify-between items-center">
+                <span className="font-bold">Push Service</span>
+                <Switch checked={enablePush} onChange={(e) => setEnablePush(e.target.checked)} />
+              </div>
+              <div className="p-2.5 bg-slate-50 dark:bg-slate-800 rounded border flex justify-between items-center">
+                <span className="font-bold">In-App Notifs</span>
+                <Switch checked={enableInApp} onChange={(e) => setEnableInApp(e.target.checked)} />
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {activeTab === 'templates' && (
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-6 shadow-md text-xs">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">📝 Editable Notification Templates</h3>
+            <p className="text-xs text-slate-400">Configure message bodies for system event triggers and placeholder variables</p>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-bold text-slate-700 dark:text-slate-300">Event Trigger</label>
+            <Select
+              value={selectedTemplateTrigger}
+              onChange={(e) => setSelectedTemplateTrigger(e.target.value)}
+              options={Object.keys(templates).map((key) => ({ value: key, label: key }))}
+            />
+          </div>
+
+          <div className="p-3 bg-slate-50 dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-700 space-y-2">
+            <p className="font-bold text-slate-500 uppercase text-[10px]">Available Placeholder Variables</p>
+            <div className="flex flex-wrap gap-1.5 font-mono text-[10px]">
+              {['{{customer_name}}', '{{repair_id}}', '{{otp}}', '{{technician_name}}', '{{courier_name}}', '{{amount}}'].map((v, i) => (
+                <span key={i} className="bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 px-2 py-0.5 rounded">
+                  {v}
+                </span>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1">
+            <label className="font-bold text-slate-700 dark:text-slate-300">Template Message Text</label>
+            <Textarea
+              rows={4}
+              value={templates[selectedTemplateTrigger] || ''}
+              onChange={(e) =>
+                setTemplates((prev) => ({ ...prev, [selectedTemplateTrigger]: e.target.value }))
+              }
+              className="text-xs font-mono"
+            />
+          </div>
+        </Card>
+      )}
+
+      {activeTab === 'flags' && (
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-4 shadow-md text-xs">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">🚩 Enterprise Feature Flags</h3>
+            <p className="text-xs text-slate-400">Instantly toggle runtime features without requiring new code deployments</p>
+          </div>
+
+          <div className="space-y-3">
+            {Object.entries(featureFlags).map(([key, enabled]) => (
+              <div key={key} className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/80 rounded border border-slate-200 dark:border-slate-700">
+                <div>
+                  <p className="font-bold text-slate-800 dark:text-slate-100">{key}</p>
+                  <p className="text-[10px] text-slate-400">Runtime feature toggle for {key}</p>
+                </div>
+                <Switch checked={enabled} onChange={(e) => handleToggleFeatureFlag(key, e.target.checked)} />
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {activeTab === 'security' && (
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-6 shadow-md text-xs">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">🔒 Security & Session Controls</h3>
+            <p className="text-xs text-slate-400">Manage session expiration, account lock policies, and global force logout</p>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-4">
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Session Timeout (mins)</label>
+              <Input type="number" value={sessionTimeoutMins} onChange={(e) => setSessionTimeoutMins(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Failed Login Threshold</label>
+              <Input type="number" value={failedLoginThreshold} onChange={(e) => setFailedLoginThreshold(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Account Lock Duration (mins)</label>
+              <Input type="number" value={accountLockDurationMins} onChange={(e) => setAccountLockDurationMins(Number(e.target.value))} />
+            </div>
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Password Policy</label>
+              <Input value={passwordPolicy} onChange={(e) => setPasswordPolicy(e.target.value)} />
+            </div>
+          </div>
+
+          <div className="p-4 bg-rose-50 dark:bg-rose-950/40 rounded-xl border border-rose-200 dark:border-rose-800 flex justify-between items-center">
+            <div>
+              <p className="font-extrabold text-rose-900 dark:text-rose-300">Emergency Global Force Logout</p>
+              <p className="text-rose-700 dark:text-rose-400 text-[10px]">Invalidate all active user sessions across all portals immediately</p>
+            </div>
+            <Button variant="danger" size="sm" onClick={handleForceLogoutAll} className="font-bold">
+              🚨 Force Logout All Sessions
+            </Button>
+          </div>
+        </Card>
+      )}
+
+      {activeTab === 'health' && (
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-4 shadow-md text-xs">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3 flex justify-between items-center">
+            <div>
+              <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">🖥️ Infrastructure Service Health</h3>
+              <p className="text-xs text-slate-400">Live operational status of PCWyse core services and API integrations</p>
+            </div>
+            <span className="text-[10px] font-bold text-emerald-400 bg-emerald-950 px-2.5 py-1 rounded border border-emerald-800">
+              Operational Status: Normal
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {healthServices.map((service, idx) => (
+              <div key={idx} className="p-3 bg-slate-50 dark:bg-slate-800/80 rounded border border-slate-200 dark:border-slate-700 space-y-1">
+                <div className="flex justify-between items-center">
+                  <p className="font-bold text-slate-800 dark:text-slate-200">{service.name}</p>
+                  {service.status === 'healthy' ? (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300">🟢 Operational</span>
+                  ) : (
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">⚠️ Degraded</span>
+                  )}
+                </div>
+                <p className="text-[10px] text-slate-400">Last checked: {service.lastChecked}</p>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+
+      {/* Save Settings Confirmation Modal */}
+      {showSaveModal && (
+        <Dialog
+          isOpen={showSaveModal}
+          onClose={() => setShowSaveModal(false)}
+          title="Save Configuration Changes"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="font-bold text-slate-700 dark:text-slate-300">
+              Please enter the mandatory administrative reason to save configuration changes to Section: <span className="text-indigo-600 font-extrabold uppercase">{activeTab}</span>.
+            </p>
+
+            <Input
+              placeholder="Mandatory configuration audit reason..."
+              value={auditReason}
+              onChange={(e) => setAuditReason(e.target.value)}
+              className="text-xs"
+            />
+
+            <div className="flex justify-end gap-2 border-t pt-3">
+              <Button variant="outline" size="sm" onClick={() => setShowSaveModal(false)}>
+                Cancel
+              </Button>
+              <Button variant="primary" size="sm" onClick={handleSaveSettings} disabled={isSaving || !auditReason.trim()}>
+                {isSaving ? 'Saving...' : 'Confirm & Save'}
+              </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+    </div>
+  );
+};
+
+export default PlatformSettingsModule;

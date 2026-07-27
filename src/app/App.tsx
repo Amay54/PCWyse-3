@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, Suspense, lazy } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
@@ -9,19 +9,30 @@ import { RoleErrorBoundary } from '@/components/boundaries/RoleErrorBoundary';
 import { FeatureErrorBoundary } from '@/components/boundaries/FeatureErrorBoundary';
 import { PublicLayout } from '@/layouts/PublicLayout';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
-import { Login } from '@/pages/Login';
-import { Signup } from '@/pages/Signup';
-import { ForgotPassword } from '@/pages/ForgotPassword';
-import { ResetPassword } from '@/pages/ResetPassword';
-import { Forbidden } from '@/pages/Forbidden';
-import { Landing } from '@/pages/Landing';
 import { ThemeProvider } from '@/contexts/ThemeContext';
-import { CustomerDashboard } from '@/features/customer/CustomerDashboard';
-import { RepairBookingWizard } from '@/features/customer/RepairBookingWizard';
-import { ConsultationBooking } from '@/features/customer/ConsultationBooking';
-import { TechnicianDashboard } from '@/features/technician/TechnicianDashboard';
-import { DeliveryDashboard } from '@/features/delivery/DeliveryDashboard';
-import { AdminDashboard } from '@/features/admin/AdminDashboard';
+
+// Route-Level Code Splitting (React.lazy)
+const Login = lazy(() => import('@/pages/Login'));
+const Signup = lazy(() => import('@/pages/Signup'));
+const ForgotPassword = lazy(() => import('@/pages/ForgotPassword'));
+const ResetPassword = lazy(() => import('@/pages/ResetPassword'));
+const Forbidden = lazy(() => import('@/pages/Forbidden'));
+const Landing = lazy(() => import('@/pages/Landing'));
+const CustomerDashboard = lazy(() => import('@/features/customer/CustomerDashboard'));
+const RepairBookingWizard = lazy(() => import('@/features/customer/RepairBookingWizard'));
+const ConsultationBooking = lazy(() => import('@/features/customer/ConsultationBooking'));
+const TechnicianDashboard = lazy(() => import('@/features/technician/TechnicianDashboard'));
+const DeliveryDashboard = lazy(() => import('@/features/delivery/DeliveryDashboard'));
+const AdminDashboard = lazy(() => import('@/features/admin/AdminDashboard'));
+
+const PageFallback = () => (
+  <div className="flex h-screen w-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
+    <div className="flex flex-col items-center gap-3">
+      <div className="h-10 w-10 animate-spin rounded-full border-4 border-indigo-600 border-t-transparent"></div>
+      <p className="text-xs font-bold text-slate-500">Loading PCWyse...</p>
+    </div>
+  </div>
+);
 
 // Shared Components Showcase
 import { Button } from '@/components/ui/Button';
@@ -294,7 +305,8 @@ export default function App() {
         <ThemeProvider>
           <AuthProvider>
           <BrowserRouter>
-            <Routes>
+            <Suspense fallback={<PageFallback />}>
+              <Routes>
               {/* Public Routes wrapped in PublicLayout */}
               <Route
                 path="/"
@@ -577,6 +589,18 @@ export default function App() {
                 }
               />
               <Route
+                path="/admin/*"
+                element={
+                  <AuthGuard>
+                    <RoleGuard allowedRoles={['admin']}>
+                      <RoleErrorBoundary>
+                        <AdminDashboard />
+                      </RoleErrorBoundary>
+                    </RoleGuard>
+                  </AuthGuard>
+                }
+              />
+              <Route
                 path="/admin"
                 element={<Navigate to="/admin/dashboard" replace />}
               />
@@ -584,7 +608,8 @@ export default function App() {
               {/* Fallback route */}
               <Route path="*" element={<Navigate to="/" replace />} />
             </Routes>
-          </BrowserRouter>
+          </Suspense>
+        </BrowserRouter>
         </AuthProvider>
       </ThemeProvider>
     </GlobalErrorBoundary>

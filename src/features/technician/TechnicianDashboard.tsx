@@ -21,7 +21,7 @@ import { videoEngine } from '@/services/engines/videoEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { paymentEngine } from '@/services/engines/paymentEngine';
-import { Map } from '@/components/ui/Map';
+const Map = React.lazy(() => import('@/components/ui/Map'));
 import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
 import { trackingEngine } from '@/services/engines/trackingEngine';
 import { cn } from '@/lib/utils';
@@ -975,13 +975,15 @@ export const TechnicianDashboard: React.FC = () => {
 
     return (
       <div className="space-y-2 mt-4">
-        <Map
-          customerLocation={customerLoc}
-          technicianLocation={techLoc}
-          deliveryLocation={courierLocation}
-          routeDrawing={!!courierLocation}
-          className="h-[180px]"
-        />
+        <React.Suspense fallback={<div className="h-[180px] bg-slate-100 flex items-center justify-center font-bold text-slate-400 text-xs">Loading GIS Map...</div>}>
+          <Map
+            customerLocation={customerLoc}
+            technicianLocation={techLoc}
+            deliveryLocation={courierLocation}
+            routeDrawing={!!courierLocation}
+            className="h-[180px]"
+          />
+        </React.Suspense>
         {courierLocation && distanceRemaining !== null && (
           <div className="bg-slate-50 border rounded-lg p-2.5 flex justify-between items-center text-xs font-bold text-slate-700 shadow-sm">
             <div>
@@ -1294,7 +1296,9 @@ export const TechnicianDashboard: React.FC = () => {
               {customerLoc && (
                 <div className="space-y-2">
                   <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Location Coordinates</h4>
-                  <Map customerLocation={customerLoc} className="h-[220px] rounded-lg border shadow-inner" />
+                  <React.Suspense fallback={<div className="h-[220px] bg-slate-100 flex items-center justify-center font-bold text-slate-400 text-xs">Loading GIS Map...</div>}>
+                    <Map customerLocation={customerLoc} className="h-[220px] rounded-lg border shadow-inner" />
+                  </React.Suspense>
                 </div>
               )}
 

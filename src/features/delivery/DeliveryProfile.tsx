@@ -28,6 +28,11 @@ export const DeliveryProfile: React.FC = () => {
   const [availability, setAvailability] = useState('Offline');
   const [currentStatus, setCurrentStatus] = useState('Available');
 
+  // Operating Profile UX Mode State
+  const [isExistingProfile, setIsExistingProfile] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [savedSnapshot, setSavedSnapshot] = useState<any>(null);
+
   // Documents upload state
   const [uploadedLicense, setUploadedLicense] = useState<File | null>(null);
   const [uploadedRc, setUploadedRc] = useState<File | null>(null);
@@ -48,6 +53,21 @@ export const DeliveryProfile: React.FC = () => {
   const [uploadingDocs, setUploadingDocs] = useState(false);
   const [delProfile, setDelProfile] = useState<any | null>(null);
 
+  const applyProfileData = (d: any) => {
+    setVehicleType(d.vehicleType);
+    setVehicleNumber(d.vehicleNumber);
+    setDrivingLicenseNumber(d.drivingLicenseNumber);
+    setInsurancePolicyNumber(d.insurancePolicyNumber);
+    setRcNumber(d.rcNumber);
+    setBankName(d.bankName);
+    setBankAccountNumber(d.bankAccountNumber);
+    setBankIfscCode(d.bankIfscCode);
+    setUpiId(d.upiId);
+    setOperatingRadius(d.operatingRadius);
+    setAvailability(d.availability);
+    setCurrentStatus(d.currentStatus);
+  };
+
   async function fetchDeliveryProfile() {
     if (!user) return;
     try {
@@ -62,21 +82,31 @@ export const DeliveryProfile: React.FC = () => {
 
       if (data) {
         setDelProfile(data);
-        setVehicleType(data.vehicle_type || 'Bike');
-        setVehicleNumber(data.vehicle_number || '');
-        setDrivingLicenseNumber(data.driving_license_number || '');
-        setInsurancePolicyNumber(data.insurance_policy_number || '');
-        setRcNumber(data.rc_number || '');
-        setBankName(data.bank_name || '');
-        setBankAccountNumber(data.bank_account_number || '');
-        setBankIfscCode(data.bank_ifsc_code || '');
-        setUpiId(data.upi_id || '');
-        setOperatingRadius(String(data.operating_radius || 10));
-        setAvailability(data.availability || 'Offline');
-        setCurrentStatus(data.current_status || 'Available');
+        const profileData = {
+          vehicleType: data.vehicle_type || 'Bike',
+          vehicleNumber: data.vehicle_number || '',
+          drivingLicenseNumber: data.driving_license_number || '',
+          insurancePolicyNumber: data.insurance_policy_number || '',
+          rcNumber: data.rc_number || '',
+          bankName: data.bank_name || '',
+          bankAccountNumber: data.bank_account_number || '',
+          bankIfscCode: data.bank_ifsc_code || '',
+          upiId: data.upi_id || '',
+          operatingRadius: String(data.operating_radius || 10),
+          availability: data.availability || 'Offline',
+          currentStatus: data.current_status || 'Available',
+        };
+
+        applyProfileData(profileData);
+        setSavedSnapshot(profileData);
+        setIsExistingProfile(true);
+        setIsEditing(false); // Lock form in View Mode on auto-detection
         
         // Fetch uploaded KYC documents
         await fetchDocuments(user.id);
+      } else {
+        setIsExistingProfile(false);
+        setIsEditing(true); // First-time users initialize in Edit Mode
       }
     } catch {
       toast.error('Failed to load logistics profile details.');
@@ -103,6 +133,7 @@ export const DeliveryProfile: React.FC = () => {
       }));
 
       setDocuments(docsWithUrls || []);
+      // Reset replace toggles on fresh fetch
       setShowReplaceLicense(false);
       setShowReplaceRc(false);
       setShowReplaceInsurance(false);
@@ -114,21 +145,33 @@ export const DeliveryProfile: React.FC = () => {
   }
 
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect
     fetchDeliveryProfile();
   }, [user]);
+
+  const handleCancelEdit = () => {
+    if (savedSnapshot) {
+      applyProfileData(savedSnapshot);
+    }
+    setShowReplaceLicense(false);
+    setShowReplaceRc(false);
+    setShowReplaceInsurance(false);
+    setShowReplacePolice(false);
+    setShowReplacePhoto(false);
+    setUploadedLicense(null);
+    setUploadedRc(null);
+    setUploadedInsurance(null);
+    setUploadedPolice(null);
+    setUploadedPhoto(null);
+    setIsEditing(false);
+  };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
 
-    if (!vehicleNumber.trim()) {
-      toast.warning('Vehicle registration number is required.');
-      return;
-    }
-
     setSaving(true);
     const payload = {
+      id: user.id,
       vehicle_type: vehicleType,
       vehicle_number: vehicleNumber,
       driving_license_number: drivingLicenseNumber,
@@ -138,78 +181,77 @@ export const DeliveryProfile: React.FC = () => {
       bank_account_number: bankAccountNumber,
       bank_ifsc_code: bankIfscCode,
       upi_id: upiId,
+      operating_radius: Number(operatingRadius),
       availability,
       current_status: currentStatus,
-      operating_radius: parseFloat(operatingRadius) || 10,
       updated_at: new Date().toISOString(),
     };
 
     try {
+      let error;
       if (delProfile) {
-        // UPDATE
-        const { error } = await (supabase
+        // Update profile
+        const res = await (supabase
           .from('delivery_partner_profiles') as any)
           .update(payload)
           .eq('id', user.id);
-
-        if (error) throw error;
-        toast.success('Logistics profile settings updated successfully.');
+        error = res.error;
       } else {
-        // INSERT
-        const { error } = await (supabase
+        // Insert new profile
+        const res = await (supabase
           .from('delivery_partner_profiles') as any)
-          .insert({
-            id: user.id,
-            ...payload
-          });
-
-        if (error) throw error;
-        toast.success('Logistics profile created successfully.');
+          .insert(payload);
+        error = res.error;
       }
 
-      await refreshProfile();
-      await fetchDeliveryProfile();
+      if (error) throw error;
+
+      const currentSavedData = {
+        vehicleType,
+        vehicleNumber,
+        drivingLicenseNumber,
+        insurancePolicyNumber,
+        rcNumber,
+        bankName,
+        bankAccountNumber,
+        bankIfscCode,
+        upiId,
+        operatingRadius,
+        availability,
+        currentStatus,
+      };
+
+      setSavedSnapshot(currentSavedData);
+      setIsExistingProfile(true);
+      setIsEditing(false); // Lock form post-save
+
+      toast.success('Logistics operating profile saved successfully!');
+      refreshProfile();
+      fetchDeliveryProfile();
     } catch (err: any) {
-      toast.error(err.message || 'Failed to save delivery profile.');
+      toast.error(err.message || 'Failed saving logistics profile details.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleUploadSingleDocument = async (file: File, docType: string) => {
-    if (!user) return;
-
-    // Check size limit: 5MB
-    const validation = fileEngine.validateFile(
-      file,
-      ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'],
-      5
-    );
-
-    if (!validation.isValid) {
-      throw new Error(`[${docType}] Validation failed: ${validation.error}`);
+    const valRes = fileEngine.validateFile(file, ['image/*', 'application/pdf'], 5);
+    if (!valRes.isValid) {
+      throw new Error(`[${docType}] Validation failed: ${valRes.error}`);
     }
 
-    const docFolderMap: Record<string, string> = {
-      'License': 'driving-license',
-      'RC': 'rc',
-      'Insurance': 'insurance',
-      'Police': 'police-verification',
-      'Photo': 'profile-photo'
-    };
-    const folder = docFolderMap[docType] || docType.toLowerCase();
     const ext = file.name.split('.').pop() || 'dat';
-    const path = `${user.id}/${folder}/${docType.toLowerCase()}_${Date.now()}.${ext}`;
-
+    const path = `${user?.id}/${docType.toLowerCase()}_${Date.now()}.${ext}`;
     const uploadRes = await fileEngine.uploadFile('delivery-documents', path, file);
     if (!uploadRes.success) {
-      throw new Error(`[${docType}] Storage upload failed.`);
+      throw new Error(`[${docType}] Upload failed: ${uploadRes.error}`);
     }
 
     const { data: existingDoc } = await (supabase
       .from('delivery_documents') as any)
       .select('id, file_url')
-      .eq('delivery_partner_id', user.id)
+      .eq('delivery_partner_id', user?.id)
       .eq('document_type', docType)
       .maybeSingle();
 
@@ -232,7 +274,7 @@ export const DeliveryProfile: React.FC = () => {
       const { error } = await (supabase
         .from('delivery_documents') as any)
         .insert({
-          delivery_partner_id: user.id,
+          delivery_partner_id: user?.id,
           document_type: docType,
           file_url: uploadRes.filePath,
           verification_status: 'Pending',
@@ -244,48 +286,43 @@ export const DeliveryProfile: React.FC = () => {
 
   const handleUploadDocuments = async () => {
     if (!user) return;
-    if (!delProfile) {
-      toast.warning('Please save your vehicle and profile details first.');
+    const uploads: { file: File; docType: string }[] = [];
+    if (uploadedLicense) uploads.push({ file: uploadedLicense, docType: 'Driving License' });
+    if (uploadedRc) uploads.push({ file: uploadedRc, docType: 'RC' });
+    if (uploadedInsurance) uploads.push({ file: uploadedInsurance, docType: 'Insurance' });
+    if (uploadedPolice) uploads.push({ file: uploadedPolice, docType: 'Police Verification' });
+    if (uploadedPhoto) uploads.push({ file: uploadedPhoto, docType: 'Profile Photo' });
+
+    if (uploads.length === 0) {
+      toast.error('No new document files selected to upload.');
       return;
     }
 
     setUploadingDocs(true);
     try {
-      if (uploadedLicense) {
-        await handleUploadSingleDocument(uploadedLicense, 'License');
-        setUploadedLicense(null);
+      for (const item of uploads) {
+        await handleUploadSingleDocument(item.file, item.docType);
       }
-      if (uploadedRc) {
-        await handleUploadSingleDocument(uploadedRc, 'RC');
-        setUploadedRc(null);
-      }
-      if (uploadedInsurance) {
-        await handleUploadSingleDocument(uploadedInsurance, 'Insurance');
-        setUploadedInsurance(null);
-      }
-      if (uploadedPolice) {
-        await handleUploadSingleDocument(uploadedPolice, 'Police');
-        setUploadedPolice(null);
-      }
-      if (uploadedPhoto) {
-        await handleUploadSingleDocument(uploadedPhoto, 'Photo');
-        setUploadedPhoto(null);
-      }
-
-      toast.success('KYC documents uploaded successfully for verification.');
-      await fetchDocuments(user.id);
+      toast.success('KYC documents submitted for admin verification!');
+      setUploadedLicense(null);
+      setUploadedRc(null);
+      setUploadedInsurance(null);
+      setUploadedPolice(null);
+      setUploadedPhoto(null);
+      fetchDocuments(user.id);
     } catch (err: any) {
-      toast.error(err.message || 'Verification documents upload failed.');
+      toast.error(err.message || 'Failed uploading documents');
     } finally {
       setUploadingDocs(false);
     }
   };
 
-  const docLicense = documents.find((d) => d.document_type === 'License');
+  // Helpers for document render
+  const docLicense = documents.find((d) => d.document_type === 'Driving License');
   const docRc = documents.find((d) => d.document_type === 'RC');
   const docInsurance = documents.find((d) => d.document_type === 'Insurance');
-  const docPolice = documents.find((d) => d.document_type === 'Police');
-  const docPhoto = documents.find((d) => d.document_type === 'Photo');
+  const docPolice = documents.find((d) => d.document_type === 'Police Verification');
+  const docPhoto = documents.find((d) => d.document_type === 'Profile Photo');
 
   const renderDocUploadField = (
     label: string,
@@ -329,7 +366,8 @@ export const DeliveryProfile: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              className="px-2.5 py-1 text-[11px] font-bold"
+              disabled={!isEditing}
+              className="px-2.5 py-1 text-[11px] font-bold disabled:opacity-50"
               onClick={() => setShowReplace(true)}
             >
               Replace
@@ -346,14 +384,15 @@ export const DeliveryProfile: React.FC = () => {
           {existingDoc && (
             <button
               type="button"
-              className="text-[10px] text-neutral hover:underline font-bold"
+              disabled={!isEditing}
+              className="text-[10px] text-neutral hover:underline font-bold disabled:opacity-50"
               onClick={() => setShowReplace(false)}
             >
               Cancel Replace
             </button>
           )}
         </div>
-        <FileUpload accept="image/*,application/pdf" onFileSelect={setUploadedFile} />
+        <FileUpload accept="image/*,application/pdf" disabled={!isEditing} onFileSelect={setUploadedFile} />
         {uploadedFile && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedFile.name}</p>}
       </div>
     );
@@ -362,27 +401,43 @@ export const DeliveryProfile: React.FC = () => {
   if (loading) {
     return (
       <div className="h-64 flex items-center justify-center">
-        <span className="text-slate-400 font-bold animate-pulse">Loading logistics settings...</span>
+        <span className="text-slate-400 font-bold animate-pulse">Loading logistics profile settings...</span>
       </div>
     );
   }
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 pb-10">
+      <div>
+        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Logistics Partner Configuration</h1>
+        <p className="text-sm text-neutral mt-1">
+          Setup vehicle specifications, operating radius, payout credentials, and upload compliance certificates.
+        </p>
+      </div>
+
       <div className="grid gap-8 md:grid-cols-3">
-        {/* Left Side: Basic vehicle details and settings */}
+        {/* Left Side: Forms */}
         <form onSubmit={handleSaveProfile} className="md:col-span-2 space-y-6">
-          <Card className="p-5 border-slate-200 shadow-md space-y-4">
-            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">1. Vehicle & Radius settings</h3>
+          <Card className="p-6 border-slate-200 shadow-md space-y-6">
+            <div className="flex items-center justify-between border-b pb-2">
+              <h3 className="text-lg font-bold text-slate-800">1. Vehicle & Operating Setup</h3>
+              {isExistingProfile && !isEditing && (
+                <span className="px-2.5 py-0.5 text-xs font-extrabold text-slate-600 bg-slate-100 border border-slate-200 rounded-full">
+                  View Mode (Saved)
+                </span>
+              )}
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">Vehicle Type</label>
                 <Select
+                  disabled={!isEditing}
                   options={[
-                    { value: 'Bike', label: 'Two Wheeler (Bike/Scooter)' },
-                    { value: 'Cycle', label: 'Bicycle' },
-                    { value: 'ThreeWheeler', label: 'Three Wheeler Cargo' },
-                    { value: 'MiniTruck', label: 'Mini Truck / Porter' },
+                    { value: 'Bike', label: 'Two-Wheeler / Motorbike' },
+                    { value: 'Scooter', label: 'Scooter / EV Scooter' },
+                    { value: 'Van', label: 'Delivery Van' },
+                    { value: 'Bicycle', label: 'Bicycle / Pedestrian' },
                   ]}
                   value={vehicleType}
                   onChange={(e) => setVehicleType(e.target.value)}
@@ -393,7 +448,8 @@ export const DeliveryProfile: React.FC = () => {
                 <label className="text-xs font-bold text-slate-700">Vehicle Registration Number</label>
                 <Input
                   required
-                  placeholder="e.g. DL3CAN1234"
+                  disabled={!isEditing}
+                  placeholder="e.g. KA-01-AB-1234"
                   value={vehicleNumber}
                   onChange={(e) => setVehicleNumber(e.target.value)}
                 />
@@ -402,114 +458,141 @@ export const DeliveryProfile: React.FC = () => {
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">Driving License Number</label>
                 <Input
-                  placeholder="e.g. DL-1234567890"
+                  required
+                  disabled={!isEditing}
+                  placeholder="e.g. KA0120200012345"
                   value={drivingLicenseNumber}
                   onChange={(e) => setDrivingLicenseNumber(e.target.value)}
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Insurance Policy Number</label>
+                <label className="text-xs font-bold text-slate-700">Vehicle Insurance Policy Number</label>
                 <Input
-                  placeholder="e.g. POL-98765432"
+                  required
+                  disabled={!isEditing}
+                  placeholder="e.g. POL-9988776655"
                   value={insurancePolicyNumber}
                   onChange={(e) => setInsurancePolicyNumber(e.target.value)}
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">RC Book Number</label>
+                <label className="text-xs font-bold text-slate-700">RC (Registration Certificate) Number</label>
                 <Input
-                  placeholder="e.g. RC-11223344"
+                  required
+                  disabled={!isEditing}
+                  placeholder="e.g. RC-5544332211"
                   value={rcNumber}
                   onChange={(e) => setRcNumber(e.target.value)}
                 />
               </div>
 
               <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Operating Radius (KM)</label>
+                <label className="text-xs font-bold text-slate-700">Service Area Radius (in KM)</label>
                 <Input
                   type="number"
-                  placeholder="e.g. 10"
+                  min="1"
+                  disabled={!isEditing}
                   value={operatingRadius}
                   onChange={(e) => setOperatingRadius(e.target.value)}
                 />
               </div>
             </div>
-          </Card>
 
-          <Card className="p-5 border-slate-200 shadow-md space-y-4">
-            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">2. Payout Credentials</h3>
+            <h3 className="text-lg font-bold text-slate-800 border-b pb-2">2. Payout Credentials</h3>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">UPI Address (UPI ID)</label>
                 <Input
-                  placeholder="e.g. partner@okaxis"
+                  disabled={!isEditing}
+                  placeholder="e.g. couriertech@okhdfc"
                   value={upiId}
                   onChange={(e) => setUpiId(e.target.value)}
                 />
               </div>
-
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">Bank Name</label>
                 <Input
+                  disabled={!isEditing}
                   placeholder="e.g. ICICI Bank"
                   value={bankName}
                   onChange={(e) => setBankName(e.target.value)}
                 />
               </div>
-
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">Bank Account Number</label>
                 <Input
-                  placeholder="e.g. 501002345678"
+                  disabled={!isEditing}
+                  placeholder="12-digit Account Number"
                   value={bankAccountNumber}
                   onChange={(e) => setBankAccountNumber(e.target.value)}
                 />
               </div>
-
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700">IFSC Code</label>
                 <Input
-                  placeholder="e.g. ICIC0000123"
+                  disabled={!isEditing}
+                  placeholder="e.g. ICIC0001234"
                   value={bankIfscCode}
                   onChange={(e) => setBankIfscCode(e.target.value)}
                 />
               </div>
             </div>
-          </Card>
 
-          <Card className="p-5 border-slate-200 shadow-md space-y-4">
-            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">3. Availability Status</h3>
-            <div className="flex flex-col sm:flex-row gap-4 items-center justify-between">
-              <div className="flex gap-4">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Availability</label>
-                  <Select
-                    options={[
-                      { value: 'Offline', label: 'Offline' },
-                      { value: 'Online', label: 'Online' },
-                    ]}
-                    value={availability}
-                    onChange={(e) => setAvailability(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Operating status</label>
-                  <Select
-                    options={[
-                      { value: 'Available', label: 'Available' },
-                      { value: 'Busy', label: 'Busy' },
-                    ]}
-                    value={currentStatus}
-                    onChange={(e) => setCurrentStatus(e.target.value)}
-                  />
-                </div>
+            <h3 className="text-lg font-bold text-slate-800 border-b pb-2">3. Availability Status</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Duty Availability</label>
+                <Select
+                  disabled={!isEditing}
+                  options={[
+                    { value: 'Offline', label: 'Offline / Shift Ended' },
+                    { value: 'Online', label: 'Online / Ready for Pickups' },
+                  ]}
+                  value={availability}
+                  onChange={(e) => setAvailability(e.target.value)}
+                />
               </div>
 
-              <Button type="submit" loading={saving} className="px-6">
-                Save Operating Profile
-              </Button>
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Current Status</label>
+                <Select
+                  disabled={!isEditing}
+                  options={[
+                    { value: 'Available', label: 'Available' },
+                    { value: 'Busy', label: 'Busy' },
+                  ]}
+                  value={currentStatus}
+                  onChange={(e) => setCurrentStatus(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="border-t pt-4 flex justify-end items-center gap-3">
+              {isEditing && isExistingProfile && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleCancelEdit}
+                  className="px-4 text-xs font-bold"
+                >
+                  Cancel
+                </Button>
+              )}
+              {!isEditing ? (
+                <Button
+                  type="button"
+                  onClick={() => setIsEditing(true)}
+                  className="px-6 text-xs font-bold bg-primary text-white"
+                >
+                  Edit Profile
+                </Button>
+              ) : (
+                <Button type="submit" loading={saving} className="px-6 text-xs font-bold">
+                  {isExistingProfile ? 'Save Changes' : 'Save Operating Profile'}
+                </Button>
+              )}
             </div>
           </Card>
         </form>
@@ -542,7 +625,7 @@ export const DeliveryProfile: React.FC = () => {
               {renderDocUploadField('Profile Photo', docPhoto, showReplacePhoto, setShowReplacePhoto, uploadedPhoto, setUploadedPhoto)}
 
               <Button
-                disabled={!uploadedLicense && !uploadedRc && !uploadedInsurance && !uploadedPolice && !uploadedPhoto}
+                disabled={!isEditing || (!uploadedLicense && !uploadedRc && !uploadedInsurance && !uploadedPolice && !uploadedPhoto)}
                 loading={uploadingDocs}
                 onClick={handleUploadDocuments}
                 className="w-full mt-2"

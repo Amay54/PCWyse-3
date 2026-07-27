@@ -163,7 +163,7 @@ export const geoService = {
         .from('delivery_partner_profiles') as any)
         .select(`
           *,
-          profile:id(full_name, account_status, is_verified)
+          profile:id(full_name, account_status, is_verified, is_test_account)
         `)
         .eq('availability', 'Online')
         .eq('current_status', 'Available');
@@ -173,12 +173,13 @@ export const geoService = {
 
       const searchRadius = params.maxDistanceKm || 10.0;
 
-      // Filter verified and geographically active couriers
+      // Filter verified, production (non-test), and geographically active couriers
       const eligible = partners.filter((p: any) => {
         const isVerified =
           p.profile &&
           p.profile.is_verified === true &&
-          p.profile.account_status === 'Active';
+          p.profile.account_status === 'Active' &&
+          p.profile.is_test_account !== true;
 
         const hasGeo = p.latitude !== null && p.longitude !== null;
         if (!isVerified || !hasGeo) return false;

@@ -15,7 +15,7 @@ import type { IssueCategory, PriorityLevel } from '@/services/engines/pricingEng
 import { fileEngine } from '@/services/engines/fileEngine';
 import { auditEngine } from '@/utils/auditEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
-import { Map } from '@/components/ui/Map';
+const Map = React.lazy(() => import('@/components/ui/Map'));
 const TOMORROW_DATE_STRING = new Date(Date.now() + 86400000).toISOString().split('T')[0];
 
 const dataURLtoFile = (dataurl: string, filename: string): File => {
@@ -966,10 +966,12 @@ export const RepairBookingWizard: React.FC = () => {
 
                 {/* Saved Address Map Viewport */}
                 <div className="rounded-xl overflow-hidden border border-slate-200 shadow-inner relative">
-                  <Map
-                    customerLocation={{ lat: latitude, lng: longitude }}
-                    className="h-[200px]"
-                  />
+                  <React.Suspense fallback={<div className="h-[200px] bg-slate-100 flex items-center justify-center font-bold text-slate-400 text-xs">Loading GIS Map...</div>}>
+                    <Map
+                      customerLocation={{ lat: latitude, lng: longitude }}
+                      className="h-[200px]"
+                    />
+                  </React.Suspense>
                 </div>
               </div>
             ) : (
@@ -994,14 +996,16 @@ export const RepairBookingWizard: React.FC = () => {
 
                 {/* Hero Interactive Map Container */}
                 <div className="rounded-xl overflow-hidden border border-slate-200 shadow-md relative group">
-                  <Map
-                    customerLocation={{ lat: latitude, lng: longitude }}
-                    onMarkerDragEnd={async (coords) => {
-                      setGpsAccuracy('Pin Drop Approximate (drag to refine)');
-                      await reverseGeocode(coords.lat, coords.lng);
-                    }}
-                    className="h-[250px]"
-                  />
+                  <React.Suspense fallback={<div className="h-[250px] bg-slate-100 flex items-center justify-center font-bold text-slate-400 text-xs">Loading GIS Map...</div>}>
+                    <Map
+                      customerLocation={{ lat: latitude, lng: longitude }}
+                      onMarkerDragEnd={async (coords) => {
+                        setGpsAccuracy('Pin Drop Approximate (drag to refine)');
+                        await reverseGeocode(coords.lat, coords.lng);
+                      }}
+                      className="h-[250px]"
+                    />
+                  </React.Suspense>
                   {/* Floating Badges */}
                   <div className="absolute top-3 left-3 z-[1000] pointer-events-none">
                     {isServiceable ? (

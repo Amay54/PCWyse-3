@@ -46,6 +46,14 @@ export const Login: React.FC = () => {
     try {
       const { user } = await authService.signIn(values.email, values.password);
       if (user) {
+        const userProfile = await authService.getProfile(user.id);
+        if (userProfile && (userProfile.account_status || '').toLowerCase() === 'suspended') {
+          await authService.signOut();
+          setErrorMsg('Your account has been suspended by an administrator. Please contact support@pcwyse.com.');
+          setLoading(false);
+          return;
+        }
+
         await refreshProfile();
         // Redirect to dashboard or previous location
         const from = (location.state as { from?: { pathname?: string } })?.from?.pathname;
@@ -177,3 +185,5 @@ export const Login: React.FC = () => {
     </div>
   );
 };
+
+export default Login;

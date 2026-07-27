@@ -31,6 +31,17 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       let userProfile = await authService.getProfile(userId);
       if (userProfile && currentUser) {
+        // Post-suspension security check: Immediately invalidate session if user is suspended
+        if ((userProfile.account_status || '').toLowerCase() === 'suspended') {
+          console.warn('[AuthContext] Suspended account detected. Invalidating session and forcing sign out.');
+          setProfile(userProfile);
+          setUser(null);
+          setSession(null);
+          await supabase.auth.signOut();
+          setLoading(false);
+          return;
+        }
+
         const isEmailConfirmed = !!currentUser.email_confirmed_at;
         const isOauth = currentUser.app_metadata?.provider && currentUser.app_metadata.provider !== 'email';
         
@@ -38,8 +49,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const updates: Partial<Profile> = {
             last_login: new Date().toISOString(),
           };
-          // Set active and verified when email confirmed or OAuth succeeded
-          if (userProfile.account_status === 'Pending' || !userProfile.is_verified) {
+          // Set active and verified when email confirmed, UNLESS account is Suspended
+          if (userProfile.account_status === 'Pending' || (!userProfile.is_verified && (userProfile.account_status || '').toLowerCase() !== 'suspended')) {
             updates.is_verified = true;
             updates.account_status = 'Active';
           }

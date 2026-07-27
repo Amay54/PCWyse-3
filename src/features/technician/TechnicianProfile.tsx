@@ -36,6 +36,11 @@ export const TechnicianProfile: React.FC = () => {
   const [gstNumber, setGstNumber] = useState('');
   const [availabilityStatus, setAvailabilityStatus] = useState('Offline');
 
+  // Operating Profile UX Mode State
+  const [isExistingProfile, setIsExistingProfile] = useState(false);
+  const [isEditing, setIsEditing] = useState(false);
+  const [savedSnapshot, setSavedSnapshot] = useState<any>(null);
+
   // Document upload state
   const [uploadedAadhaar, setUploadedAadhaar] = useState<File | null>(null);
   const [uploadedPan, setUploadedPan] = useState<File | null>(null);
@@ -55,6 +60,23 @@ export const TechnicianProfile: React.FC = () => {
 
   const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+  const applyProfileData = (d: any) => {
+    setFreelancer(d.freelancer);
+    setShopName(d.shopName);
+    setShopAddress(d.shopAddress);
+    setExperienceYears(d.experienceYears);
+    setQualification(d.qualification);
+    setWorkingHours(d.workingHours);
+    setServiceRadius(d.serviceRadius);
+    setSelectedDays(d.selectedDays);
+    setUpiId(d.upiId);
+    setBankName(d.bankName);
+    setAccountNumber(d.accountNumber);
+    setIfscCode(d.ifscCode);
+    setGstNumber(d.gstNumber);
+    setAvailabilityStatus(d.availabilityStatus);
+  };
+
   async function fetchTechProfile() {
     if (!user) return;
     setLoading(true);
@@ -69,23 +91,33 @@ export const TechnicianProfile: React.FC = () => {
 
       if (data) {
         setTechProfileId(data.id);
-        setFreelancer(data.freelancer);
-        setShopName(data.shop_name || '');
-        setShopAddress(data.shop_address || '');
-        setExperienceYears(data.experience_years);
-        setQualification(data.qualification || '');
-        setWorkingHours(data.working_hours || '09:00 AM - 06:00 PM');
-        setServiceRadius(data.service_radius || 10);
-        setSelectedDays(data.working_days || []);
-        setUpiId(data.upi_id || '');
-        setBankName(data.bank_name || '');
-        setAccountNumber(data.account_number || '');
-        setIfscCode(data.ifsc_code || '');
-        setGstNumber(data.gst_number || '');
-        setAvailabilityStatus(data.availability_status || 'Offline');
+        const profileData = {
+          freelancer: data.freelancer ?? true,
+          shopName: data.shop_name || '',
+          shopAddress: data.shop_address || '',
+          experienceYears: data.experience_years ?? 0,
+          qualification: data.qualification || '',
+          workingHours: data.working_hours || '09:00 AM - 06:00 PM',
+          serviceRadius: data.service_radius ?? 10,
+          selectedDays: data.working_days || [],
+          upiId: data.upi_id || '',
+          bankName: data.bank_name || '',
+          accountNumber: data.account_number || '',
+          ifscCode: data.ifsc_code || '',
+          gstNumber: data.gst_number || '',
+          availabilityStatus: data.availability_status || 'Offline',
+        };
+
+        applyProfileData(profileData);
+        setSavedSnapshot(profileData);
+        setIsExistingProfile(true);
+        setIsEditing(false); // Lock form in View Mode on auto-detection
 
         // Fetch documents
         fetchDocuments(data.id);
+      } else {
+        setIsExistingProfile(false);
+        setIsEditing(true); // First-time users initialize in Edit Mode
       }
     } catch {
       toast.error('Failed to load technician profile details.');
@@ -127,9 +159,25 @@ export const TechnicianProfile: React.FC = () => {
   }, [user]);
 
   const toggleDay = (day: string) => {
+    if (!isEditing) return;
     setSelectedDays((prev) =>
       prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day]
     );
+  };
+
+  const handleCancelEdit = () => {
+    if (savedSnapshot) {
+      applyProfileData(savedSnapshot);
+    }
+    setShowReplaceAadhaar(false);
+    setShowReplacePan(false);
+    setShowReplaceCert(false);
+    setShowReplaceLicense(false);
+    setUploadedAadhaar(null);
+    setUploadedPan(null);
+    setUploadedCertificates(null);
+    setUploadedLicense(null);
+    setIsEditing(false);
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -198,6 +246,27 @@ export const TechnicianProfile: React.FC = () => {
         role: 'technician',
       });
 
+      const currentSavedData = {
+        freelancer,
+        shopName: freelancer ? '' : shopName,
+        shopAddress: freelancer ? '' : shopAddress,
+        experienceYears: Number(experienceYears),
+        qualification,
+        workingHours,
+        serviceRadius: Number(serviceRadius),
+        selectedDays,
+        upiId,
+        bankName,
+        accountNumber,
+        ifscCode,
+        gstNumber,
+        availabilityStatus,
+      };
+
+      setSavedSnapshot(currentSavedData);
+      setIsExistingProfile(true);
+      setIsEditing(false); // Lock the form and switch to View Mode post-save
+
       toast.success('Technician profile saved successfully!');
       refreshProfile();
       if (techId) {
@@ -261,41 +330,43 @@ export const TechnicianProfile: React.FC = () => {
 
   const handleUploadDocuments = async () => {
     if (!techProfileId) {
-      toast.warning('Please save your profile information first before uploading credentials.');
+      toast.error('Please save your Operating Profile basic details first!');
+      return;
+    }
+
+    const uploads: { file: File; docType: string }[] = [];
+    if (uploadedAadhaar) uploads.push({ file: uploadedAadhaar, docType: 'Aadhaar Card' });
+    if (uploadedPan) uploads.push({ file: uploadedPan, docType: 'PAN Card' });
+    if (uploadedCertificates) uploads.push({ file: uploadedCertificates, docType: 'Certificates' });
+    if (uploadedLicense) uploads.push({ file: uploadedLicense, docType: 'Qualification' });
+
+    if (uploads.length === 0) {
+      toast.error('No new document files selected to upload.');
       return;
     }
 
     setUploadingDocs(true);
     try {
-      if (uploadedAadhaar) {
-        await handleUploadSingleDocument(uploadedAadhaar, 'Aadhaar');
-        setUploadedAadhaar(null);
+      for (const item of uploads) {
+        await handleUploadSingleDocument(item.file, item.docType);
       }
-      if (uploadedPan) {
-        await handleUploadSingleDocument(uploadedPan, 'PAN');
-        setUploadedPan(null);
-      }
-      if (uploadedCertificates) {
-        await handleUploadSingleDocument(uploadedCertificates, 'Certificate');
-        setUploadedCertificates(null);
-      }
-      if (uploadedLicense) {
-        await handleUploadSingleDocument(uploadedLicense, 'Qualification');
-        setUploadedLicense(null);
-      }
-
-      toast.success('KYC documents submitted for verification review.');
+      toast.success('KYC documents submitted for admin verification!');
+      setUploadedAadhaar(null);
+      setUploadedPan(null);
+      setUploadedCertificates(null);
+      setUploadedLicense(null);
       fetchDocuments(techProfileId);
     } catch (err: any) {
-      toast.error(err.message || 'Failed to upload verification documents.');
+      toast.error(err.message || 'Failed uploading documents');
     } finally {
       setUploadingDocs(false);
     }
   };
 
-  const docAadhaar = documents.find((d) => d.document_type === 'Aadhaar');
-  const docPan = documents.find((d) => d.document_type === 'PAN');
-  const docCert = documents.find((d) => d.document_type === 'Certificate');
+  // Document Helpers
+  const docAadhaar = documents.find((d) => d.document_type === 'Aadhaar Card');
+  const docPan = documents.find((d) => d.document_type === 'PAN Card');
+  const docCert = documents.find((d) => d.document_type === 'Certificates');
   const docLicense = documents.find((d) => d.document_type === 'Qualification');
 
   const renderDocUploadField = (
@@ -340,7 +411,8 @@ export const TechnicianProfile: React.FC = () => {
             <Button
               variant="outline"
               size="sm"
-              className="px-2.5 py-1 text-[11px] font-bold"
+              disabled={!isEditing}
+              className="px-2.5 py-1 text-[11px] font-bold disabled:opacity-50"
               onClick={() => setShowReplace(true)}
             >
               Replace
@@ -357,14 +429,15 @@ export const TechnicianProfile: React.FC = () => {
           {existingDoc && (
             <button
               type="button"
-              className="text-[10px] text-neutral hover:underline font-bold"
+              disabled={!isEditing}
+              className="text-[10px] text-neutral hover:underline font-bold disabled:opacity-50"
               onClick={() => setShowReplace(false)}
             >
               Cancel Replace
             </button>
           )}
         </div>
-        <FileUpload accept="image/*,application/pdf" onFileSelect={setUploadedFile} />
+        <FileUpload accept="image/*,application/pdf" disabled={!isEditing} onFileSelect={setUploadedFile} />
         {uploadedFile && <p className="text-[10px] text-success font-semibold">✓ Selected: {uploadedFile.name}</p>}
       </div>
     );
@@ -392,14 +465,22 @@ export const TechnicianProfile: React.FC = () => {
         <div className="md:col-span-2 space-y-6">
           <Card className="p-6 border-slate-200 shadow-md">
             <form onSubmit={handleSaveProfile} className="space-y-6">
-              <h3 className="text-lg font-bold text-slate-800 border-b pb-2">1. Operating Setup</h3>
+              <div className="flex items-center justify-between border-b pb-2">
+                <h3 className="text-lg font-bold text-slate-800">1. Operating Setup</h3>
+                {isExistingProfile && !isEditing && (
+                  <span className="px-2.5 py-0.5 text-xs font-extrabold text-slate-600 bg-slate-100 border border-slate-200 rounded-full">
+                    View Mode (Saved)
+                  </span>
+                )}
+              </div>
 
               {/* Freelancer vs Shop selection */}
               <div className="grid grid-cols-2 gap-4">
                 <button
                   type="button"
+                  disabled={!isEditing}
                   onClick={() => setFreelancer(true)}
-                  className={`p-4 border rounded-lg text-center font-bold transition-all ${
+                  className={`p-4 border rounded-lg text-center font-bold transition-all disabled:cursor-not-allowed ${
                     freelancer
                       ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
                       : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
@@ -409,8 +490,9 @@ export const TechnicianProfile: React.FC = () => {
                 </button>
                 <button
                   type="button"
+                  disabled={!isEditing}
                   onClick={() => setFreelancer(false)}
-                  className={`p-4 border rounded-lg text-center font-bold transition-all ${
+                  className={`p-4 border rounded-lg text-center font-bold transition-all disabled:cursor-not-allowed ${
                     !freelancer
                       ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
                       : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
@@ -426,6 +508,7 @@ export const TechnicianProfile: React.FC = () => {
                     <label className="text-xs font-bold text-slate-700">Shop Name</label>
                     <Input
                       required
+                      disabled={!isEditing}
                       placeholder="e.g. PC Fix Bengaluru"
                       value={shopName}
                       onChange={(e) => setShopName(e.target.value)}
@@ -435,6 +518,7 @@ export const TechnicianProfile: React.FC = () => {
                     <label className="text-xs font-bold text-slate-700">Shop Address</label>
                     <Input
                       required
+                      disabled={!isEditing}
                       placeholder="e.g. 10th Cross, Indiranagar"
                       value={shopAddress}
                       onChange={(e) => setShopAddress(e.target.value)}
@@ -450,6 +534,7 @@ export const TechnicianProfile: React.FC = () => {
                   <Input
                     type="number"
                     min="0"
+                    disabled={!isEditing}
                     value={experienceYears}
                     onChange={(e) => setExperienceYears(Number(e.target.value))}
                   />
@@ -457,6 +542,7 @@ export const TechnicianProfile: React.FC = () => {
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700">Highest Qualification</label>
                   <Input
+                    disabled={!isEditing}
                     placeholder="e.g. Diploma in hardware, Certified Engineer"
                     value={qualification}
                     onChange={(e) => setQualification(e.target.value)}
@@ -465,6 +551,7 @@ export const TechnicianProfile: React.FC = () => {
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700">Daily Operating Hours</label>
                   <Input
+                    disabled={!isEditing}
                     placeholder="e.g. 09:00 AM - 07:00 PM"
                     value={workingHours}
                     onChange={(e) => setWorkingHours(e.target.value)}
@@ -475,6 +562,7 @@ export const TechnicianProfile: React.FC = () => {
                   <Input
                     type="number"
                     min="1"
+                    disabled={!isEditing}
                     value={serviceRadius}
                     onChange={(e) => setServiceRadius(Number(e.target.value))}
                   />
@@ -491,8 +579,9 @@ export const TechnicianProfile: React.FC = () => {
                       <button
                         key={day}
                         type="button"
+                        disabled={!isEditing}
                         onClick={() => toggleDay(day)}
-                        className={`px-3 py-1.5 text-xs font-bold rounded-full border transition-all ${
+                        className={`px-3 py-1.5 text-xs font-bold rounded-full border transition-all disabled:cursor-not-allowed ${
                           isSelected
                             ? 'bg-primary text-white border-primary'
                             : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -510,6 +599,7 @@ export const TechnicianProfile: React.FC = () => {
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700">UPI Address (UPI ID)</label>
                   <Input
+                    disabled={!isEditing}
                     placeholder="e.g. fixedtech@okhdfc"
                     value={upiId}
                     onChange={(e) => setUpiId(e.target.value)}
@@ -518,6 +608,7 @@ export const TechnicianProfile: React.FC = () => {
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700">GST Registration Number (Optional)</label>
                   <Input
+                    disabled={!isEditing}
                     placeholder="29AAAAA1111A1Z1"
                     value={gstNumber}
                     onChange={(e) => setGstNumber(e.target.value)}
@@ -526,6 +617,7 @@ export const TechnicianProfile: React.FC = () => {
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700">Bank Name</label>
                   <Input
+                    disabled={!isEditing}
                     placeholder="e.g. HDFC Bank"
                     value={bankName}
                     onChange={(e) => setBankName(e.target.value)}
@@ -534,6 +626,7 @@ export const TechnicianProfile: React.FC = () => {
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-700">IFSC Code</label>
                   <Input
+                    disabled={!isEditing}
                     placeholder="e.g. HDFC0001234"
                     value={ifscCode}
                     onChange={(e) => setIfscCode(e.target.value)}
@@ -542,6 +635,7 @@ export const TechnicianProfile: React.FC = () => {
                 <div className="sm:col-span-2 space-y-1">
                   <label className="text-xs font-bold text-slate-700">Bank Account Number</label>
                   <Input
+                    disabled={!isEditing}
                     placeholder="12-digit Account Number"
                     value={accountNumber}
                     onChange={(e) => setAccountNumber(e.target.value)}
@@ -553,6 +647,7 @@ export const TechnicianProfile: React.FC = () => {
                 <div className="flex items-center space-x-2">
                   <label className="text-xs font-bold text-slate-700">Availability status</label>
                   <Select
+                    disabled={!isEditing}
                     options={[
                       { value: 'Offline', label: 'Offline' },
                       { value: 'Available', label: 'Online & Available' },
@@ -562,9 +657,32 @@ export const TechnicianProfile: React.FC = () => {
                     onChange={(e) => setAvailabilityStatus(e.target.value)}
                   />
                 </div>
-                <Button type="submit" loading={saving} className="px-6">
-                  Save Operating Profile
-                </Button>
+
+                <div className="flex items-center gap-3">
+                  {isEditing && isExistingProfile && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleCancelEdit}
+                      className="px-4 text-xs font-bold"
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                  {!isEditing ? (
+                    <Button
+                      type="button"
+                      onClick={() => setIsEditing(true)}
+                      className="px-6 text-xs font-bold bg-primary text-white"
+                    >
+                      Edit Profile
+                    </Button>
+                  ) : (
+                    <Button type="submit" loading={saving} className="px-6 text-xs font-bold">
+                      {isExistingProfile ? 'Save Changes' : 'Save Operating Profile'}
+                    </Button>
+                  )}
+                </div>
               </div>
             </form>
           </Card>
@@ -601,7 +719,7 @@ export const TechnicianProfile: React.FC = () => {
               {renderDocUploadField('Repair License', docLicense, showReplaceLicense, setShowReplaceLicense, uploadedLicense, setUploadedLicense)}
 
               <Button
-                disabled={!uploadedAadhaar && !uploadedPan && !uploadedCertificates && !uploadedLicense}
+                disabled={!isEditing || (!uploadedAadhaar && !uploadedPan && !uploadedCertificates && !uploadedLicense)}
                 loading={uploadingDocs}
                 onClick={handleUploadDocuments}
                 className="w-full mt-2"

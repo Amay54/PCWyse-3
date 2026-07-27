@@ -5,6 +5,7 @@ export interface FileUploadProps {
   onFileSelect: (file: File) => void;
   accept?: string;
   maxSizeMB?: number;
+  disabled?: boolean;
   className?: string;
 }
 
@@ -12,6 +13,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   onFileSelect,
   accept,
   maxSizeMB = 5,
+  disabled = false,
   className,
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -20,6 +22,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
 
   const validateAndSelectFile = (file: File) => {
+    if (disabled) return;
     setErrorMsg(null);
     setSelectedFileName(null);
 
@@ -34,6 +37,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   };
 
   const handleDrag = (e: React.DragEvent) => {
+    if (disabled) return;
     e.preventDefault();
     e.stopPropagation();
     if (e.type === 'dragenter' || e.type === 'dragover') {
@@ -44,6 +48,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   };
 
   const handleDrop = (e: React.DragEvent) => {
+    if (disabled) return;
     e.preventDefault();
     e.stopPropagation();
     setDragActive(false);
@@ -54,6 +59,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
   };
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (disabled) return;
     if (e.target.files && e.target.files[0]) {
       validateAndSelectFile(e.target.files[0]);
     }
@@ -66,14 +72,16 @@ export const FileUpload: React.FC<FileUploadProps> = ({
         onDragOver={handleDrag}
         onDragLeave={handleDrag}
         onDrop={handleDrop}
-        onClick={() => fileInputRef.current?.click()}
+        onClick={() => !disabled && fileInputRef.current?.click()}
         className={cn(
-          'border-2 border-dashed rounded-lg p-6 text-center cursor-pointer transition-colors flex flex-col items-center justify-center min-h-[120px]',
-          dragActive ? 'border-primary bg-primary-light/10' : 'border-slate-300 bg-white hover:bg-slate-50'
+          'border-2 border-dashed rounded-lg p-6 text-center transition-colors flex flex-col items-center justify-center min-h-[120px]',
+          disabled ? 'opacity-50 cursor-not-allowed bg-slate-100 border-slate-300' :
+          dragActive ? 'border-primary bg-primary-light/10 cursor-pointer' : 'border-slate-300 bg-white hover:bg-slate-50 cursor-pointer'
         )}
       >
         <input
           type="file"
+          disabled={disabled}
           ref={fileInputRef}
           onChange={handleChange}
           accept={accept}
@@ -98,7 +106,7 @@ export const FileUpload: React.FC<FileUploadProps> = ({
           <span className="text-sm font-semibold text-slate-800 break-all">{selectedFileName}</span>
         ) : (
           <p className="text-sm text-neutral font-medium">
-            Drag & drop your file here, or <span className="text-primary font-bold">browse</span>
+            {disabled ? 'Upload Disabled (Click Edit Profile to unlock)' : <>Drag & drop your file here, or <span className="text-primary font-bold">browse</span></>}
           </p>
         )}
         <p className="text-xs text-neutral-light/70 mt-1">

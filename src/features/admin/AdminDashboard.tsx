@@ -1,67 +1,82 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
-import { toast } from '@/components/ui/Toast';
+import { DashboardLayout } from '@/layouts/DashboardLayout';
+import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
-import { Badge } from '@/components/ui/Badge';
-import { StatusBadge } from '@/components/ui/StatusBadge';
-import { Dialog } from '@/components/ui/Dialog';
-import { Input } from '@/components/ui/Input';
-import { Select } from '@/components/ui/Select';
 import { TableSkeleton } from '@/components/ui/Loaders';
-import { DashboardLayout } from '@/layouts/DashboardLayout';
-import { analyticsEngine } from '@/services/engines/analyticsEngine';
-import { reportEngine } from '@/services/engines/reportEngine';
-import { auditEngine } from '@/utils/auditEngine';
 import { healthEngine } from '@/services/engines/healthEngine';
-import { featureFlagEngine } from '@/services/engines/featureFlagEngine';
-import type { FeatureFlagName } from '@/services/engines/featureFlagEngine';
-import { backupEngine } from '@/services/engines/backupEngine';
+
+// Pre-Phase Optimization: React.lazy() code-splitting for all 11 Admin Modules
+const OverviewModule = lazy(() => import('./components/OverviewModule'));
+const UserManagementModule = lazy(() => import('./components/UserManagementModule'));
+const RepairManagementModule = lazy(() => import('./components/RepairManagementModule'));
+const TechnicianApprovalsModule = lazy(() => import('./components/TechnicianApprovalsModule'));
+const CourierApprovalsModule = lazy(() => import('./components/CourierApprovalsModule'));
+const PaymentsModule = lazy(() => import('./components/PaymentsModule'));
+const AnalyticsModule = lazy(() => import('./components/AnalyticsModule'));
+const NotificationCenterModule = lazy(() => import('./components/NotificationCenterModule'));
+const SupportCenterModule = lazy(() => import('./components/SupportCenterModule'));
+const AuditLogsModule = lazy(() => import('./components/AuditLogsModule'));
+const PlatformSettingsModule = lazy(() => import('./components/PlatformSettingsModule'));
 
 export const AdminDashboard: React.FC = () => {
   const { user } = useAuth();
 
-  // Selected view tab
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'technicians' | 'deliveries' | 'customers' | 'repairs' | 'reports' | 'audit'>('dashboard');
+  // Active Admin Sub-tab
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'users' | 'repairs' | 'tech_approvals' | 'courier_approvals' | 'payments' | 'analytics' | 'notifications' | 'support' | 'audit' | 'settings'
+  >('overview');
 
-  // Database aggregates
-  const [overviewMetrics, setOverviewMetrics] = useState<any>(null);
+  // Loading State
+  const [loading, setLoading] = useState(true);
+
+  // Global Search State
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [globalSearchResults, setGlobalSearchResults] = useState<any[]>([]);
+  const [isSearching, setIsSearching] = useState(false);
+
+  // Aggregated Supabase Data
   const [usersList, setUsersList] = useState<any[]>([]);
   const [technicians, setTechnicians] = useState<any[]>([]);
   const [deliveries, setDeliveries] = useState<any[]>([]);
-  const [repairQueue, setRepairQueue] = useState<any[]>([]);
+  const [repairs, setRepairs] = useState<any[]>([]);
   const [payments, setPayments] = useState<any[]>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
-  
-  // Search & Filter state
-  const [auditFilterAction, setAuditFilterAction] = useState('');
-  const [auditSearchText, setAuditSearchText] = useState('');
-  
-  const [loading, setLoading] = useState(true);
-
-  // Modal actions
-  const [showOverrideModal, setShowOverrideModal] = useState(false);
-  const [selectedRepair, setSelectedRepair] = useState<any | null>(null);
-  const [overrideStatus, setOverrideStatus] = useState('');
-  const [assignedTechId, setAssignedTechId] = useState('');
-  const [assignedDeliveryId, setAssignedDeliveryId] = useState('');
-  
-  // Platform configs state
-  const [platformFee, setPlatformFee] = useState(5.0);
-  const [techShare, setTechShare] = useState(80);
-  const [deliveryFee, setDeliveryFee] = useState(10.0);
-  const [gstRate, setGstRate] = useState(18);
-
   const [healthStatus, setHealthStatus] = useState<any>(null);
-  const [featureFlags, setFeatureFlags] = useState<Record<FeatureFlagName, boolean>>({
-    'Video Consultation': true,
-    'Priority Repair': true,
-    'Emergency Repair': false,
-    'Coupons': true,
-    'Referral Program': false,
-    'B2B': false,
+
+  // Computed KPI Metrics
+  const [metrics, setMetrics] = useState({
+    totalCustomers: 0,
+    totalTechnicians: 0,
+    totalDeliveryPartners: 0,
+    totalRepairs: 0,
+    activeRepairs: 0,
+    pendingRepairs: 0,
+    completedRepairs: 0,
+    todayRevenue: 0,
+    monthlyRevenue: 0,
+    pendingTechApprovals: 0,
+    pendingCourierApprovals: 0,
+  });
+
+  // Charts Aggregate Data
+  const [chartsData, setChartsData] = useState<{
+    dailyRepairs: { date: string; count: number }[];
+    revenueTrend: { month: string; amount: number }[];
+    statusDistribution: { status: string; count: number; color: string }[];
+    brandDistribution: { brand: string; count: number }[];
+    topTechnicians: { name: string; jobs: number; rating: number }[];
+    topCouriers: { name: string; deliveries: number; rating: number }[];
+  }>({
+    dailyRepairs: [],
+    revenueTrend: [],
+    statusDistribution: [],
+    brandDistribution: [],
+    topTechnicians: [],
+    topCouriers: [],
   });
 
   useEffect(() => {
@@ -73,822 +88,403 @@ export const AdminDashboard: React.FC = () => {
   async function loadAdminWorkspace() {
     setLoading(true);
     try {
-      // 1. Fetch overview metrics from analyticsEngine
-      const metrics = await analyticsEngine.getOverviewMetrics();
-      setOverviewMetrics(metrics);
-
-      // Fetch health report from healthEngine
+      // 1. Fetch Health Status
       const health = await healthEngine.checkSystemHealth();
       setHealthStatus(health);
 
-      // Fetch flags from featureFlagEngine
-      const flags = featureFlagEngine.getAllFlags();
-      setFeatureFlags(flags);
+      // 2. Fetch Profiles
+      const { data: profData } = await (supabase.from('profiles') as any).select('*');
+      const allProfiles = profData || [];
+      setUsersList(allProfiles);
 
-      // 2. Fetch all profiles
-      const { data: profiles, error: profError } = await (supabase
-        .from('profiles') as any)
-        .select('*');
-      if (profError) throw profError;
-      setUsersList(profiles || []);
+      // 3. Fetch Technician Profiles
+      const { data: techData } = await (supabase.from('technician_profiles') as any).select(`
+        *,
+        profile:profile_id(full_name, email, phone_number, is_verified, account_status)
+      `);
+      const allTechs = techData || [];
+      setTechnicians(allTechs);
 
-      // 3. Fetch technicians profiles
-      const { data: techData, error: techError } = await (supabase
-        .from('technician_profiles') as any)
-        .select(`
-          *,
-          profile:profile_id(full_name, email, phone_number, is_verified, account_status)
-        `);
-      if (techError) throw techError;
-      setTechnicians(techData || []);
+      // 4. Fetch Delivery Partner Profiles
+      const { data: delData } = await (supabase.from('delivery_partner_profiles') as any).select(`
+        *,
+        profile:id(full_name, email, phone_number, is_verified, account_status)
+      `);
+      const allCouriers = delData || [];
+      setDeliveries(allCouriers);
 
-      // 4. Fetch deliveries lists (users with role delivery_partner)
-      const deliveryPartners = (profiles || []).filter((p: any) => p.role === 'delivery_partner');
-      setDeliveries(deliveryPartners);
+      // 5. Fetch Repairs
+      const { data: repairData } = await (supabase.from('repair_requests') as any).select(`
+        *,
+        pickup_address:pickup_address_id(*),
+        customer:customer_id(full_name, email, phone_number),
+        technician:technician_id(shop_name, shop_address, profile:profile_id(full_name, phone_number))
+      `).order('created_at', { ascending: false });
+      const allRepairs = repairData || [];
+      setRepairs(allRepairs);
 
-      // 5. Fetch repairs queue
-      const { data: repairs, error: repError } = await (supabase
-        .from('repair_requests') as any)
-        .select(`
-          *,
-          customer:customer_id(full_name),
-          technician:technician_id(shop_name)
-        `)
-        .order('created_at', { ascending: false });
-      if (repError) throw repError;
-      setRepairQueue(repairs || []);
+      // 6. Fetch Payments
+      const { data: payData } = await (supabase.from('payments') as any).select('*');
+      const allPayments = payData || [];
+      setPayments(allPayments);
 
-      // 6. Fetch payments
-      const { data: payData, error: payError } = await (supabase
-        .from('payments') as any)
-        .select('*');
-      if (payError) throw payError;
-      setPayments(payData || []);
-
-      // 7. Fetch audit logs
-      const { data: logData, error: logError } = await (supabase
-        .from('activity_logs') as any)
+      // 7. Fetch Activity Audit Logs
+      const { data: logsData } = await (supabase.from('activity_logs') as any)
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(200);
-      if (logError) throw logError;
-      setAuditLogs(logData || []);
+        .limit(100);
+      setAuditLogs(logsData || []);
 
-    } catch {
-      toast.error('Failed to load administrative parameters.');
+      // Compute KPI Aggregates
+      const totalCustomers = allProfiles.filter((p: any) => p.role === 'customer').length;
+      const totalTechnicians = allProfiles.filter((p: any) => p.role === 'technician').length;
+      const totalDeliveryPartners = allProfiles.filter((p: any) => p.role === 'delivery_partner').length;
+      const totalRepairs = allRepairs.length;
+
+      const activeRepairs = allRepairs.filter((r: any) => !['Completed', 'Cancelled'].includes(r.repair_status)).length;
+      const pendingRepairs = allRepairs.filter((r: any) => ['Requested', 'Pending', 'Submitted'].includes(r.repair_status)).length;
+      const completedRepairs = allRepairs.filter((r: any) => r.repair_status === 'Completed').length;
+
+      // Revenue Calculation
+      const todayStr = new Date().toISOString().slice(0, 10);
+      const startOfMonthStr = new Date(new Date().getFullYear(), new Date().getMonth(), 1).toISOString();
+
+      let todayRevenue = 0;
+      let monthlyRevenue = 0;
+
+      allPayments.forEach((p: any) => {
+        if (p.payment_status === 'Paid') {
+          const pAmount = Number(p.amount || 0);
+          if (p.created_at && p.created_at.startsWith(todayStr)) {
+            todayRevenue += pAmount;
+          }
+          if (p.created_at && p.created_at >= startOfMonthStr) {
+            monthlyRevenue += pAmount;
+          }
+        }
+      });
+
+      // Pending Approvals
+      const pendingTechApprovals = allProfiles.filter((p: any) => p.role === 'technician' && !p.is_verified).length;
+      const pendingCourierApprovals = allProfiles.filter((p: any) => p.role === 'delivery_partner' && !p.is_verified).length;
+
+      setMetrics({
+        totalCustomers,
+        totalTechnicians,
+        totalDeliveryPartners,
+        totalRepairs,
+        activeRepairs,
+        pendingRepairs,
+        completedRepairs,
+        todayRevenue,
+        monthlyRevenue,
+        pendingTechApprovals,
+        pendingCourierApprovals,
+      });
+
+      // Compute Visual Charts Data
+      // 1. Daily Repairs Trend (Last 7 Days)
+      const last7Days: { date: string; count: number }[] = [];
+      for (let i = 6; i >= 0; i--) {
+        const d = new Date();
+        d.setDate(d.getDate() - i);
+        const dayStr = d.toISOString().slice(0, 10);
+        const count = allRepairs.filter((r: any) => r.created_at && r.created_at.startsWith(dayStr)).length;
+        const label = d.toLocaleDateString('en-US', { weekday: 'short', month: 'numeric', day: 'numeric' });
+        last7Days.push({ date: label, count });
+      }
+
+      // 2. Revenue Trend (Last 6 Months)
+      const last6Months: { month: string; amount: number }[] = [];
+      for (let i = 5; i >= 0; i--) {
+        const d = new Date();
+        d.setMonth(d.getMonth() - i);
+        const monthLabel = d.toLocaleDateString('en-US', { month: 'short' });
+        const monthKey = d.toISOString().slice(0, 7);
+        const monthAmt = allPayments
+          .filter((p: any) => p.payment_status === 'Paid' && p.created_at && p.created_at.startsWith(monthKey))
+          .reduce((sum: number, p: any) => sum + Number(p.amount || 0), 0);
+        last6Months.push({ month: monthLabel, amount: monthAmt });
+      }
+
+      // 3. Status Distribution
+      const statusCounts: Record<string, { count: number; color: string }> = {
+        'Requested / Pending': { count: 0, color: '#f59e0b' },
+        'Assigned / Accepted': { count: 0, color: '#3b82f6' },
+        'In Repair / Diagnosis': { count: 0, color: '#8b5cf6' },
+        'Returning / Delivery': { count: 0, color: '#06b6d4' },
+        'Completed': { count: 0, color: '#10b981' },
+        'Cancelled': { count: 0, color: '#ef4444' },
+      };
+
+      allRepairs.forEach((r: any) => {
+        const st = r.repair_status;
+        if (['Requested', 'Pending', 'Submitted'].includes(st)) statusCounts['Requested / Pending'].count++;
+        else if (['Assigned', 'Pickup Assigned', 'Accepted'].includes(st)) statusCounts['Assigned / Accepted'].count++;
+        else if (['Diagnosis', 'Testing', 'Repaired', 'Laptop Picked'].includes(st)) statusCounts['In Repair / Diagnosis'].count++;
+        else if (['Ready for Delivery', 'Returning', 'ReachedCustomerForDelivery'].includes(st)) statusCounts['Returning / Delivery'].count++;
+        else if (st === 'Completed') statusCounts['Completed'].count++;
+        else if (st === 'Cancelled') statusCounts['Cancelled'].count++;
+      });
+
+      const statusDistribution = Object.entries(statusCounts).map(([status, info]) => ({
+        status,
+        count: info.count,
+        color: info.color,
+      }));
+
+      // 4. Brand Distribution
+      const brandMap: Record<string, number> = {};
+      allRepairs.forEach((r: any) => {
+        const b = r.brand || 'Other';
+        brandMap[b] = (brandMap[b] || 0) + 1;
+      });
+
+      const brandDistribution = Object.entries(brandMap)
+        .map(([brand, count]) => ({ brand, count }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 5);
+
+      // 5. Top Technicians
+      const topTechs = allTechs
+        .map((t: any) => ({
+          name: t.shop_name || t.profile?.full_name || 'Tech',
+          jobs: t.completed_repairs || allRepairs.filter((r: any) => r.technician_id === t.id && r.repair_status === 'Completed').length,
+          rating: Number(t.average_rating || 5.0),
+        }))
+        .sort((a: any, b: any) => b.jobs - a.jobs)
+        .slice(0, 5);
+
+      // 6. Top Couriers
+      const topCouriers = allCouriers
+        .map((c: any) => ({
+          name: c.profile?.full_name || 'Courier Partner',
+          deliveries: allRepairs.filter((r: any) => r.delivery_partner_id === c.id && r.repair_status === 'Completed').length,
+          rating: Number(c.rating || 5.0),
+        }))
+        .sort((a: any, b: any) => b.deliveries - a.deliveries)
+        .slice(0, 5);
+
+      setChartsData({
+        dailyRepairs: last7Days,
+        revenueTrend: last6Months,
+        statusDistribution,
+        brandDistribution,
+        topTechnicians: topTechs,
+        topCouriers: topCouriers,
+      });
+    } catch (err: any) {
+      console.error('Failed to load admin workspace:', err);
     } finally {
       setLoading(false);
     }
   }
 
-  // Technician approval/suspend operations
-  const handleUpdateTechnicianStatus = async (techId: string, profileId: string, verified: boolean, status: string) => {
-    try {
-      const { error: profileErr } = await (supabase
-        .from('profiles') as any)
-        .update({
-          is_verified: verified,
-          account_status: status,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', profileId);
-
-      if (profileErr) throw profileErr;
-
-      await auditEngine.logAdminAction(`tech_status_${status}`, techId, {
-        userId: user!.id,
-        role: 'admin',
-      });
-
-      toast.success('Technician status updated successfully.');
-      loadAdminWorkspace();
-    } catch (err: any) {
-      toast.error(err.message || 'Status update failed.');
+  // Global Multi-Entity Search
+  const handleGlobalSearch = (query: string) => {
+    setGlobalSearch(query);
+    if (!query.trim()) {
+      setGlobalSearchResults([]);
+      setIsSearching(false);
+      return;
     }
-  };
+    setIsSearching(true);
+    const q = query.toLowerCase();
 
-  const handleUpdateTechClass = async (techId: string, nextClass: string) => {
-    try {
-      const { error } = await (supabase
-        .from('technician_profiles') as any)
-        .update({
-          technician_class: nextClass,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', techId);
+    const results: any[] = [];
 
-      if (error) throw error;
-
-      await auditEngine.logAdminAction(`tech_class_promote_${nextClass}`, techId, {
-        userId: user!.id,
-        role: 'admin',
-      });
-
-      toast.success(`Technician class promoted to ${nextClass}`);
-      loadAdminWorkspace();
-    } catch (err: any) {
-      toast.error(err.message || 'Promotion failed.');
-    }
-  };
-
-  const handleUpdateDeliveryStatus = async (partnerId: string, status: string) => {
-    try {
-      const { error } = await (supabase
-        .from('profiles') as any)
-        .update({
-          account_status: status,
-          updated_at: new Date().toISOString(),
-        })
-        .eq('id', partnerId);
-
-      if (error) throw error;
-
-      await auditEngine.logAdminAction(`delivery_status_${status}`, partnerId, {
-        userId: user!.id,
-        role: 'admin',
-      });
-
-      toast.success('Delivery partner status updated.');
-      loadAdminWorkspace();
-    } catch (err: any) {
-      toast.error(err.message || 'Update failed.');
-    }
-  };
-
-  // Repair Status override & Assignments modal
-  const handleOpenOverride = (repair: any) => {
-    setSelectedRepair(repair);
-    setOverrideStatus(repair.repair_status);
-    setAssignedTechId(repair.technician_id || '');
-    setAssignedDeliveryId(repair.delivery_partner_id || '');
-    setShowOverrideModal(true);
-  };
-
-  const handleApplyOverride = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedRepair) return;
-
-    try {
-      const payload: any = {
-        repair_status: overrideStatus,
-        technician_id: assignedTechId || null,
-        delivery_partner_id: assignedDeliveryId || null,
-        updated_at: new Date().toISOString(),
-      };
-
-      const { error } = await (supabase
-        .from('repair_requests') as any)
-        .update(payload)
-        .eq('id', selectedRepair.id);
-
-      if (error) throw error;
-
-      // Automatically create, update, or remove delivery_assignments based on assignedDeliveryId
-      if (assignedDeliveryId) {
-        // Check if an assignment already exists for this repair request
-        const { data: existingAssignment, error: getAssErr } = await (supabase
-          .from('delivery_assignments') as any)
-          .select('id, delivery_partner_id')
-          .eq('repair_request_id', selectedRepair.id)
-          .maybeSingle();
-
-        if (getAssErr) throw getAssErr;
-
-        if (existingAssignment) {
-          if (existingAssignment.delivery_partner_id !== assignedDeliveryId) {
-            // Update existing assignment with the new delivery partner
-            const { error: updateAssErr } = await (supabase
-              .from('delivery_assignments') as any)
-              .update({
-                delivery_partner_id: assignedDeliveryId,
-                updated_at: new Date().toISOString(),
-              })
-              .eq('id', existingAssignment.id);
-
-            if (updateAssErr) throw updateAssErr;
-          }
-        } else {
-          // Insert new delivery assignment
-          const { error: insertAssErr } = await (supabase
-            .from('delivery_assignments') as any)
-            .insert({
-              repair_request_id: selectedRepair.id,
-              delivery_partner_id: assignedDeliveryId,
-              pickup_otp: 'Pending',
-              delivery_otp: 'Pending',
-              status: 'Assigned',
-            });
-
-          if (insertAssErr) throw insertAssErr;
-        }
-      } else {
-        // If no delivery partner is assigned, remove any existing delivery assignment
-        const { error: deleteAssErr } = await (supabase
-          .from('delivery_assignments') as any)
-          .delete()
-          .eq('repair_request_id', selectedRepair.id);
-
-        if (deleteAssErr && deleteAssErr.code !== 'PGRST116') {
-          throw deleteAssErr;
-        }
+    // Search Repairs
+    repairs.forEach((r) => {
+      if (
+        r.id.toLowerCase().includes(q) ||
+        (r.brand || '').toLowerCase().includes(q) ||
+        (r.model || '').toLowerCase().includes(q)
+      ) {
+        results.push({ type: 'Repair Order', title: `${r.brand} ${r.model}`, subtitle: `ID: #${r.id.slice(0, 8)}`, tab: 'repairs' });
       }
+    });
 
-      // Log status history transition remarks
-      await (supabase.from('repair_status_history') as any).insert({
-        repair_request_id: selectedRepair.id,
-        status: overrideStatus,
-        remarks: `Manual override update applied by administrator: status changed to ${overrideStatus}.`,
-        changed_by: user?.id,
-      });
+    // Search Users
+    usersList.forEach((u) => {
+      if (
+        (u.full_name || '').toLowerCase().includes(q) ||
+        (u.email || '').toLowerCase().includes(q) ||
+        (u.phone_number || '').includes(q)
+      ) {
+        results.push({ type: `User (${u.role})`, title: u.full_name || u.email, subtitle: `${u.email} | ${u.phone_number || ''}`, tab: 'users' });
+      }
+    });
 
-      await auditEngine.logAdminAction('repair_status_override', selectedRepair.id, {
-        userId: user!.id,
-        role: 'admin',
-        metadata: { from: selectedRepair.repair_status, to: overrideStatus },
-      });
-
-      toast.success('Repair request state and delivery assignments updated successfully.');
-      setShowOverrideModal(false);
-      loadAdminWorkspace();
-    } catch (err: any) {
-      console.error(err);
-      toast.error(err.message || 'Failed to override repair queue variables.');
-    }
+    setGlobalSearchResults(results.slice(0, 8));
   };
-
-  // Reports downloads simulations using reportEngine
-  const handleExportCsv = (dataList: any[], filename: string) => {
-    const csvContent = reportEngine.exportToCsv(dataList, filename);
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', filename);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    toast.success(`${filename} exported successfully.`);
-  };
-
-  const handleExportPdf = (data: any, filename: string) => {
-    const pdfContent = reportEngine.exportToPdf(data, filename);
-    const blob = new Blob([pdfContent], { type: 'application/pdf' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', filename);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    toast.success(`${filename} PDF generated successfully.`);
-  };
-
-  const handleToggleFlag = (flagName: FeatureFlagName) => {
-    const nextVal = !featureFlags[flagName];
-    featureFlagEngine.setFlag(flagName, nextVal);
-    setFeatureFlags((prev) => ({ ...prev, [flagName]: nextVal }));
-    toast.success(`Feature Flag '${flagName}' toggled to ${nextVal ? 'ON' : 'OFF'}.`);
-  };
-
-  const handleExportBackup = () => {
-    const settings = { platformFee, techShare, deliveryFee, gstRate };
-    const reports = { totalRevenue: overviewMetrics?.totalRevenue || 0 };
-    const backupJson = backupEngine.generateBackupPayload({ settings, reports });
-
-    const blob = new Blob([backupJson], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.setAttribute('href', url);
-    link.setAttribute('download', `pcwyse_backup_${new Date().toISOString().slice(0, 10)}.json`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    toast.success('Platform configurations backup file exported.');
-  };
-
-  if (loading) {
-    return (
-      <DashboardLayout>
-        <TableSkeleton rows={4} cols={5} />
-      </DashboardLayout>
-    );
-  }
-
-  const customersList = usersList.filter((u) => u.role === 'customer');
 
   return (
     <DashboardLayout>
-      <div className="space-y-8 pb-10">
-        {/* Header Panel */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 border-b pb-5">
+      <div className="space-y-6 pb-12">
+        {/* Top Header & Global Search Bar */}
+        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 bg-slate-900 text-white p-5 rounded-2xl shadow-xl border border-slate-800">
           <div>
-            <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Admin Live Console</h1>
-            <p className="text-sm text-neutral mt-1">
-              Verify platform diagnostics, manually route repairs queue, toggle practitioner approvals, and view audit history.
-            </p>
+            <div className="flex items-center gap-2">
+              <span className="text-2xl">👑</span>
+              <h1 className="text-xl font-black tracking-tight text-white">PCWyse Enterprise Admin Console</h1>
+            </div>
+            <p className="text-xs text-slate-400 mt-1">Real-time Operations, User Controls, Financials & Audits</p>
+          </div>
+
+          {/* Global Multi-Entity Search Bar */}
+          <div className="relative w-full md:w-80">
+            <Input
+              placeholder="🔍 Global Search (ID, Phone, Email)..."
+              value={globalSearch}
+              onChange={(e) => handleGlobalSearch(e.target.value)}
+              className="text-xs bg-slate-800/90 border-slate-700 text-white placeholder-slate-400 focus:ring-indigo-500"
+            />
+            {isSearching && globalSearchResults.length > 0 && (
+              <div className="absolute top-full left-0 right-0 mt-2 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl z-50 overflow-hidden text-xs">
+                {globalSearchResults.map((res, idx) => (
+                  <div
+                    key={idx}
+                    onClick={() => {
+                      setActiveTab(res.tab);
+                      setGlobalSearch('');
+                      setIsSearching(false);
+                    }}
+                    className="p-2.5 hover:bg-slate-700/80 cursor-pointer border-b border-slate-700/50 flex justify-between items-center"
+                  >
+                    <div>
+                      <p className="font-bold text-white">{res.title}</p>
+                      <p className="text-[10px] text-slate-400">{res.subtitle}</p>
+                    </div>
+                    <span className="text-[10px] font-bold text-indigo-400 bg-indigo-950 px-2 py-0.5 rounded border border-indigo-800">
+                      {res.type}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
 
-        {/* Console Tab switcher */}
-        <div className="flex flex-wrap gap-2 border-b pb-2">
-          {['dashboard', 'technicians', 'deliveries', 'customers', 'repairs', 'reports', 'audit'].map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setActiveTab(tab as any)}
-              className={`px-4 py-2 text-xs font-bold rounded-lg border uppercase tracking-wider transition-all ${
-                activeTab === tab
-                  ? 'bg-primary text-white border-primary shadow'
-                  : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-              }`}
+        {/* Primary Sub-Navigation Bar */}
+        <div className="flex gap-2 overflow-x-auto pb-2 border-b border-slate-200 dark:border-slate-800">
+          {[
+            { id: 'overview', label: '📊 Overview' },
+            { id: 'users', label: '👥 User Management' },
+            { id: 'repairs', label: '🛠️ Repairs' },
+            { id: 'tech_approvals', label: '🛡️ Tech Approvals' },
+            { id: 'courier_approvals', label: '🚚 Courier Approvals' },
+            { id: 'payments', label: '💳 Financials' },
+            { id: 'analytics', label: '📈 Analytics' },
+            { id: 'notifications', label: '📢 Notifications' },
+            { id: 'support', label: '🎫 Support Desk' },
+            { id: 'audit', label: '📜 Audit Logs' },
+            { id: 'settings', label: '⚙️ Settings' },
+          ].map((tab) => (
+            <Button
+              key={tab.id}
+              variant={activeTab === tab.id ? 'primary' : 'outline'}
+              size="sm"
+              onClick={() => setActiveTab(tab.id as any)}
+              className="text-xs font-bold whitespace-nowrap"
             >
-              {tab}
-            </button>
+              {tab.label}
+            </Button>
           ))}
         </div>
 
-        {/* TAB 1: OVERVIEW METRICS */}
-        {activeTab === 'dashboard' && overviewMetrics && (
-          <div className="space-y-6">
-            <div className="grid gap-4 sm:grid-cols-4">
-              <Card className="p-5 border-slate-200 shadow-sm">
-                <p className="text-xs font-bold text-slate-400 uppercase">Gross Revenue</p>
-                <h3 className="text-2xl font-extrabold text-slate-800 mt-1">${overviewMetrics.totalRevenue.toFixed(2)}</h3>
-              </Card>
-              <Card className="p-5 border-slate-200 shadow-sm">
-                <p className="text-xs font-bold text-slate-400 uppercase">Active Repairs</p>
-                <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{overviewMetrics.activeRepairsCount} Devices</h3>
-              </Card>
-              <Card className="p-5 border-slate-200 shadow-sm">
-                <p className="text-xs font-bold text-slate-400 uppercase">Registered Customers</p>
-                <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{customersList.length} Accounts</h3>
-              </Card>
-              <Card className="p-5 border-slate-200 shadow-sm">
-                <p className="text-xs font-bold text-slate-400 uppercase">SLA Compliance Rate</p>
-                <h3 className="text-2xl font-extrabold text-slate-800 mt-1">{overviewMetrics.slaComplianceRate}%</h3>
-              </Card>
-            </div>
-
-            {/* Quick configurations block */}
-            <Card className="p-6 border-slate-200 shadow-md space-y-6">
-              <h3 className="text-base font-bold text-slate-800 border-b pb-2">Global Pricing Variable Configuration</h3>
-              <div className="grid gap-4 sm:grid-cols-4">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Platform Commission Fee ($)</label>
-                  <Input type="number" step="0.5" value={platformFee} onChange={(e) => setPlatformFee(Number(e.target.value))} />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Technician Subtotal Share (%)</label>
-                  <Input type="number" max="100" min="0" value={techShare} onChange={(e) => setTechShare(Number(e.target.value))} />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Base Delivery Flat Fee ($)</label>
-                  <Input type="number" step="1" value={deliveryFee} onChange={(e) => setDeliveryFee(Number(e.target.value))} />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">GST Placeholder Rate (%)</label>
-                  <Input type="number" max="100" min="0" value={gstRate} onChange={(e) => setGstRate(Number(e.target.value))} />
-                </div>
-              </div>
-              <div className="flex justify-end pt-3">
-                <Button onClick={() => toast.success('Platform financial parameters updated successfully.')}>
-                  Apply Config Settings
-                </Button>
-              </div>
-            </Card>
-
-            {/* System Health & Feature Flags Grid */}
-            <div className="grid gap-6 md:grid-cols-2">
-              {/* Health Panel */}
-              {healthStatus && (
-                <Card className="p-6 border-slate-200 shadow-md space-y-4">
-                  <h3 className="text-base font-bold text-slate-800 border-b pb-2">System Infrastructure Health</h3>
-                  <div className="grid grid-cols-2 gap-4 text-xs">
-                    <div className="flex items-center gap-2">
-                      <span className={`h-2.5 w-2.5 rounded-full ${healthStatus.database === 'healthy' ? 'bg-success' : 'bg-danger'}`} />
-                      <span>Database: <strong>{healthStatus.database}</strong></span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`h-2.5 w-2.5 rounded-full ${healthStatus.storage === 'healthy' ? 'bg-success' : 'bg-danger'}`} />
-                      <span>Storage Buckets: <strong>{healthStatus.storage}</strong></span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`h-2.5 w-2.5 rounded-full ${healthStatus.realtime === 'healthy' ? 'bg-success' : 'bg-danger'}`} />
-                      <span>Realtime Gateway: <strong>{healthStatus.realtime}</strong></span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`h-2.5 w-2.5 rounded-full ${healthStatus.paymentProvider === 'healthy' ? 'bg-success' : 'bg-danger'}`} />
-                      <span>Razorpay: <strong>{healthStatus.paymentProvider}</strong></span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`h-2.5 w-2.5 rounded-full ${healthStatus.videoProvider === 'healthy' ? 'bg-success' : 'bg-danger'}`} />
-                      <span>Daily RTC: <strong>{healthStatus.videoProvider}</strong></span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <span className={`h-2.5 w-2.5 rounded-full ${healthStatus.mapsProvider === 'healthy' ? 'bg-success' : 'bg-danger'}`} />
-                      <span>Maps Engine: <strong>{healthStatus.mapsProvider}</strong></span>
-                    </div>
-                  </div>
-                  <div className="pt-2 text-xs border-t text-slate-500 font-semibold flex justify-between">
-                    <span>API Connection Latency:</span>
-                    <span className="text-primary font-bold">{healthStatus.apiLatencyMs} ms</span>
-                  </div>
-                </Card>
-              )}
-
-              {/* Feature Flags Panel */}
-              <Card className="p-6 border-slate-200 shadow-md space-y-4">
-                <h3 className="text-base font-bold text-slate-800 border-b pb-2">Platform Feature Toggle Overrides</h3>
-                <div className="space-y-3 text-xs">
-                  {Object.keys(featureFlags).map((flag) => {
-                    const isFlagEnabled = featureFlags[flag as FeatureFlagName];
-                    return (
-                      <div key={flag} className="flex items-center justify-between font-semibold">
-                        <span className="text-slate-700">{flag}</span>
-                        <div className="flex items-center gap-2">
-                          <span className={`text-[10px] uppercase font-bold ${isFlagEnabled ? 'text-success' : 'text-slate-400'}`}>
-                            {isFlagEnabled ? 'Active' : 'Disabled'}
-                          </span>
-                          <button
-                            onClick={() => handleToggleFlag(flag as FeatureFlagName)}
-                            className={`w-9 h-5 flex items-center rounded-full p-0.5 transition-colors ${
-                              isFlagEnabled ? 'bg-success justify-end' : 'bg-slate-300 justify-start'
-                            }`}
-                          >
-                            <span className="bg-white w-4 h-4 rounded-full shadow-md" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </Card>
-            </div>
-
-            {/* Backups Panel */}
-            <Card className="p-6 border-slate-200 shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <h3 className="text-base font-bold text-slate-800">System Configurations Backup Export</h3>
-                <p className="text-xs text-neutral mt-1">Download backup files containing pricing parameters, commissions, and transaction logs snapshots.</p>
-              </div>
-              <Button onClick={handleExportBackup}>
-                Export Settings Backup
-              </Button>
-            </Card>
-          </div>
-        )}
-
-        {/* TAB 2: TECHNICIANS WORKSPACE */}
-        {activeTab === 'technicians' && (
-          <Card className="p-4 border-slate-200 shadow-md">
-            <h3 className="font-bold text-slate-800 text-sm mb-4">Verification & Class Management</h3>
-            <div className="overflow-x-auto text-xs">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b font-bold text-slate-600">
-                    <th className="p-3">Technician / Shop Name</th>
-                    <th className="p-3">Email / Phone</th>
-                    <th className="p-3 text-center">Class</th>
-                    <th className="p-3 text-center">Avg Rating</th>
-                    <th className="p-3 text-center">Manual approval</th>
-                    <th className="p-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-semibold text-slate-700">
-                  {technicians.map((tech) => (
-                    <tr key={tech.id} className="hover:bg-slate-50">
-                      <td className="p-3">
-                        <p className="font-bold">{tech.profile?.full_name}</p>
-                        <span className="text-[10px] text-slate-400 font-normal">{tech.shop_name || 'Freelance Tech'}</span>
-                      </td>
-                      <td className="p-3">
-                        <p>{tech.profile?.email}</p>
-                        <span className="text-[10px] text-slate-400 font-normal">{tech.profile?.phone_number}</span>
-                      </td>
-                      <td className="p-3 text-center">
-                        <Badge variant="primary">{tech.technician_class}</Badge>
-                      </td>
-                      <td className="p-3 text-center">★ {tech.average_rating || '5.0'}</td>
-                      <td className="p-3 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            tech.profile?.is_verified ? 'bg-success/10 text-success' : 'bg-warning/10 text-warning'
-                          }`}
-                        >
-                          {tech.profile?.is_verified ? 'Verified' : 'Pending'}
-                        </span>
-                      </td>
-                      <td className="p-3 text-right space-x-1">
-                        {!tech.profile?.is_verified ? (
-                          <Button
-                            size="sm"
-                            onClick={() => handleUpdateTechnicianStatus(tech.id, tech.profile_id, true, 'Active')}
-                          >
-                            Approve Profile
-                          </Button>
-                        ) : (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={() => handleUpdateTechnicianStatus(tech.id, tech.profile_id, false, 'Suspended')}
-                          >
-                            Suspend Tech
-                          </Button>
-                        )}
-                        <Select
-                          className="inline-block w-16 p-1 text-[10px]"
-                          options={[
-                            { value: 'A', label: 'Class A' },
-                            { value: 'B', label: 'Class B' },
-                            { value: 'C', label: 'Class C' },
-                          ]}
-                          value={tech.technician_class}
-                          onChange={(e) => handleUpdateTechClass(tech.id, e.target.value)}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+        {/* Main Content Area with React.Suspense Lazy-loading */}
+        {loading ? (
+          <Card className="p-8">
+            <TableSkeleton rows={5} />
           </Card>
-        )}
+        ) : (
+          <Suspense
+            fallback={
+              <Card className="p-8">
+                <TableSkeleton rows={5} />
+              </Card>
+            }
+          >
+            {activeTab === 'overview' && (
+              <OverviewModule metrics={metrics} chartsData={chartsData} healthStatus={healthStatus} />
+            )}
 
-        {/* TAB 3: DELIVERIES WORKSPACE */}
-        {activeTab === 'deliveries' && (
-          <Card className="p-4 border-slate-200 shadow-md">
-            <h3 className="font-bold text-slate-800 text-sm mb-4">Logistics Courier Registry</h3>
-            <div className="overflow-x-auto text-xs">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b font-bold text-slate-600">
-                    <th className="p-3">Partner Name</th>
-                    <th className="p-3">Contact Email</th>
-                    <th className="p-3 text-center">Account Status</th>
-                    <th className="p-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-semibold text-slate-700">
-                  {deliveries.map((partner) => (
-                    <tr key={partner.id} className="hover:bg-slate-50">
-                      <td className="p-3 font-bold">{partner.full_name}</td>
-                      <td className="p-3">{partner.email}</td>
-                      <td className="p-3 text-center">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            partner.account_status === 'Active'
-                              ? 'bg-success/10 text-success'
-                              : partner.account_status === 'Suspended'
-                              ? 'bg-danger/10 text-danger'
-                              : 'bg-warning/10 text-warning'
-                          }`}
-                        >
-                          {partner.account_status}
-                        </span>
-                      </td>
-                      <td className="p-3 text-right space-x-1">
-                        {partner.account_status !== 'Active' ? (
-                          <Button size="sm" onClick={() => handleUpdateDeliveryStatus(partner.id, 'Active')}>
-                            Activate Courier
-                          </Button>
-                        ) : (
-                          <Button size="sm" variant="outline" onClick={() => handleUpdateDeliveryStatus(partner.id, 'Suspended')}>
-                            Suspend Courier
-                          </Button>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        )}
+            {activeTab === 'users' && (
+              <UserManagementModule
+                users={usersList}
+                technicianProfiles={technicians}
+                deliveryProfiles={deliveries}
+                repairs={repairs}
+                adminUserId={user?.id || ''}
+                onRefresh={loadAdminWorkspace}
+              />
+            )}
 
-        {/* TAB 4: CUSTOMERS LIST */}
-        {activeTab === 'customers' && (
-          <Card className="p-4 border-slate-200 shadow-md">
-            <h3 className="font-bold text-slate-800 text-sm mb-4">Registered Client Accounts</h3>
-            <div className="overflow-x-auto text-xs">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b font-bold text-slate-600">
-                    <th className="p-3">Customer Name</th>
-                    <th className="p-3">Email Address</th>
-                    <th className="p-3">Registered Date</th>
-                    <th className="p-3 text-center">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-semibold text-slate-700">
-                  {customersList.map((cust) => (
-                    <tr key={cust.id} className="hover:bg-slate-50">
-                      <td className="p-3 font-bold">{cust.full_name}</td>
-                      <td className="p-3">{cust.email}</td>
-                      <td className="p-3">{new Date(cust.created_at).toLocaleDateString()}</td>
-                      <td className="p-3 text-center">
-                        <span className="px-2 py-0.5 rounded-full text-[10px] bg-success/10 text-success font-extrabold">
-                          {cust.account_status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        )}
+            {activeTab === 'repairs' && (
+              <RepairManagementModule
+                repairs={repairs}
+                technicians={technicians}
+                deliveries={deliveries}
+                adminUserId={user?.id || ''}
+                onRefresh={loadAdminWorkspace}
+              />
+            )}
 
-        {/* TAB 5: REPAIR QUEUE OPERATIONALS */}
-        {activeTab === 'repairs' && (
-          <Card className="p-4 border-slate-200 shadow-md">
-            <h3 className="font-bold text-slate-800 text-sm mb-4">Live Repairs Dispatch Queue</h3>
-            <div className="overflow-x-auto text-xs">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b font-bold text-slate-600">
-                    <th className="p-3">Repair ID</th>
-                    <th className="p-3">Client</th>
-                    <th className="p-3">Laptop details</th>
-                    <th className="p-3">Assigned Tech</th>
-                    <th className="p-3">Queue Status</th>
-                    <th className="p-3 text-right">Operations</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-semibold text-slate-700">
-                  {repairQueue.map((repair) => (
-                    <tr key={repair.id} className="hover:bg-slate-50">
-                      <td className="p-3 font-mono">#{repair.id.slice(0, 8)}</td>
-                      <td className="p-3 font-bold">{repair.customer?.full_name}</td>
-                      <td className="p-3">{repair.brand} {repair.model}</td>
-                      <td className="p-3">{repair.technician?.shop_name || 'Unassigned'}</td>
-                      <td className="p-3">
-                        <StatusBadge status={repair.repair_status} type="repair" />
-                      </td>
-                      <td className="p-3 text-right">
-                        <Button size="sm" onClick={() => handleOpenOverride(repair)}>
-                          Override / Dispatch Tech
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
-        )}
+            {activeTab === 'tech_approvals' && (
+              <TechnicianApprovalsModule
+                technicians={technicians}
+                adminUserId={user?.id || ''}
+                onRefresh={loadAdminWorkspace}
+              />
+            )}
 
-        {/* TAB 6: REPORTS BROWSER */}
-        {activeTab === 'reports' && (
-          <div className="grid gap-6 sm:grid-cols-2">
-            <Card className="p-5 border-slate-200 shadow-md space-y-4">
-              <h4 className="font-bold text-slate-800 text-sm">Revenue Monthly breakdowns</h4>
-              <p className="text-xs text-neutral">Export gross payments lists detailing priority surcharges, fees and collected taxes.</p>
-              <div className="flex gap-2">
-                <Button size="sm" onClick={() => handleExportCsv(payments, 'Revenue_Monthly_Report.csv')}>
-                  Download CSV
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => handleExportPdf(reportEngine.generateRevenueReport(payments), 'Revenue_Monthly_Report.pdf')}>
-                  Download PDF Outline
-                </Button>
-              </div>
-            </Card>
-            <Card className="p-5 border-slate-200 shadow-md space-y-4">
-              <h4 className="font-bold text-slate-800 text-sm">Technician Performance Summary</h4>
-              <p className="text-xs text-neutral">Export completion metrics per active technician profiles, tracking SLA timelines.</p>
-              <div className="flex gap-2">
-                <Button size="sm" onClick={() => handleExportCsv(technicians, 'Technician_Performance_Report.csv')}>
-                  Download CSV
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => handleExportPdf(reportEngine.generateTechnicianReport(technicians, repairQueue), 'Technician_Performance_Report.pdf')}>
-                  Download PDF Outline
-                </Button>
-              </div>
-            </Card>
-          </div>
-        )}
+            {activeTab === 'courier_approvals' && (
+              <CourierApprovalsModule
+                deliveries={deliveries}
+                adminUserId={user?.id || ''}
+                onRefresh={loadAdminWorkspace}
+              />
+            )}
 
-        {/* TAB 7: IMMUTABLE AUDIT VIEWER */}
-        {activeTab === 'audit' && (
-          <Card className="p-5 border-slate-200 shadow-md space-y-4">
-            <div className="flex flex-col sm:flex-row gap-4 items-start sm:items-center justify-between">
-              <h3 className="font-bold text-slate-800 text-sm">Immutable Activity logs browser</h3>
-              
-              {/* Search & filter options */}
-              <div className="flex gap-2 w-full sm:w-auto text-xs">
-                <Input
-                  placeholder="Filter by action name..."
-                  value={auditFilterAction}
-                  onChange={(e) => setAuditFilterAction(e.target.value)}
-                  className="w-40"
-                />
-                <Input
-                  placeholder="Search device/details..."
-                  value={auditSearchText}
-                  onChange={(e) => setAuditSearchText(e.target.value)}
-                  className="w-48"
-                />
-              </div>
-            </div>
-
-            <div className="overflow-x-auto text-[11px] max-h-96 overflow-y-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-50 border-b font-bold text-slate-500 font-mono">
-                    <th className="p-2.5">Time Log</th>
-                    <th className="p-2.5">User ID</th>
-                    <th className="p-2.5">IP Address</th>
-                    <th className="p-2.5">Details (Activity Payload)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 font-mono text-slate-600">
-                  {auditLogs
-                    .filter((log) => {
-                      if (auditFilterAction && !log.activity.includes(auditFilterAction)) return false;
-                      if (auditSearchText && !log.device.toLowerCase().includes(auditSearchText.toLowerCase()) && !log.activity.toLowerCase().includes(auditSearchText.toLowerCase())) return false;
-                      return true;
-                    })
-                    .map((log) => (
-                      <tr key={log.id} className="hover:bg-slate-50">
-                        <td className="p-2.5 whitespace-nowrap">{new Date(log.created_at).toLocaleString()}</td>
-                        <td className="p-2.5">{log.user_id || 'anonymous'}</td>
-                        <td className="p-2.5">{log.ip_address || '127.0.0.1'}</td>
-                        <td className="p-2.5 max-w-sm truncate" title={log.activity}>
-                          {log.activity}
-                        </td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-          </Card>
+            {activeTab === 'payments' && (
+              <PaymentsModule
+                payments={payments}
+                adminUserId={user?.id || ''}
+                onRefresh={loadAdminWorkspace}
+              />
+            )}
+            {activeTab === 'analytics' && (
+              <AnalyticsModule
+                repairs={repairs}
+                payments={payments}
+                technicians={technicians}
+                deliveries={deliveries}
+              />
+            )}
+            {activeTab === 'notifications' && (
+              <NotificationCenterModule
+                adminUserId={user?.id || ''}
+                users={usersList}
+              />
+            )}
+            {activeTab === 'support' && (
+              <SupportCenterModule
+                adminUserId={user?.id || ''}
+                repairs={repairs}
+              />
+            )}
+            {activeTab === 'audit' && <AuditLogsModule auditLogs={auditLogs} />}
+            {activeTab === 'settings' && (
+              <PlatformSettingsModule
+                adminUserId={user?.id || ''}
+                healthStatus={healthStatus}
+              />
+            )}
+          </Suspense>
         )}
       </div>
-
-      <Dialog
-        isOpen={showOverrideModal}
-        onClose={() => setShowOverrideModal(false)}
-        title="Emergency Overrides Console (Admin Override)"
-      >
-        {selectedRepair && (
-          <form onSubmit={handleApplyOverride} className="space-y-4 text-xs">
-            <p className="text-neutral mb-2">
-              Apply emergency manual overrides to status settings, cancel assignments, or force assign/reassign technicians and delivery partners.
-            </p>
-
-            <div className="space-y-1">
-              <label className="font-bold text-slate-700">Emergency Override Status / Cancel Assignment</label>
-              <Select
-                options={[
-                  { value: 'Submitted', label: 'Submitted' },
-                  { value: 'Accepted', label: 'Accepted' },
-                  { value: 'Pickup Assigned', label: 'Pickup Assigned' },
-                  { value: 'Laptop Picked', label: 'Laptop Picked' },
-                  { value: 'Diagnosis', label: 'Diagnosis' },
-                  { value: 'Repairing', label: 'Repairing' },
-                  { value: 'Testing', label: 'Testing' },
-                  { value: 'Returning', label: 'Returning' },
-                  { value: 'Delivered', label: 'Delivered' },
-                  { value: 'Completed', label: 'Completed' },
-                  { value: 'Cancelled', label: 'Cancelled' },
-                ]}
-                value={overrideStatus}
-                onChange={(e) => setOverrideStatus(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-bold text-slate-700">Emergency Force Assign / Reassign Technician</label>
-              <Select
-                options={[
-                  { value: '', label: 'Unassigned (Cancel Assignment)' },
-                  ...technicians.map((t) => ({ value: t.id, label: t.profile?.full_name || 'Freelancer' })),
-                ]}
-                value={assignedTechId}
-                onChange={(e) => setAssignedTechId(e.target.value)}
-              />
-            </div>
-
-            <div className="space-y-1">
-              <label className="font-bold text-slate-700">Emergency Force Assign / Reassign Delivery Partner</label>
-              <Select
-                options={[
-                  { value: '', label: 'Unassigned (Cancel Assignment)' },
-                  ...deliveries.map((d) => ({ value: d.id, label: d.full_name })),
-                ]}
-                value={assignedDeliveryId}
-                onChange={(e) => setAssignedDeliveryId(e.target.value)}
-              />
-            </div>
-
-            <Button type="submit" className="w-full mt-4">
-              Apply Changes
-            </Button>
-          </form>
-        )}
-      </Dialog>
     </DashboardLayout>
   );
 };
+
 export default AdminDashboard;

@@ -11,8 +11,9 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
-import { Map } from '@/components/ui/Map';
+const Map = React.lazy(() => import('@/components/ui/Map'));
 import { otpEngine } from '@/services/engines/otpEngine';
+import { otpRateLimiter } from '@/utils/otpRateLimiter';
 import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
 import { trackingEngine } from '@/services/engines/trackingEngine';
 import { assignmentEngine } from '@/services/engines/assignmentEngine';
@@ -108,7 +109,10 @@ export const DeliveryDashboard: React.FC = () => {
 
   // 2. Fetch jobs list
   async function fetchDeliveryAssignments() {
-    if (!user) return;
+    if (!user) {
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const { data, error } = await (supabase
@@ -122,9 +126,9 @@ export const DeliveryDashboard: React.FC = () => {
             problem_category,
             repair_status,
             priority_type,
-            pickup_address:pickup_address_id(*),
+            pickup_address:pickup_address_id(address_line, landmark, city, state, postal_code, latitude, longitude),
             customer:customer_id(full_name, phone_number),
-            technician:technician_id(shop_name, shop_address, latitude, longitude, profile:profile_id(phone_number))
+            technician:technician_id(shop_name, shop_address, latitude, longitude, profile:profile_id(full_name, phone_number))
           )
         `)
         .eq('delivery_partner_id', user.id)
@@ -745,6 +749,40 @@ export const DeliveryDashboard: React.FC = () => {
     setShowOtpDialog(true);
   };
 
+  const handleResendOtp = async () => {
+    if (!selectedJob || !user) return;
+    try {
+      const rateLimit = await otpRateLimiter.checkRateLimit(selectedJob.repair_request_id, user.id);
+      if (!rateLimit.allowed) {
+        toast.error(rateLimit.error || 'OTP rate limit exceeded.');
+        return;
+      }
+
+      const newOtpObj = otpEngine.generateOtp();
+      const hashedOtp = await otpEngine.hashOtp(newOtpObj.code);
+
+      const fieldToUpdate = otpType === 'pickup' ? 'pickup_otp' : 'delivery_otp';
+      await (supabase.from('delivery_assignments') as any)
+        .update({
+          [fieldToUpdate]: hashedOtp,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', selectedJob.id);
+
+      await (supabase.from('notifications') as any).insert({
+        user_id: selectedJob.repair?.customer_id,
+        title: `Resent ${otpType === 'pickup' ? 'Pickup' : 'Delivery'} OTP Code`,
+        message: `Your verification OTP is: ${newOtpObj.code}. Valid for 10 minutes.`,
+        notification_type: 'System',
+        is_read: false
+      });
+
+      toast.success(`${otpType === 'pickup' ? 'Pickup' : 'Delivery'} OTP resent to customer.`);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to resend OTP.');
+    }
+  };
+
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedJob || !user) return;
@@ -1205,18 +1243,20 @@ export const DeliveryDashboard: React.FC = () => {
           </div>
 
           <div className="relative rounded-xl overflow-hidden border shadow-inner h-96">
-            <Map
-              deliveryLocation={courierLocation}
-              customerLocation={{
-                lat: pickup.latitude || 28.6139,
-                lng: pickup.longitude || 77.2090,
-              }}
-              technicianLocation={selectedJob.repair.technician ? {
-                lat: selectedJob.repair.technician.latitude || 28.6139,
-                lng: selectedJob.repair.technician.longitude || 77.2090,
-              } : undefined}
-              routeDrawing={isSimulatingGps}
-            />
+            <React.Suspense fallback={<div className="h-96 bg-slate-100 flex items-center justify-center font-bold text-slate-400">Loading Map GIS Engine...</div>}>
+              <Map
+                deliveryLocation={courierLocation}
+                customerLocation={{
+                  lat: pickup.latitude || 28.6139,
+                  lng: pickup.longitude || 77.2090,
+                }}
+                technicianLocation={selectedJob.repair.technician ? {
+                  lat: selectedJob.repair.technician.latitude || 28.6139,
+                  lng: selectedJob.repair.technician.longitude || 77.2090,
+                } : undefined}
+                routeDrawing={isSimulatingGps}
+              />
+            </React.Suspense>
 
             {/* Map HUD Overlay */}
             <div className="absolute bottom-4 left-4 right-4 bg-white/95 backdrop-blur p-3 rounded-lg border shadow flex justify-between items-center text-xs">
@@ -1270,42 +1310,114 @@ export const DeliveryDashboard: React.FC = () => {
           </div>
         </div>
 
-        {/* Selected Order Summary Panel */}
-        <div className="lg:col-span-2 space-y-6">
-          <Card className="p-5 border-slate-200 shadow-md space-y-4">
+        {/* Order Details & Contact Cards */}
+        <div className="lg:col-span-2 space-y-4">
+          {/* Order Summary */}
+          <Card className="p-4 border-slate-200 shadow-md space-y-3">
             <h3 className="font-bold text-slate-800 text-sm border-b pb-2">Active Order Details</h3>
-            
-            <div className="space-y-3 text-xs">
+            <div className="space-y-2.5 text-xs">
               <div className="flex justify-between">
-                <span className="text-slate-400 font-bold">Device model:</span>
+                <span className="text-slate-400 font-bold">Device:</span>
                 <span className="font-bold text-slate-700">{selectedJob.repair.brand} {selectedJob.repair.model}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400 font-bold">Problem category:</span>
+                <span className="text-slate-400 font-bold">Problem:</span>
                 <span className="font-bold text-slate-700">{selectedJob.repair.problem_category}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400 font-bold">Priority level:</span>
+                <span className="text-slate-400 font-bold">Priority:</span>
                 <span className="font-bold text-primary uppercase">{selectedJob.repair.priority_type}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-400 font-bold">Customer Name:</span>
-                <span className="font-bold text-slate-700">{selectedJob.repair.customer?.full_name}</span>
-              </div>
-              <div className="flex justify-between">
-                <span className="text-slate-400 font-bold">Current Logistics status:</span>
+                <span className="text-slate-400 font-bold">Status:</span>
                 <StatusBadge status={selectedJob.status} type="delivery" />
               </div>
             </div>
+          </Card>
 
-            <div className="pt-3 border-t space-y-2">
-              <p className="text-[10px] font-bold text-slate-400 uppercase">Operational address info</p>
-              <div className="bg-slate-50 p-2.5 rounded border text-[11px] text-slate-600 font-semibold space-y-1.5">
-                <p><strong>Customer Pickup:</strong> {pickup.address_line}, {pickup.city}</p>
-                {selectedJob.repair.technician && (
-                  <p><strong>Technician Lab:</strong> {selectedJob.repair.technician.shop_address}</p>
-                )}
+          {/* Customer Information Card */}
+          <Card className="p-4 border-slate-200 shadow-md space-y-3">
+            <h3 className="font-bold text-slate-800 text-sm border-b pb-2 flex items-center gap-2">
+              <span>👤</span> Customer Information
+            </h3>
+            <div className="space-y-2.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-bold">Name:</span>
+                <span className="font-bold text-slate-700">{selectedJob.repair.customer?.full_name || 'N/A'}</span>
               </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-bold">Phone:</span>
+                <span className="font-bold text-slate-700">{selectedJob.repair.customer?.phone_number || 'N/A'}</span>
+              </div>
+              <div className="pt-2 border-t">
+                <p className="text-[10px] font-bold text-slate-400 uppercase mb-1.5">Pickup Address</p>
+                <div className="bg-slate-50 p-2.5 rounded border text-[11px] text-slate-600 font-semibold space-y-0.5">
+                  <p>{pickup?.address_line || 'N/A'}</p>
+                  {pickup?.landmark && <p className="text-slate-500">Landmark: {pickup.landmark}</p>}
+                  <p>{[pickup?.city, pickup?.state].filter(Boolean).join(', ')}{pickup?.postal_code ? ` - ${pickup.postal_code}` : ''}</p>
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t">
+              <a href={`tel:${selectedJob.repair.customer?.phone_number || ''}`} className="no-underline block">
+                <Button type="button" variant="outline" className="w-full text-xs font-bold">
+                  📞 Call Customer
+                </Button>
+              </a>
+              <a
+                href={`https://www.google.com/maps/dir/?api=1&destination=${pickup?.latitude || 28.6139},${pickup?.longitude || 77.2090}`}
+                target="_blank"
+                rel="noreferrer"
+                className="no-underline block"
+              >
+                <Button type="button" variant="outline" className="w-full text-xs font-bold">
+                  📍 Navigate to Pickup
+                </Button>
+              </a>
+            </div>
+          </Card>
+
+          {/* Technician Information Card */}
+          <Card className="p-4 border-slate-200 shadow-md space-y-3">
+            <h3 className="font-bold text-slate-800 text-sm border-b pb-2 flex items-center gap-2">
+              <span>🔧</span> Technician Information
+            </h3>
+            <div className="space-y-2.5 text-xs">
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-bold">Shop Name:</span>
+                <span className="font-bold text-slate-700">{selectedJob.repair.technician?.shop_name || 'N/A'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-bold">Technician:</span>
+                <span className="font-bold text-slate-700">{selectedJob.repair.technician?.profile?.full_name || 'N/A'}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-400 font-bold">Phone:</span>
+                <span className="font-bold text-slate-700">{selectedJob.repair.technician?.profile?.phone_number || 'N/A'}</span>
+              </div>
+              <div className="pt-2 border-t">
+                <p className="text-[10px] font-bold text-slate-400 uppercase mb-1.5">Lab Address</p>
+                <div className="bg-slate-50 p-2.5 rounded border text-[11px] text-slate-600 font-semibold">
+                  <p>{selectedJob.repair.technician?.shop_address || 'Address not available'}</p>
+                </div>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t">
+              <a href={`tel:${selectedJob.repair.technician?.profile?.phone_number || ''}`} className="no-underline block">
+                <Button type="button" variant="outline" className="w-full text-xs font-bold">
+                  📞 Call Technician
+                </Button>
+              </a>
+              <a
+                href={`https://www.google.com/maps/dir/?api=1&destination=${selectedJob.repair.technician?.latitude || 28.6139},${selectedJob.repair.technician?.longitude || 77.2090}`}
+                target="_blank"
+                rel="noreferrer"
+                className="no-underline block"
+              >
+                <Button type="button" variant="outline" className="w-full text-xs font-bold">
+                  📍 Navigate to Lab
+                </Button>
+              </a>
             </div>
           </Card>
         </div>
@@ -1483,9 +1595,14 @@ export const DeliveryDashboard: React.FC = () => {
             />
           </div>
 
-          <Button type="submit" loading={isVerifying} className="w-full mt-4">
-            Verify & Proceed
-          </Button>
+          <div className="flex gap-2 mt-4">
+            <Button type="button" variant="outline" size="sm" onClick={handleResendOtp} className="w-1/2 text-xs">
+              📩 Resend OTP
+            </Button>
+            <Button type="submit" loading={isVerifying} size="sm" className="w-1/2 text-xs">
+              Verify & Proceed
+            </Button>
+          </div>
         </form>
       </Dialog>
 
