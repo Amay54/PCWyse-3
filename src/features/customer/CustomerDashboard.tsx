@@ -7,6 +7,7 @@ import { toast } from '@/components/ui/Toast';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Badge } from '@/components/ui/Badge';
+import { cn } from '@/lib/utils';
 import { StatusBadge } from '@/components/ui/StatusBadge';
 import { Timeline } from '@/components/ui/Timeline';
 import { Dialog } from '@/components/ui/Dialog';
@@ -1149,21 +1150,45 @@ export const CustomerDashboard: React.FC = () => {
                         {/* Interactive Actions Grid */}
                         <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
                           {(() => {
-                            const otpCode = getPickupOtpForRepair(repair);
-                            if (otpCode) {
-                              return (
-                                <Button
-                                  variant="primary"
-                                  size="sm"
-                                  onClick={() => {
-                                    setOtpModalCode(otpCode);
-                                    setSelectedRepair(repair);
-                                    setShowOtpModal(true);
-                                  }}
-                                >
-                                  🔐 View Pickup OTP
-                                </Button>
-                              );
+                            const assignmentStatus = repair.delivery_assignment?.status || (Array.isArray(repair.delivery_assignment) ? repair.delivery_assignment[0]?.status : null);
+                            const isReturnLeg = ['Returning', 'Out For Delivery', 'Delivered'].includes(repair.repair_status) ||
+                              ['CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified'].includes(assignmentStatus);
+
+                            if (isReturnLeg) {
+                              const delOtpCode = getDeliveryOtpForRepair(repair);
+                              if (delOtpCode) {
+                                return (
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    className="bg-emerald-600 hover:bg-emerald-700 text-white border-none shadow-sm"
+                                    onClick={() => {
+                                      setOtpModalCode(delOtpCode);
+                                      setSelectedRepair(repair);
+                                      setShowOtpModal(true);
+                                    }}
+                                  >
+                                    📦 View Delivery OTP
+                                  </Button>
+                                );
+                              }
+                            } else {
+                              const pickupOtpCode = getPickupOtpForRepair(repair);
+                              if (pickupOtpCode) {
+                                return (
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    onClick={() => {
+                                      setOtpModalCode(pickupOtpCode);
+                                      setSelectedRepair(repair);
+                                      setShowOtpModal(true);
+                                    }}
+                                  >
+                                    🔐 View Pickup OTP
+                                  </Button>
+                                );
+                              }
                             }
                             return null;
                           })()}
@@ -1584,52 +1609,78 @@ export const CustomerDashboard: React.FC = () => {
           )}
         </Dialog>
 
-        {/* MODAL 5: Pickup Verification OTP Modal */}
-        <Dialog
-          isOpen={showOtpModal}
-          onClose={() => setShowOtpModal(false)}
-          title="Pickup Verification OTP Code"
-        >
-          {selectedRepair && (
-            <div className="space-y-4 text-center py-2">
-              <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-6 shadow-inner space-y-3">
-                <p className="text-xs font-bold text-amber-800 uppercase tracking-wider">
-                  🔐 6-Digit Pickup Verification Code
-                </p>
-                <h2 className="text-4xl font-black text-amber-900 tracking-widest font-mono select-all">
-                  {otpModalCode || '******'}
-                </h2>
-                <p className="text-xs text-amber-700 font-semibold leading-relaxed">
-                  Share this code with your courier <strong>{selectedRepair.delivery?.full_name || 'Partner'}</strong> when they arrive for device pickup.
-                </p>
-              </div>
+        {/* MODAL 5: Verification OTP Modal (Pickup vs Return Delivery) */}
+        {(() => {
+          const assignmentStatus = selectedRepair?.delivery_assignment?.status || (Array.isArray(selectedRepair?.delivery_assignment) ? selectedRepair?.delivery_assignment[0]?.status : null);
+          const isReturnLeg = ['Returning', 'Out For Delivery', 'Delivered'].includes(selectedRepair?.repair_status) ||
+            ['CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified'].includes(assignmentStatus);
 
-              <div className="bg-slate-50 border p-3 rounded-lg text-left text-xs text-slate-600 space-y-1">
-                <p><strong>Device:</strong> {selectedRepair.brand} {selectedRepair.model}</p>
-                <p><strong>Courier:</strong> {selectedRepair.delivery?.full_name || 'Courier Partner'}</p>
-                <p><strong>Status:</strong> <span className="font-bold text-primary">{selectedRepair.repair_status}</span></p>
-              </div>
+          const modalTitle = isReturnLeg ? "Return Delivery Verification OTP Code" : "Pickup Verification OTP Code";
+          const modalHeader = isReturnLeg ? "📦 6-Digit Return Delivery Verification Code" : "🔐 6-Digit Pickup Verification Code";
+          const modalText = isReturnLeg
+            ? `Share this code with your courier ${selectedRepair?.delivery?.full_name || 'Partner'} upon device handback to confirm successful return.`
+            : `Share this code with your courier ${selectedRepair?.delivery?.full_name || 'Partner'} when they arrive for device pickup.`;
 
-              <div className="flex gap-2 justify-center pt-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    if (otpModalCode) {
-                      navigator.clipboard.writeText(otpModalCode);
-                      toast.success('Pickup OTP code copied to clipboard!');
-                    }
-                  }}
-                >
-                  📋 Copy OTP Code
-                </Button>
-                <Button size="sm" onClick={() => setShowOtpModal(false)}>
-                  Close
-                </Button>
-              </div>
-            </div>
-          )}
-        </Dialog>
+          return (
+            <Dialog
+              isOpen={showOtpModal}
+              onClose={() => setShowOtpModal(false)}
+              title={modalTitle}
+            >
+              {selectedRepair && (
+                <div className="space-y-4 text-center py-2">
+                  <div className={cn(
+                    "border-2 rounded-xl p-6 shadow-inner space-y-3",
+                    isReturnLeg ? "bg-emerald-50 border-emerald-300" : "bg-amber-50 border-amber-300"
+                  )}>
+                    <p className={cn(
+                      "text-xs font-bold uppercase tracking-wider",
+                      isReturnLeg ? "text-emerald-800" : "text-amber-800"
+                    )}>
+                      {modalHeader}
+                    </p>
+                    <h2 className={cn(
+                      "text-4xl font-black tracking-widest font-mono select-all",
+                      isReturnLeg ? "text-emerald-900" : "text-amber-900"
+                    )}>
+                      {otpModalCode || '******'}
+                    </h2>
+                    <p className={cn(
+                      "text-xs font-semibold leading-relaxed",
+                      isReturnLeg ? "text-emerald-700" : "text-amber-700"
+                    )}>
+                      {modalText}
+                    </p>
+                  </div>
+
+                  <div className="bg-slate-50 border p-3 rounded-lg text-left text-xs text-slate-600 space-y-1">
+                    <p><strong>Device:</strong> {selectedRepair.brand} {selectedRepair.model}</p>
+                    <p><strong>Courier:</strong> {selectedRepair.delivery?.full_name || 'Courier Partner'}</p>
+                    <p><strong>Status:</strong> <span className="font-bold text-primary">{selectedRepair.repair_status}</span></p>
+                  </div>
+
+                  <div className="flex gap-2 justify-center pt-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        if (otpModalCode) {
+                          navigator.clipboard.writeText(otpModalCode);
+                          toast.success(`${isReturnLeg ? 'Delivery' : 'Pickup'} OTP code copied to clipboard!`);
+                        }
+                      }}
+                    >
+                      📋 Copy OTP Code
+                    </Button>
+                    <Button size="sm" onClick={() => setShowOtpModal(false)}>
+                      Close
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </Dialog>
+          );
+        })()}
 
         {/* MODAL 6: Cancel confirmation */}
         <ConfirmDialog
