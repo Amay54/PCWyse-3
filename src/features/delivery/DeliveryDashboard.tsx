@@ -548,17 +548,11 @@ export const DeliveryDashboard: React.FC = () => {
     }
 
     try {
-      // Map status for PostgreSQL DB constraint safety
-      let dbStatus = nextState;
-      if (dbStatus === 'TravellingToCustomerForDelivery') {
-        dbStatus = 'TravellingToCustomer';
-      }
-
       // 1. Update delivery status in table
       const { error: delErr } = await (supabase
         .from('delivery_assignments') as any)
         .update({
-          status: dbStatus,
+          status: nextState,
           updated_at: new Date().toISOString()
         })
         .eq('id', job.id);
