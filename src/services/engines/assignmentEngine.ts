@@ -1165,48 +1165,19 @@ export const assignmentEngine = {
 
       if (assErr || !assignment) throw new Error('Active delivery assignment not found.');
 
-      const isPostPickup = ['PickupOTPVerified', 'DeviceCollected', 'TravellingToTechnician', 'DeliveredToTechnician', 'CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified', 'Delivered'].includes(assignment.status);
+      // STRICT WORKFLOW RULE: Courier may cancel ONLY before reaching customer ('Assigned', 'Accepted', 'TravellingToCustomer').
+      const nonCancellableStates = [
+        'ReachedCustomer', 'PickupOTPVerified', 'DeviceCollected', 'TravellingToTechnician',
+        'DeliveredToTechnician', 'WaitingForRepair', 'CollectFromTechnician',
+        'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified',
+        'Completed', 'Delivered', 'Cancelled'
+      ];
 
-      if (isPostPickup) {
-        const { error: updateErr } = await (supabase
-          .from('repair_requests') as any)
-          .update({
-            delivery_assignment_status: 'PendingAdminApproval',
-            cancellation_reason: reason,
-            cancellation_role: 'Courier',
-            cancellation_requested_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-          })
-          .eq('id', repairId);
-
-        if (updateErr) throw updateErr;
-
-        await (supabase
-          .from('repair_status_history') as any)
-          .insert({
-            repair_request_id: repairId,
-            status: currentStatus,
-            remarks: `Courier requested cancellation after pickup. Reason: "${reason}". Pending Admin Approval.`,
-            changed_by: userId
-          });
-
-        await auditEngine.logRepairStatus(repairId, currentStatus, 'PendingAdminApproval', {
-          userId,
-          role: 'delivery_partner',
-          metadata: { reason, request_type: 'courier_cancellation_approval' }
-        });
-
-        await notificationEngine.triggerExtended({
-          userId: '00000000-0000-0000-0000-000000000000',
-          role: 'admin',
-          templateName: 'cancellationReviewRequest',
-          entityId: repairId,
-          extraArg: 'Courier'
-        });
-
-        return { success: true, state: 'PendingAdminApproval' };
+      if (nonCancellableStates.includes(assignment.status) || nonCancellableStates.includes(currentStatus)) {
+        throw new Error('Cancellation is no longer available after reaching the customer.');
       }
 
+      // Clean cancellation before reaching customer ('Assigned', 'Accepted', 'TravellingToCustomer')
       const { error: cancelErr } = await (supabase
         .from('repair_requests') as any)
         .update({

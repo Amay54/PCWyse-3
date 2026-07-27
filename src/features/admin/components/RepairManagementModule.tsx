@@ -124,7 +124,29 @@ export const RepairManagementModule: React.FC<RepairManagementModuleProps> = ({
       const updatePayload: any = { updated_at: new Date().toISOString() };
       if (overrideStatus) updatePayload.repair_status = overrideStatus;
       if (assignedTechId) updatePayload.technician_id = assignedTechId;
-      if (assignedCourierId) updatePayload.delivery_partner_id = assignedCourierId;
+      if (assignedCourierId) {
+        updatePayload.delivery_partner_id = assignedCourierId;
+        updatePayload.delivery_assignment_status = 'Assigned';
+
+        // 1. Create active pending delivery offer for courier
+        await (supabase.from('delivery_offers') as any).insert({
+          repair_request_id: selectedRepair.id,
+          delivery_partner_id: assignedCourierId,
+          status: 'Pending',
+          expires_at: new Date(Date.now() + 30 * 60000).toISOString()
+        });
+
+        // 2. Insert notification directly for assigned courier user_id
+        await (supabase.from('notifications') as any).insert({
+          user_id: assignedCourierId,
+          repair_id: selectedRepair.id,
+          title: 'New Dispatch Assignment',
+          message: `Admin assigned you to delivery for ${selectedRepair.brand} ${selectedRepair.model}. Response required. [Repair ID: ${selectedRepair.id.slice(0, 8)}]`,
+          notification_type: 'System',
+          priority: 'High',
+          is_read: false
+        });
+      }
 
       const { error } = await (supabase.from('repair_requests') as any)
         .update(updatePayload)

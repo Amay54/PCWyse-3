@@ -441,9 +441,30 @@ export const DeliveryDashboard: React.FC = () => {
       )
       .subscribe();
 
+    const notifsChan = supabase
+      .channel(`delivery-notifications-channel-${user.id}`)
+      .on(
+        'postgres_changes',
+        {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'notifications',
+          filter: `user_id=eq.${user.id}`
+        },
+        (payload: any) => {
+          const newNotif = payload.new;
+          if (newNotif) {
+            toast.info(`🔔 ${newNotif.title || 'Dispatch Alert'}: ${newNotif.message}`);
+          }
+          fetchDeliveryAssignments(true);
+        }
+      )
+      .subscribe();
+
     return () => {
       supabase.removeChannel(deliveryChan);
       supabase.removeChannel(offersChan);
+      supabase.removeChannel(notifsChan);
     };
   }, [user?.id]);
 
@@ -451,16 +472,15 @@ export const DeliveryDashboard: React.FC = () => {
   const triggerCancellationClick = () => {
     if (!selectedJob) return;
     const currentStatus = selectedJob.status;
-    const isBeforePickup = ['Assigned', 'TravellingToCustomer', 'ReachedCustomer'].includes(currentStatus);
+    const canCancel = ['Assigned', 'Accepted', 'TravellingToCustomer'].includes(currentStatus);
 
-    if (isBeforePickup) {
-      if (window.confirm('Are you sure you want to cancel this delivery job? It will be re-routed immediately.')) {
-        performCancellation('Courier cancelled before pickup.');
-      }
-    } else {
-      setCancelReason('Personal Emergency');
-      setCancelCustomText('');
-      setShowCancelModal(true);
+    if (!canCancel) {
+      toast.error('Cancellation is no longer available after reaching the customer.');
+      return;
+    }
+
+    if (window.confirm('Are you sure you want to cancel this delivery job? It will be re-routed immediately.')) {
+      performCancellation('Courier cancelled before reaching customer.');
     }
   };
 
@@ -1199,19 +1219,34 @@ export const DeliveryDashboard: React.FC = () => {
 
                         {/* Cancel Job Action */}
                         {!['Completed', 'Cancelled', 'Rejected'].includes(job.status) && (
-                          <Button
-                            size="sm"
-                            variant="danger"
-                            onClick={() => {
-                              setSelectedJob(job);
-                              setTimeout(() => triggerCancellationClick(), 0);
-                            }}
-                            disabled={job.repair?.delivery_assignment_status === 'PendingAdminApproval'}
-                          >
-                            {job.repair?.delivery_assignment_status === 'PendingAdminApproval' 
-                              ? 'Pending Admin Cancel' 
-                              : 'Cancel Job'}
-                          </Button>
+                          <div className="flex flex-col items-end gap-1">
+                            <Button
+                              size="sm"
+                              variant="danger"
+                              onClick={() => {
+                                setSelectedJob(job);
+                                setTimeout(() => triggerCancellationClick(), 0);
+                              }}
+                              disabled={
+                                job.repair?.delivery_assignment_status === 'PendingAdminApproval' ||
+                                !['Assigned', 'Accepted', 'TravellingToCustomer'].includes(job.status)
+                              }
+                              title={
+                                !['Assigned', 'Accepted', 'TravellingToCustomer'].includes(job.status)
+                                  ? 'Cancellation is no longer available after reaching the customer.'
+                                  : undefined
+                              }
+                            >
+                              {job.repair?.delivery_assignment_status === 'PendingAdminApproval'
+                                ? 'Pending Admin Cancel'
+                                : 'Cancel Job'}
+                            </Button>
+                            {!['Assigned', 'Accepted', 'TravellingToCustomer'].includes(job.status) && (
+                              <span className="text-[9px] text-slate-400 font-semibold italic text-right max-w-[200px]">
+                                Cancellation is no longer available after reaching the customer.
+                              </span>
+                            )}
+                          </div>
                         )}
                       </div>
                     </div>
