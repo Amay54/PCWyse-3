@@ -23,6 +23,8 @@ import { cn } from '@/lib/utils';
 import { getCurrentLifecycleState } from '@/services/lifecycle/lifecycleHelper';
 
 // Strict state machine dictionary
+// CRITICAL: CollectFromTechnician MUST go to TravellingToCustomerForDelivery (return leg),
+// NOT TravellingToCustomer (which is the pickup leg and triggers Pickup OTP).
 const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   'Assigned': ['TravellingToCustomer'],
   'TravellingToCustomer': ['ReachedCustomer'],
@@ -32,7 +34,7 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   'TravellingToTechnician': ['DeliveredToTechnician'],
   'DeliveredToTechnician': ['WaitingForRepair'],
   'WaitingForRepair': ['CollectFromTechnician'],
-  'CollectFromTechnician': ['TravellingToCustomer'],
+  'CollectFromTechnician': ['TravellingToCustomerForDelivery'], // BUG FIX: was TravellingToCustomer (caused wrong OTP)
   'TravellingToCustomerForDelivery': ['ReachedCustomerForDelivery'],
   'ReachedCustomerForDelivery': ['DeliveryOTPVerified'],
   'DeliveryOTPVerified': ['Delivered'],
@@ -570,9 +572,12 @@ export const DeliveryDashboard: React.FC = () => {
       } else if (nextState === 'CollectFromTechnician') {
         repairStatus = 'Returning';
         remarks = 'Courier has arrived at lab to collect serviced device.';
+      } else if (nextState === 'TravellingToCustomerForDelivery') {
+        repairStatus = 'Returning';
+        remarks = 'Courier collected repaired device and is travelling to customer for return delivery.';
       } else if (nextState === 'ReachedCustomerForDelivery') {
         repairStatus = 'Returning';
-        remarks = 'Courier reached customer address for final handback.';
+        remarks = 'Courier reached customer address for final return handback.';
       } else if (nextState === 'Delivered') {
         repairStatus = 'Delivered';
         remarks = 'Device handback completed. Serviced laptop delivered.';
@@ -1197,18 +1202,22 @@ export const DeliveryDashboard: React.FC = () => {
                               </Button>
                             )}
 
+                            {/* BUG FIX: CollectFromTechnician → TravellingToCustomerForDelivery (return leg)
+                                Previously this went to TravellingToCustomer which caused Pickup OTP to trigger */}
                             {job.status === 'CollectFromTechnician' && (
-                              <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToCustomer', 'Courier collected repair from lab and is travelling to customer.')}>
-                                Collect & Start Return
+                              <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToCustomerForDelivery', 'Courier collected repaired device from lab and is travelling to customer for delivery.')}>
+                                Collect & Start Return Delivery
                               </Button>
                             )}
 
-                            {job.status === 'TravellingToCustomer' && rState === 'Returning' && (
+                            {/* Return leg: TravellingToCustomerForDelivery → ReachedCustomerForDelivery */}
+                            {job.status === 'TravellingToCustomerForDelivery' && (
                               <Button size="sm" onClick={() => handleTransitionState(job, 'ReachedCustomerForDelivery')}>
                                 Reached Customer Address
                               </Button>
                             )}
 
+                            {/* Return leg: ReachedCustomerForDelivery → Delivery OTP (NEVER Pickup OTP) */}
                             {job.status === 'ReachedCustomerForDelivery' && (
                               <Button size="sm" onClick={() => handleStartOtpVerification('delivery')}>
                                 Verify Delivery OTP

@@ -633,6 +633,16 @@ export const RepairBookingWizard: React.FC = () => {
   const handleSubmitBooking = async () => {
     setIsSubmitting(true);
 
+    // BUG 2 FIX: Validate Indian mobile phone number before proceeding
+    const phoneNumber = profile?.phone_number || '';
+    const indianMobileRegex = /^[6-9]\d{9}$/;
+    const normalizedPhone = phoneNumber.replace(/[\s\-+]/g, '').replace(/^91/, '');
+    if (!normalizedPhone || !indianMobileRegex.test(normalizedPhone)) {
+      toast.error('A valid Indian mobile number is required to book a repair. Please update your profile with a 10-digit phone number starting with 6, 7, 8, or 9.');
+      setIsSubmitting(false);
+      return;
+    }
+
     // 1. Upload files first if selected
     const uploadedPaths = await handleUploadFilesToStorage();
     if (!uploadedPaths) {
@@ -838,6 +848,31 @@ export const RepairBookingWizard: React.FC = () => {
               </Button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* BUG 2 FIX: Block booking if profile phone number is missing (mandatory) */}
+      {!profile?.phone_number && (
+        <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-5 text-sm shadow space-y-3">
+          <div className="flex items-start gap-3">
+            <span className="text-2xl">📱</span>
+            <div className="flex-1">
+              <p className="font-extrabold text-amber-900 text-base">Phone Number Required</p>
+              <p className="text-amber-800 font-semibold mt-1 leading-relaxed">
+                A valid Indian mobile number is mandatory to book a repair.
+                Your profile does not have a phone number saved.
+              </p>
+              <p className="text-amber-700 text-xs mt-2 font-medium">
+                Please update your profile with a 10-digit Indian mobile number (starting with 6, 7, 8, or 9) before booking.
+              </p>
+            </div>
+          </div>
+          <a
+            href="/customer/profile"
+            className="inline-flex items-center gap-2 px-4 py-2 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-sm transition shadow"
+          >
+            ✏️ Update Profile Phone Number
+          </a>
         </div>
       )}
       {/* Wizard Progress Stepper */}
@@ -1365,6 +1400,8 @@ export const RepairBookingWizard: React.FC = () => {
             <Button
               onClick={handleSubmitBooking}
               loading={isSubmitting || isUploadingFiles}
+              disabled={isSubmitting || isUploadingFiles || !profile?.phone_number}
+              title={!profile?.phone_number ? 'A valid phone number is required. Please update your profile.' : undefined}
             >
               Confirm & Book Order
             </Button>

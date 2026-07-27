@@ -570,7 +570,7 @@ export const TechnicianDashboard: React.FC = () => {
           *,
           customer:customer_id(full_name, email, phone_number),
           pickup_address:pickup_address_id(*),
-          delivery:delivery_partner_id(id, full_name, phone_number),
+          delivery:delivery_partner_id(id, full_name, phone_number, email),
           delivery_assignment:delivery_assignments(*)
         `)
         .eq('technician_id', techId)
@@ -1456,6 +1456,59 @@ export const TechnicianDashboard: React.FC = () => {
                   </Button>
                 </div>
               )}
+
+              {/* Courier Logistics Contact Details Card (BUG 1) */}
+              {activeSelected && (activeSelected.delivery_partner_id || activeSelected.delivery || activeSelected.delivery_assignment) && (() => {
+                const courierObj = activeSelected.delivery || {};
+                const courierName = courierObj.full_name || 'Assigned Courier';
+                const courierPhone = courierObj.phone_number || 'N/A';
+                const courierEmail = courierObj.email || 'N/A';
+                const vehicleType = 'Scooter / Bike (Standard Logistics)';
+                const assignmentStatus = activeSelected.delivery_assignment?.status || activeSelected.delivery_assignment_status || 'Assigned';
+
+                return (
+                  <div className="bg-sky-50 border-2 border-sky-200 rounded-xl p-4 mb-4 space-y-3 text-xs shadow-sm">
+                    <div className="flex items-center justify-between">
+                      <h4 className="font-extrabold text-sky-900 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
+                        🚚 Assigned Delivery Partner Details
+                      </h4>
+                      <span className="text-[10px] font-extrabold text-sky-800 bg-sky-200/70 px-2.5 py-0.5 rounded-full">
+                        Status: {assignmentStatus}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 font-semibold text-slate-700">
+                      <div>
+                        <p className="text-[9px] font-extrabold text-slate-400 uppercase">Courier Name</p>
+                        <p className="text-sm font-bold text-slate-800">{courierName}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-extrabold text-slate-400 uppercase">Phone Number</p>
+                        <p className="text-sm font-bold text-slate-800">{courierPhone}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-extrabold text-slate-400 uppercase">Email Address</p>
+                        <p className="text-sm font-bold text-slate-800 truncate">{courierEmail}</p>
+                      </div>
+                      <div>
+                        <p className="text-[9px] font-extrabold text-slate-400 uppercase">Vehicle Type</p>
+                        <p className="text-sm font-bold text-slate-800">{vehicleType}</p>
+                      </div>
+                    </div>
+
+                    {courierPhone !== 'N/A' && (
+                      <div className="pt-2 border-t border-sky-200 flex justify-end">
+                        <a
+                          href={`tel:${courierPhone}`}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-sky-600 hover:bg-sky-700 text-white font-bold rounded-lg text-xs transition shadow"
+                        >
+                          📞 Call Courier ({courierPhone})
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Grid detail sections */}
               <div className="grid gap-6 sm:grid-cols-2 text-xs">
