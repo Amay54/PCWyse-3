@@ -290,6 +290,9 @@ export const CustomerDashboard: React.FC = () => {
   const [showApprovalModal, setShowApprovalModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
   const [showReviewModal, setShowReviewModal] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<'technician' | 'delivery'>('technician');
+  const [submittedTechReviews, setSubmittedTechReviews] = useState<any[]>([]);
+  const [submittedDelReviews, setSubmittedDelReviews] = useState<any[]>([]);
   const [showCancelConfirm, setShowCancelConfirm] = useState(false);
   const [showOtpModal, setShowOtpModal] = useState(false);
   const [otpModalCode, setOtpModalCode] = useState<string | null>(null);
@@ -450,6 +453,17 @@ export const CustomerDashboard: React.FC = () => {
         .order('created_at', { ascending: false });
 
       setCustomerNotifications(notifData || []);
+
+      // 5. Fetch submitted reviews
+      const { data: techRevData } = await (supabase.from('technician_reviews') as any)
+        .select('*')
+        .eq('customer_id', profile.id);
+      setSubmittedTechReviews(techRevData || []);
+
+      const { data: delRevData } = await (supabase.from('delivery_partner_reviews') as any)
+        .select('*')
+        .eq('customer_id', profile.id);
+      setSubmittedDelReviews(delRevData || []);
 
     } catch (err: any) {
       console.error(err);
@@ -764,22 +778,36 @@ export const CustomerDashboard: React.FC = () => {
 
     setIsSubmittingReview(true);
     try {
-      const { error } = await (supabase.from('ratings') as any).insert({
-        repair_request_id: selectedRepair.id,
-        customer_id: profile?.id || user?.id,
-        overall_rating: rating,
-        comment,
-      });
-
-      if (error) throw error;
+      if (reviewTarget === 'technician') {
+        const techId = selectedRepair.technician_id || selectedRepair.technician?.id || '00000000-0000-0000-0000-000000000000';
+        const { error } = await (supabase.from('technician_reviews') as any).insert({
+          repair_id: selectedRepair.id,
+          customer_id: profile?.id || user?.id,
+          technician_id: techId,
+          rating: rating,
+          review: comment,
+        });
+        if (error) throw error;
+        toast.success('⭐ Technician review submitted successfully!');
+      } else {
+        const courierId = selectedRepair.delivery_partner_id || selectedRepair.delivery?.id || selectedRepair.delivery_assignment?.delivery_partner_id || '00000000-0000-0000-0000-000000000000';
+        const { error } = await (supabase.from('delivery_partner_reviews') as any).insert({
+          repair_id: selectedRepair.id,
+          customer_id: profile?.id || user?.id,
+          delivery_partner_id: courierId,
+          rating: rating,
+          review: comment,
+        });
+        if (error) throw error;
+        toast.success('🚚 Courier delivery partner review submitted successfully!');
+      }
 
       await auditEngine.logAdminAction('review_submitted', selectedRepair.id, {
         userId: user!.id,
         role: 'customer',
-        metadata: { rating },
+        metadata: { rating, target: reviewTarget },
       });
 
-      toast.success('Thank you for your feedback rating!');
       fetchCustomerData();
     } catch (err: any) {
       toast.error(err.message || 'Failed to submit review.');
@@ -1303,18 +1331,43 @@ export const CustomerDashboard: React.FC = () => {
                           <td className="px-6 py-4">
                             <StatusBadge status={repair.repair_status} type="repair" />
                           </td>
-                          <td className="px-6 py-4 text-right space-x-1">
-                            <Button variant="outline" size="sm" onClick={() => handleOpenTimeline(repair)}>
-                              Timeline
-                            </Button>
-                            {repair.repair_status === 'Completed' && (
-                              <Button size="sm" onClick={() => {
-                                setSelectedRepair(repair);
-                                setShowReviewModal(true);
-                              }}>
-                                Leave Feedback
+                          <td className="px-6 py-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <Button variant="outline" size="sm" onClick={() => handleOpenTimeline(repair)}>
+                                Timeline
                               </Button>
-                            )}
+                              {repair.repair_status === 'Completed' && (
+                                <>
+                                  {submittedTechReviews.some((r: any) => r.repair_id === repair.id) ? (
+                                    <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-1 rounded-md">
+                                      ✓ Tech Rated ⭐
+                                    </span>
+                                  ) : (
+                                    <Button size="sm" variant="outline" onClick={() => {
+                                      setSelectedRepair(repair);
+                                      setReviewTarget('technician');
+                                      setShowReviewModal(true);
+                                    }}>
+                                      ⭐ Rate Tech
+                                    </Button>
+                                  )}
+
+                                  {submittedDelReviews.some((r: any) => r.repair_id === repair.id) ? (
+                                    <span className="text-[10px] font-extrabold text-blue-700 bg-blue-50 border border-blue-200 px-2 py-1 rounded-md">
+                                      ✓ Courier Rated 🚚
+                                    </span>
+                                  ) : (
+                                    <Button size="sm" variant="outline" onClick={() => {
+                                      setSelectedRepair(repair);
+                                      setReviewTarget('delivery');
+                                      setShowReviewModal(true);
+                                    }}>
+                                      🚚 Rate Courier
+                                    </Button>
+                                  )}
+                                </>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))}

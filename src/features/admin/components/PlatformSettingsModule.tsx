@@ -1,5 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
+import { supabase } from '@/lib/supabase';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -21,7 +22,7 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
   healthStatus,
 }) => {
   const [activeTab, setActiveTab] = useState<
-    'general' | 'business' | 'logistics' | 'maintenance' | 'templates' | 'flags' | 'security' | 'health'
+    'general' | 'catalog' | 'logistics' | 'maintenance' | 'templates' | 'flags' | 'security' | 'health'
   >('general');
 
   // General Settings State
@@ -92,6 +93,193 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
   const [passwordPolicy, setPasswordPolicy] = useState('Strict (Min 8 chars, 1 uppercase, 1 symbol)');
   const [failedLoginThreshold, setFailedLoginThreshold] = useState<number>(5);
   const [accountLockDurationMins, setAccountLockDurationMins] = useState<number>(15);
+
+  // Catalog Management States
+  const [adminDevices, setAdminDevices] = useState<any[]>([]);
+  const [selectedAdminDevice, setSelectedAdminDevice] = useState<any>(null);
+  const [adminBrands, setAdminBrands] = useState<any[]>([]);
+  const [selectedAdminBrand, setSelectedAdminBrand] = useState<any>(null);
+  const [adminModels, setAdminModels] = useState<any[]>([]);
+
+  // Add catalog form inputs
+  const [newDeviceName, setNewDeviceName] = useState('');
+  const [newBrandName, setNewBrandName] = useState('');
+  const [newModelName, setNewModelName] = useState('');
+
+  // Load Admin catalog data
+  const loadAdminCatalog = async () => {
+    try {
+      const { data: dt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
+      if (dt) {
+        setAdminDevices(dt);
+        if (!selectedAdminDevice && dt.length > 0) setSelectedAdminDevice(dt[0]);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  useEffect(() => {
+    loadAdminCatalog();
+  }, []);
+
+  useEffect(() => {
+    async function loadBrandsForSelectedDevice() {
+      if (!selectedAdminDevice) return;
+      try {
+        const { data: db } = await (supabase.from('device_brands') as any)
+          .select('*')
+          .eq('device_type_id', selectedAdminDevice.id)
+          .order('display_order', { ascending: true });
+        if (db) {
+          setAdminBrands(db);
+          if (db.length > 0) setSelectedAdminBrand(db[0]);
+          else setSelectedAdminBrand(null);
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    loadBrandsForSelectedDevice();
+  }, [selectedAdminDevice]);
+
+  useEffect(() => {
+    async function loadModelsForSelectedBrand() {
+      if (!selectedAdminBrand) {
+        setAdminModels([]);
+        return;
+      }
+      try {
+        const { data: dm } = await (supabase.from('device_models') as any)
+          .select('*')
+          .eq('brand_id', selectedAdminBrand.id)
+          .order('display_order', { ascending: true });
+        if (dm) setAdminModels(dm);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+    loadModelsForSelectedBrand();
+  }, [selectedAdminBrand]);
+
+  const handleToggleDevice = async (deviceId: string, enabled: boolean) => {
+    try {
+      const { error } = await (supabase.from('device_types') as any)
+        .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
+        .eq('id', deviceId);
+      if (error) throw error;
+      toast.success(`Device status updated to ${enabled ? 'Enabled' : 'Disabled'}.`);
+      loadAdminCatalog();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update device status.');
+    }
+  };
+
+  const handleToggleBrand = async (brandId: string, enabled: boolean) => {
+    try {
+      const { error } = await (supabase.from('device_brands') as any)
+        .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
+        .eq('id', brandId);
+      if (error) throw error;
+      toast.success(`Brand status updated to ${enabled ? 'Enabled' : 'Disabled'}.`);
+      if (selectedAdminDevice) {
+        const { data: db } = await (supabase.from('device_brands') as any)
+          .select('*')
+          .eq('device_type_id', selectedAdminDevice.id)
+          .order('display_order', { ascending: true });
+        setAdminBrands(db || []);
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update brand status.');
+    }
+  };
+
+  const handleToggleModel = async (modelId: string, enabled: boolean) => {
+    try {
+      const { error } = await (supabase.from('device_models') as any)
+        .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
+        .eq('id', modelId);
+      if (error) throw error;
+      toast.success(`Model status updated to ${enabled ? 'Enabled' : 'Disabled'}.`);
+      if (selectedAdminBrand) {
+        const { data: dm } = await (supabase.from('device_models') as any)
+          .select('*')
+          .eq('brand_id', selectedAdminBrand.id)
+          .order('display_order', { ascending: true });
+        setAdminModels(dm || []);
+      }
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to update model status.');
+    }
+  };
+
+  const handleAddDevice = async () => {
+    if (!newDeviceName.trim()) return;
+    try {
+      const code = newDeviceName.toLowerCase().replace(/\s+/g, '_');
+      const { error } = await (supabase.from('device_types') as any).insert({
+        name: newDeviceName,
+        code,
+        icon: '📱',
+        is_enabled: true,
+        display_order: adminDevices.length + 1
+      });
+      if (error) throw error;
+      toast.success(`Device "${newDeviceName}" added successfully.`);
+      setNewDeviceName('');
+      loadAdminCatalog();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to add device.');
+    }
+  };
+
+  const handleAddBrand = async () => {
+    if (!newBrandName.trim() || !selectedAdminDevice) return;
+    try {
+      const code = newBrandName.toLowerCase().replace(/\s+/g, '_');
+      const { error } = await (supabase.from('device_brands') as any).insert({
+        device_type_id: selectedAdminDevice.id,
+        name: newBrandName,
+        code,
+        is_enabled: true,
+        display_order: adminBrands.length + 1
+      });
+      if (error) throw error;
+      toast.success(`Brand "${newBrandName}" added for ${selectedAdminDevice.name}.`);
+      setNewBrandName('');
+      const { data: db } = await (supabase.from('device_brands') as any)
+        .select('*')
+        .eq('device_type_id', selectedAdminDevice.id)
+        .order('display_order', { ascending: true });
+      setAdminBrands(db || []);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to add brand.');
+    }
+  };
+
+  const handleAddModel = async () => {
+    if (!newModelName.trim() || !selectedAdminBrand) return;
+    try {
+      const code = newModelName.toLowerCase().replace(/\s+/g, '_');
+      const { error } = await (supabase.from('device_models') as any).insert({
+        brand_id: selectedAdminBrand.id,
+        name: newModelName,
+        code,
+        is_enabled: true,
+        display_order: adminModels.length + 1
+      });
+      if (error) throw error;
+      toast.success(`Model "${newModelName}" added for ${selectedAdminBrand.name}.`);
+      setNewModelName('');
+      const { data: dm } = await (supabase.from('device_models') as any)
+        .select('*')
+        .eq('brand_id', selectedAdminBrand.id)
+        .order('display_order', { ascending: true });
+      setAdminModels(dm || []);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to add model.');
+    }
+  };
 
   // Confirmation Modal
   const [showSaveModal, setShowSaveModal] = useState(false);
@@ -184,6 +372,7 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
         <div className="flex gap-2 overflow-x-auto w-full sm:w-auto pb-1 sm:pb-0">
           {[
             { id: 'general', label: '⚙️ General & Business' },
+            { id: 'catalog', label: '📱 Device Catalog' },
             { id: 'logistics', label: '🚚 Logistics & OTP' },
             { id: 'maintenance', label: '🚧 Maintenance Mode' },
             { id: 'templates', label: '📝 Templates' },
@@ -209,6 +398,153 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
       </div>
 
       {/* Main Settings Body */}
+      {activeTab === 'catalog' && (
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-6 shadow-md text-xs">
+          <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
+            <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">📱 Multi-Device & Dynamic Catalog Management</h3>
+            <p className="text-xs text-slate-400">Enable/disable devices, brands, and models dynamically. Changes update live across the customer booking wizard.</p>
+          </div>
+
+          {/* SECTION 1: Device Types Management */}
+          <div className="space-y-3">
+            <div className="flex justify-between items-center">
+              <h4 className="font-extrabold text-slate-800 dark:text-slate-200">1. Supported Device Types ({adminDevices.length})</h4>
+              <div className="flex gap-2">
+                <Input
+                  placeholder="New Device Name..."
+                  value={newDeviceName}
+                  onChange={(e) => setNewDeviceName(e.target.value)}
+                  className="h-8 text-xs w-48"
+                />
+                <Button size="sm" onClick={handleAddDevice}>+ Add Device</Button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+              {adminDevices.map((dt) => {
+                const isSelected = selectedAdminDevice?.id === dt.id;
+                return (
+                  <div
+                    key={dt.id}
+                    onClick={() => setSelectedAdminDevice(dt)}
+                    className={`p-3 rounded-lg border flex items-center justify-between cursor-pointer transition-all ${
+                      isSelected ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-100">{dt.name}</p>
+                      <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${dt.is_enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+                        {dt.is_enabled ? 'Active / Enabled' : 'Disabled (Coming Soon)'}
+                      </span>
+                    </div>
+                    <Switch
+                      checked={dt.is_enabled}
+                      onChange={(e) => {
+                        e.stopPropagation();
+                        handleToggleDevice(dt.id, e.target.checked);
+                      }}
+                    />
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* SECTION 2: Device Brands Management */}
+          {selectedAdminDevice && (
+            <div className="border-t pt-4 space-y-3">
+              <div className="flex justify-between items-center">
+                <h4 className="font-extrabold text-slate-800 dark:text-slate-200">
+                  2. Brands for "{selectedAdminDevice.name}" ({adminBrands.length})
+                </h4>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="New Brand Name..."
+                    value={newBrandName}
+                    onChange={(e) => setNewBrandName(e.target.value)}
+                    className="h-8 text-xs w-48"
+                  />
+                  <Button size="sm" onClick={handleAddBrand}>+ Add Brand</Button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                {adminBrands.map((b) => {
+                  const isSelected = selectedAdminBrand?.id === b.id;
+                  return (
+                    <div
+                      key={b.id}
+                      onClick={() => setSelectedAdminBrand(b)}
+                      className={`p-2.5 rounded-lg border flex items-center justify-between cursor-pointer transition-all ${
+                        isSelected ? 'border-indigo-600 bg-indigo-50 ring-1 ring-indigo-500' : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
+                      }`}
+                    >
+                      <div>
+                        <p className="font-bold text-slate-800 dark:text-slate-100 text-xs">{b.name}</p>
+                        <span className={`text-[9px] font-bold ${b.is_enabled ? 'text-emerald-700' : 'text-slate-400'}`}>
+                          {b.is_enabled ? 'Enabled' : 'Disabled'}
+                        </span>
+                      </div>
+                      <Switch
+                        checked={b.is_enabled}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          handleToggleBrand(b.id, e.target.checked);
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* SECTION 3: Device Models Management */}
+          {selectedAdminBrand && (
+            <div className="border-t pt-4 space-y-3">
+              <div className="flex justify-between items-center">
+                <h4 className="font-extrabold text-slate-800 dark:text-slate-200">
+                  3. Models for Brand "{selectedAdminBrand.name}" ({adminModels.length})
+                </h4>
+                <div className="flex gap-2">
+                  <Input
+                    placeholder="New Model Name..."
+                    value={newModelName}
+                    onChange={(e) => setNewModelName(e.target.value)}
+                    className="h-8 text-xs w-48"
+                  />
+                  <Button size="sm" onClick={handleAddModel}>+ Add Model</Button>
+                </div>
+              </div>
+
+              {adminModels.length === 0 ? (
+                <p className="text-slate-400 italic text-xs">No models configured for this brand yet. Add models above.</p>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                  {adminModels.map((m) => (
+                    <div
+                      key={m.id}
+                      className="p-2.5 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between text-xs"
+                    >
+                      <div>
+                        <p className="font-bold text-slate-800 dark:text-slate-100">{m.name}</p>
+                        <span className={`text-[9px] font-bold ${m.is_enabled ? 'text-emerald-700' : 'text-slate-400'}`}>
+                          {m.is_enabled ? 'Enabled' : 'Disabled'}
+                        </span>
+                      </div>
+                      <Switch
+                        checked={m.is_enabled}
+                        onChange={(e) => handleToggleModel(m.id, e.target.checked)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </Card>
+      )}
+
       {activeTab === 'general' && (
         <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-6 shadow-md">
           <div className="border-b border-slate-100 dark:border-slate-800 pb-3">

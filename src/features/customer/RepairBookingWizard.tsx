@@ -81,9 +81,18 @@ export const RepairBookingWizard: React.FC = () => {
   const [currentStep, setCurrentStep] = useState(1);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  // Dynamic Catalog States
+  const [deviceTypes, setDeviceTypes] = useState<any[]>([]);
+  const [selectedDeviceType, setSelectedDeviceType] = useState<any>(null);
+  const [deviceBrands, setDeviceBrands] = useState<any[]>([]);
+  const [selectedBrandObj, setSelectedBrandObj] = useState<any>(null);
+  const [deviceModels, setDeviceModels] = useState<any[]>([]);
+
   // Form Fields State
   const [brand, setBrand] = useState('');
   const [model, setModel] = useState('');
+  const [customBrandInput, setCustomBrandInput] = useState('');
+  const [customModelInput, setCustomModelInput] = useState('');
   const [serialNumber, setSerialNumber] = useState('');
   const [category, setCategory] = useState<IssueCategory>('other');
   const [description, setDescription] = useState('');
@@ -320,6 +329,111 @@ export const RepairBookingWizard: React.FC = () => {
       fetchSavedAddresses();
     }
   }, [user]);
+
+  // Fetch device types dynamically from DB
+  useEffect(() => {
+    async function loadDeviceTypes() {
+      try {
+        const { data } = await supabase
+          .from('device_types')
+          .select('*')
+          .order('display_order', { ascending: true });
+        
+        if (data && data.length > 0) {
+          setDeviceTypes(data);
+          const laptop = data.find((d: any) => d.code === 'laptop') || data[0];
+          setSelectedDeviceType(laptop);
+        } else {
+          const fallback = [
+            { id: 'dt-1', name: 'Laptop', code: 'laptop', icon: '💻', is_enabled: true },
+            { id: 'dt-2', name: 'Mobile', code: 'mobile', icon: '📱', is_enabled: false },
+            { id: 'dt-3', name: 'Tablet', code: 'tablet', icon: '📱', is_enabled: false },
+            { id: 'dt-4', name: 'Desktop', code: 'desktop', icon: '🖥️', is_enabled: false },
+            { id: 'dt-5', name: 'Printer', code: 'printer', icon: '🖨️', is_enabled: false },
+            { id: 'dt-6', name: 'Television', code: 'tv', icon: '📺', is_enabled: false },
+            { id: 'dt-7', name: 'Refrigerator', code: 'refrigerator', icon: '🧊', is_enabled: false },
+            { id: 'dt-8', name: 'Washing Machine', code: 'washing_machine', icon: '🧺', is_enabled: false },
+            { id: 'dt-9', name: 'Air Conditioner', code: 'air_conditioner', icon: '❄️', is_enabled: false },
+            { id: 'dt-10', name: 'Microwave', code: 'microwave', icon: '🍿', is_enabled: false },
+            { id: 'dt-11', name: 'Other', code: 'other', icon: '🔧', is_enabled: false }
+          ];
+          setDeviceTypes(fallback);
+          setSelectedDeviceType(fallback[0]);
+        }
+      } catch (err) {
+        console.error('Failed to load device_types:', err);
+      }
+    }
+    loadDeviceTypes();
+  }, []);
+
+  // Fetch device brands dynamically when selectedDeviceType changes
+  useEffect(() => {
+    async function loadBrands() {
+      if (!selectedDeviceType) return;
+      try {
+        const { data } = await supabase
+          .from('device_brands')
+          .select('*')
+          .eq('device_type_id', selectedDeviceType.id)
+          .eq('is_enabled', true)
+          .order('display_order', { ascending: true });
+
+        if (data && data.length > 0) {
+          setDeviceBrands(data);
+          setSelectedBrandObj((data as any[])[0]);
+          setBrand((data as any[])[0].name);
+        } else {
+          let fallback: string[] = ['Dell', 'HP', 'Lenovo', 'ASUS', 'Acer', 'Apple', 'MSI', 'Samsung'];
+          const code = selectedDeviceType.code;
+          if (code === 'mobile') fallback = ['Apple', 'Samsung', 'OnePlus', 'Xiaomi', 'Vivo', 'Oppo', 'Realme', 'Google', 'Motorola', 'Nothing'];
+          else if (code === 'tv') fallback = ['Sony', 'LG', 'Samsung', 'Panasonic', 'TCL', 'Xiaomi', 'Vu', 'OnePlus'];
+          else if (code === 'refrigerator') fallback = ['LG', 'Samsung', 'Whirlpool', 'Haier', 'Godrej'];
+          else if (code === 'washing_machine') fallback = ['LG', 'Samsung', 'IFB', 'Bosch', 'Whirlpool'];
+          else if (code === 'air_conditioner') fallback = ['Daikin', 'Voltas', 'LG', 'Hitachi', 'Blue Star'];
+          else if (code === 'printer') fallback = ['HP', 'Canon', 'Epson', 'Brother'];
+
+          const formatted = fallback.map((bName, idx) => ({
+            id: `b-${idx}`,
+            name: bName,
+            code: bName.toLowerCase().replace(/\s+/g, '_'),
+            is_enabled: true
+          }));
+          setDeviceBrands(formatted);
+          setSelectedBrandObj(formatted[0]);
+          setBrand(formatted[0].name);
+        }
+      } catch (err) {
+        console.error('Failed to load brands:', err);
+      }
+    }
+    loadBrands();
+  }, [selectedDeviceType]);
+
+  // Fetch models dynamically when selectedBrandObj changes
+  useEffect(() => {
+    async function loadModels() {
+      if (!selectedBrandObj || !selectedBrandObj.id) return;
+      try {
+        const { data } = await supabase
+          .from('device_models')
+          .select('*')
+          .eq('brand_id', selectedBrandObj.id)
+          .eq('is_enabled', true)
+          .order('display_order', { ascending: true });
+
+        if (data && data.length > 0) {
+          setDeviceModels(data);
+          setModel((data as any[])[0].name);
+        } else {
+          setDeviceModels([]);
+        }
+      } catch (err) {
+        console.error('Failed to load models:', err);
+      }
+    }
+    loadModels();
+  }, [selectedBrandObj]);
 
   // Load coordinates and parse address label when a saved address is selected
   useEffect(() => {
@@ -898,31 +1012,162 @@ export const RepairBookingWizard: React.FC = () => {
       </div>
 
       <Card className="p-6 border-slate-200 shadow-md">
-        {/* STEP 1: Brand & Model Selection */}
+        {/* STEP 1: Device Type, Brand & Model Selection */}
         {currentStep === 1 && (
-          <div className="space-y-4 animate-fadeIn">
-            <h2 className="text-xl font-bold text-slate-800">Device Selection</h2>
-            <p className="text-xs text-neutral leading-relaxed">
-              Identify the manufacturer brand and model specifications of your laptop.
-            </p>
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-700">Laptop Brand</label>
-              <Input
-                required
-                placeholder="e.g. Apple, Dell, HP, Lenovo"
-                value={brand}
-                onChange={(e) => setBrand(e.target.value)}
-              />
+          <div className="space-y-5 animate-fadeIn">
+            <div>
+              <h2 className="text-xl font-bold text-slate-800">Select Device Type</h2>
+              <p className="text-xs text-neutral leading-relaxed">
+                Choose your device type. Enabled devices can be booked immediately for service.
+              </p>
             </div>
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-slate-700">Model Name</label>
-              <Input
-                required
-                placeholder="e.g. MacBook Pro M2, XPS 15, Pavilion"
-                value={model}
-                onChange={(e) => setModel(e.target.value)}
-              />
+
+            {/* Multi-Device Type Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+              {deviceTypes.map((dt) => {
+                const isSelected = selectedDeviceType?.id === dt.id || selectedDeviceType?.code === dt.code;
+                const emojiMap: Record<string, string> = {
+                  laptop: '💻',
+                  mobile: '📱',
+                  tablet: '📱',
+                  desktop: '🖥️',
+                  printer: '🖨️',
+                  tv: '📺',
+                  television: '📺',
+                  refrigerator: '🧊',
+                  washing_machine: '🧺',
+                  air_conditioner: '❄️',
+                  microwave: '🍿',
+                  other: '🔧',
+                };
+                const emoji = emojiMap[dt.code] || dt.icon || '📱';
+                return (
+                  <button
+                    key={dt.id || dt.code}
+                    type="button"
+                    onClick={() => {
+                      if (dt.is_enabled) {
+                        setSelectedDeviceType(dt);
+                        setCustomBrandInput('');
+                        setCustomModelInput('');
+                      }
+                    }}
+                    className={`relative p-3 rounded-xl border text-left flex flex-col items-center justify-center transition-all ${
+                      isSelected
+                        ? 'border-primary bg-primary/10 shadow-md ring-2 ring-primary/30 scale-[1.02]'
+                        : dt.is_enabled
+                        ? 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 cursor-pointer'
+                        : 'border-slate-200 bg-slate-100 opacity-60 cursor-not-allowed'
+                    }`}
+                  >
+                    <span className="text-2xl mb-1">{emoji}</span>
+                    <span className="text-xs font-bold text-slate-800 text-center">{dt.name}</span>
+                    {!dt.is_enabled && (
+                      <span className="mt-1 bg-amber-500 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-full uppercase">
+                        Coming Soon
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
+
+            {/* Dynamic Brand Dropdown */}
+            <div className="space-y-1.5 border-t pt-4">
+              <label className="text-xs font-bold text-slate-700 flex items-center justify-between">
+                <span>{selectedDeviceType?.name || 'Device'} Brand</span>
+                <span className="text-[10px] text-slate-400 font-medium">Database Loaded</span>
+              </label>
+              <select
+                className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-medium bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                value={selectedBrandObj?.id || brand}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === 'OTHER_CUSTOM') {
+                    setSelectedBrandObj({ id: 'OTHER_CUSTOM', name: 'Other Brand' });
+                    setBrand(customBrandInput || 'Other Brand');
+                  } else {
+                    const found = deviceBrands.find((b) => b.id === val || b.name === val);
+                    if (found) {
+                      setSelectedBrandObj(found);
+                      setBrand(found.name);
+                    } else {
+                      setBrand(val);
+                    }
+                  }
+                }}
+              >
+                {deviceBrands.map((b) => (
+                  <option key={b.id || b.code} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+                <option value="OTHER_CUSTOM">+ Other Brand (Specify)</option>
+              </select>
+              {selectedBrandObj?.id === 'OTHER_CUSTOM' && (
+                <Input
+                  required
+                  placeholder="Enter custom brand name..."
+                  value={customBrandInput}
+                  onChange={(e) => {
+                    setCustomBrandInput(e.target.value);
+                    setBrand(e.target.value);
+                  }}
+                  className="mt-1"
+                />
+              )}
+            </div>
+
+            {/* Dynamic Model Dropdown */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700 flex items-center justify-between">
+                <span>Model Name</span>
+                <span className="text-[10px] text-slate-400 font-medium">
+                  {deviceModels.length > 0 ? `${deviceModels.length} models available` : 'Select or type model'}
+                </span>
+              </label>
+              {deviceModels.length > 0 ? (
+                <select
+                  className="w-full h-10 px-3 rounded-lg border border-slate-300 text-sm font-medium bg-white text-slate-800 focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  value={model}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    if (val === 'OTHER_MODEL_CUSTOM') {
+                      setModel(customModelInput || '');
+                    } else {
+                      setModel(val);
+                    }
+                  }}
+                >
+                  {deviceModels.map((m) => (
+                    <option key={m.id || m.code} value={m.name}>
+                      {m.name}
+                    </option>
+                  ))}
+                  <option value="OTHER_MODEL_CUSTOM">+ Other Model (Specify)</option>
+                </select>
+              ) : (
+                <Input
+                  required
+                  placeholder="e.g. Model / Edition name..."
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                />
+              )}
+              {model === 'OTHER_MODEL_CUSTOM' && (
+                <Input
+                  required
+                  placeholder="Enter custom model name..."
+                  value={customModelInput}
+                  onChange={(e) => {
+                    setCustomModelInput(e.target.value);
+                    setModel(e.target.value);
+                  }}
+                  className="mt-1"
+                />
+              )}
+            </div>
+
             <div className="space-y-1">
               <label className="text-xs font-bold text-slate-700">Serial Number (Optional)</label>
               <Input

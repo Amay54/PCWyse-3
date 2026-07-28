@@ -338,6 +338,52 @@ export const AnalyticsModule: React.FC<AnalyticsModuleProps> = ({
           </div>
         </Card>
       </div>
+
+      {/* Customer Ratings & Feedback Feed */}
+      <Card className="p-5 border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-md space-y-4">
+        <h4 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">⭐ Live Customer Rating & Review Stream</h4>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          {/* Technician Reviews */}
+          <div className="space-y-2">
+            <h5 className="font-bold text-slate-700 dark:text-slate-300 border-b pb-1">🛠️ Technician Reviews</h5>
+            {techMetrics.length === 0 ? (
+              <p className="text-slate-400 italic text-[11px]">No customer reviews submitted yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {techMetrics.map((t, i) => (
+                  <div key={i} className="p-3 bg-slate-50 dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-700 flex justify-between items-center">
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-200">{t.name}</p>
+                      <p className="text-[10px] text-slate-400">Completed: {t.completed} jobs</p>
+                    </div>
+                    <span className="text-amber-500 font-extrabold text-sm">★ {t.rating} / 5</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Courier Reviews */}
+          <div className="space-y-2">
+            <h5 className="font-bold text-slate-700 dark:text-slate-300 border-b pb-1">🚚 Courier Delivery Reviews</h5>
+            {courierMetrics.length === 0 ? (
+              <p className="text-slate-400 italic text-[11px]">No delivery reviews submitted yet.</p>
+            ) : (
+              <div className="space-y-2">
+                {courierMetrics.map((c, i) => (
+                  <div key={i} className="p-3 bg-slate-50 dark:bg-slate-800 rounded border border-slate-200 dark:border-slate-700 flex justify-between items-center">
+                    <div>
+                      <p className="font-bold text-slate-800 dark:text-slate-200">{c.name}</p>
+                      <p className="text-[10px] text-slate-400">Deliveries: {c.deliveries}</p>
+                    </div>
+                    <span className="text-purple-500 font-extrabold text-sm">★ {c.rating} / 5</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      </Card>
     </div>
   );
 };
