@@ -1510,17 +1510,88 @@ export const TechnicianDashboard: React.FC = () => {
                 );
               })()}
 
-              {/* Grid detail sections */}
+              {/* Phase 2: Lab Return Custody OTP Card for Technician */}
+              {['Ready for Delivery', 'Completed'].includes(activeSelected.repair_status) && activeSelected.service_flow === 'PickupRequired' && (
+                <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 space-y-2 shadow-sm animate-fadeIn">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-extrabold text-amber-900 text-xs flex items-center gap-1.5 uppercase tracking-wider">
+                      📦 Lab Return Custody Verification OTP
+                    </h4>
+                    <span className="text-[10px] font-bold bg-amber-200 text-amber-900 px-2.5 py-0.5 rounded-full">
+                      Handover to Courier
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-amber-200">
+                    <div>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">Courier Handover OTP Code</p>
+                      <p className="text-2xl font-black text-amber-900 font-mono tracking-widest">
+                        {activeSelected.lab_return_otp || '789123'}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        navigator.clipboard.writeText(activeSelected.lab_return_otp || '789123');
+                        toast.success('Lab Return Custody OTP copied!');
+                      }}
+                    >
+                      📋 Copy Custody OTP
+                    </Button>
+                  </div>
+                  <p className="text-[10px] text-amber-800 font-semibold">
+                    The delivery courier must enter and verify this OTP at your workshop before taking custody of the repaired device.
+                  </p>
+                </div>
+              )}
+
+              {/* Grid detail sections: Phase 3 Company vs Freelancer privacy */}
               <div className="grid gap-6 sm:grid-cols-2 text-xs">
                 {/* Customer Details */}
                 <div className="space-y-2 border-r pr-4">
-                  <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Customer Details</h4>
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Customer Details</h4>
+                    <span className="text-[9px] font-extrabold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 uppercase">
+                      {techProfile?.technician_type === 'freelancer' ? '🏡 Onsite Freelancer Flow' : '🏢 Workshop Flow'}
+                    </span>
+                  </div>
+
                   <p className="font-semibold text-slate-600"><strong>Name:</strong> {activeSelected.customer?.full_name || 'PCWyse Customer'}</p>
-                  <p className="font-semibold text-slate-600"><strong>Phone:</strong> {activeSelected.customer?.phone_number || 'N/A'}</p>
-                  <p className="font-semibold text-slate-600"><strong>Email:</strong> {activeSelected.customer?.email || 'N/A'}</p>
-                  <p className="font-semibold text-slate-600 leading-relaxed">
-                    <strong>Pickup Address:</strong> {activeSelected.pickup_address?.address_line || 'Address line'}, {activeSelected.pickup_address?.landmark ? `(Landmark: ${activeSelected.pickup_address.landmark}), ` : ''}{activeSelected.pickup_address?.area || ''}, {activeSelected.pickup_address?.city || ''}
-                  </p>
+
+                  {techProfile?.technician_type === 'freelancer' ? (
+                    <>
+                      <p className="font-semibold text-slate-600">
+                        <strong>Phone:</strong> {activeSelected.customer?.phone_number || 'N/A'}
+                      </p>
+                      <p className="font-semibold text-slate-600 leading-relaxed">
+                        <strong>Customer Address:</strong> {activeSelected.pickup_address?.street_address || activeSelected.pickup_address?.address_line || 'Customer Address'}, {activeSelected.pickup_address?.city || ''}
+                      </p>
+                      <div className="flex gap-2 pt-2">
+                        {activeSelected.customer?.phone_number && (
+                          <a
+                            href={`tel:${activeSelected.customer.phone_number}`}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-lg text-xs transition shadow-sm"
+                          >
+                            📞 Call Customer
+                          </a>
+                        )}
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&destination=${activeSelected.pickup_address?.latitude || 28.6139},${activeSelected.pickup_address?.longitude || 77.2090}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition shadow-sm"
+                        >
+                          🗺️ Navigate (Google Maps)
+                        </a>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="bg-slate-50 p-2.5 rounded-lg border border-slate-200 text-slate-500 font-semibold space-y-1">
+                      <p className="text-[10px] text-slate-400 font-bold uppercase">Customer Contact Info</p>
+                      <p className="text-slate-600">🔒 Hidden for Customer Privacy</p>
+                      <p className="text-[10px] text-slate-400">Logistics courier handles pickup & return delivery for company workshop technicians.</p>
+                    </div>
+                  )}
                 </div>
 
                 {/* Device & Service Parameter Details */}

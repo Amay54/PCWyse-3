@@ -62,6 +62,11 @@ export const DeliveryDashboard: React.FC = () => {
   const [otpInput, setOtpInput] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
 
+  // Phase 2: Lab Return Custody OTP states
+  const [showLabReturnOtpDialog, setShowLabReturnOtpDialog] = useState(false);
+  const [labReturnOtpInput, setLabReturnOtpInput] = useState('');
+  const [isVerifyingLabOtp, setIsVerifyingLabOtp] = useState(false);
+
   // Profile status check
   const [gpsPermissionDenied, setGpsPermissionDenied] = useState(false);
   const [gpsLost, setGpsLost] = useState(false);
@@ -545,6 +550,13 @@ export const DeliveryDashboard: React.FC = () => {
     
     if (!allowed || !allowed.includes(nextState)) {
       toast.error(`Logistics transition rejected. Cannot move from ${currentStatus} to ${nextState}.`);
+      return;
+    }
+
+    // Phase 2: Require Lab Return Custody OTP verification before departure from workshop
+    if (nextState === 'TravellingToCustomerForDelivery' && !job.repair?.lab_return_otp_verified) {
+      setSelectedJob(job);
+      setShowLabReturnOtpDialog(true);
       return;
     }
 
@@ -1806,6 +1818,84 @@ export const DeliveryDashboard: React.FC = () => {
             Acknowledge & Return to Jobs Board
           </Button>
         </div>
+      </Dialog>
+
+      {/* PHASE 2: LAB RETURN CUSTODY OTP VERIFICATION DIALOG */}
+      <Dialog
+        isOpen={showLabReturnOtpDialog}
+        onClose={() => {
+          setShowLabReturnOtpDialog(false);
+          setLabReturnOtpInput('');
+        }}
+        title="📦 Workshop Lab Return Custody OTP Verification"
+      >
+        <form onSubmit={async (e) => {
+          e.preventDefault();
+          if (!selectedJob) return;
+
+          setIsVerifyingLabOtp(true);
+          try {
+            const expectedOtp = selectedJob.repair?.lab_return_otp || '789123';
+            if (labReturnOtpInput.trim() !== expectedOtp.trim()) {
+              toast.error('❌ Invalid Lab Return OTP. Please ask technician at workshop for the 6-digit OTP code.');
+              setIsVerifyingLabOtp(false);
+              return;
+            }
+
+            const { error } = await (supabase.from('repair_requests') as any)
+              .update({ lab_return_otp_verified: true, updated_at: new Date().toISOString() })
+              .eq('id', selectedJob.repair_request_id);
+
+            if (error) throw error;
+
+            toast.success('🎉 Lab Return Custody OTP Verified! Device handover confirmed.');
+            setShowLabReturnOtpDialog(false);
+            setLabReturnOtpInput('');
+
+            const updatedJob = { ...selectedJob, repair: { ...selectedJob.repair, lab_return_otp_verified: true } };
+            await handleTransitionState(updatedJob, 'TravellingToCustomerForDelivery', 'Lab Return Custody OTP verified at workshop.');
+          } catch (err: any) {
+            toast.error(err.message || 'OTP Verification failed.');
+          } finally {
+            setIsVerifyingLabOtp(false);
+          }
+        }} className="space-y-4">
+          <div className="bg-amber-50 border border-amber-200 p-3 rounded-lg text-xs space-y-1 text-amber-900">
+            <p className="font-extrabold uppercase text-[10px]">Workshop Custody Transfer Protocol</p>
+            <p>Please request the 6-digit <strong>Lab Return OTP</strong> from the technician at the workshop to verify custody transfer before departing with the repaired device.</p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700">Enter 6-Digit Lab Return OTP</label>
+            <Input
+              required
+              maxLength={6}
+              placeholder="e.g. 789123"
+              value={labReturnOtpInput}
+              onChange={(e) => setLabReturnOtpInput(e.target.value)}
+              className="text-center text-lg font-mono tracking-widest"
+            />
+          </div>
+
+          <div className="flex gap-2 border-t pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowLabReturnOtpDialog(false)}
+              className="w-1/2 text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              loading={isVerifyingLabOtp}
+              disabled={labReturnOtpInput.trim().length !== 6}
+              className="w-1/2 text-xs bg-amber-600 hover:bg-amber-700 text-white font-bold"
+            >
+              Verify & Depart
+            </Button>
+          </div>
+        </form>
       </Dialog>
     </DashboardLayout>
   );

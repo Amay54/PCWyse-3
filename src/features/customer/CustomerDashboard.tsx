@@ -17,6 +17,7 @@ import { Select } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { TableSkeleton } from '@/components/ui/Loaders';
 import { NoRepairs } from '@/components/ui/EmptyStates';
+import { downloadInvoicePDF } from '@/utils/invoiceGenerator';
 const Map = React.lazy(() => import('@/components/ui/Map'));
 import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
@@ -1145,10 +1146,88 @@ export const CustomerDashboard: React.FC = () => {
 
                           {/* Prominent Return Delivery Verification OTP Card */}
                           {(() => {
+                            if (['Delivered', 'Completed'].includes(repair.repair_status)) {
+                              const isTechRated = submittedTechReviews.some((r: any) => r.repair_id === repair.id);
+                              const isDelRated = submittedDelReviews.some((r: any) => r.repair_id === repair.id);
+                              const matchingPayment = payments.find((p: any) => p.repair_request_id === repair.id);
+
+                              return (
+                                <div className="bg-gradient-to-r from-emerald-600 to-teal-600 text-white rounded-xl p-5 my-4 shadow-lg space-y-3 animate-fadeIn">
+                                  <div className="flex items-center justify-between">
+                                    <h4 className="text-base font-black flex items-center gap-2">
+                                      🎉 Repair Successfully Delivered
+                                    </h4>
+                                    <span className="text-[10px] font-extrabold bg-white/20 px-3 py-1 rounded-full uppercase tracking-wider">
+                                      Completed
+                                    </span>
+                                  </div>
+                                  <p className="text-xs text-emerald-100 font-medium">
+                                    Your device has been repaired, tested, and safely handed back to you!
+                                  </p>
+
+                                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/20">
+                                    {isTechRated ? (
+                                      <span className="text-xs font-black bg-white text-emerald-800 px-3 py-1.5 rounded-lg shadow-sm">
+                                        ✓ Technician Rated ⭐⭐⭐⭐⭐
+                                      </span>
+                                    ) : (
+                                      <Button
+                                        size="sm"
+                                        className="bg-amber-400 hover:bg-amber-500 text-slate-900 font-extrabold border-none shadow-sm"
+                                        onClick={() => {
+                                          setSelectedRepair(repair);
+                                          setReviewTarget('technician');
+                                          setShowReviewModal(true);
+                                        }}
+                                      >
+                                        ⭐ Rate Technician
+                                      </Button>
+                                    )}
+
+                                    {isDelRated ? (
+                                      <span className="text-xs font-black bg-white text-teal-800 px-3 py-1.5 rounded-lg shadow-sm">
+                                        ✓ Delivery Partner Rated ⭐⭐⭐⭐⭐
+                                      </span>
+                                    ) : (
+                                      <Button
+                                        size="sm"
+                                        className="bg-blue-400 hover:bg-blue-500 text-slate-900 font-extrabold border-none shadow-sm"
+                                        onClick={() => {
+                                          setSelectedRepair(repair);
+                                          setReviewTarget('delivery');
+                                          setShowReviewModal(true);
+                                        }}
+                                      >
+                                        🚚 Rate Delivery Partner
+                                      </Button>
+                                    )}
+
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="bg-white/10 hover:bg-white/20 text-white border-white/30 font-bold"
+                                      onClick={() => downloadInvoicePDF(repair, matchingPayment)}
+                                    >
+                                      📄 Download Invoice
+                                    </Button>
+
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      className="bg-white/10 hover:bg-white/20 text-white border-white/30 font-bold"
+                                      onClick={() => navigate('/customer/book')}
+                                    >
+                                      🔁 Book Another Repair
+                                    </Button>
+                                  </div>
+                                </div>
+                              );
+                            }
+
                             const delOtpCode = getDeliveryOtpForRepair(repair);
                             const assignmentStatus = repair.delivery_assignment?.status || (Array.isArray(repair.delivery_assignment) ? repair.delivery_assignment[0]?.status : null);
-                            const isDeliveryActive = ['Returning', 'Out For Delivery', 'Delivered'].includes(repair.repair_status) ||
-                              ['CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified'].includes(assignmentStatus);
+                            const isDeliveryActive = ['Returning', 'Out For Delivery'].includes(repair.repair_status) ||
+                              ['CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery'].includes(assignmentStatus);
 
                             if (delOtpCode && isDeliveryActive) {
                               return (
@@ -1190,9 +1269,12 @@ export const CustomerDashboard: React.FC = () => {
                         {/* Interactive Actions Grid */}
                         <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
                           {(() => {
+                            if (['Delivered', 'Completed'].includes(repair.repair_status)) {
+                              return null; // Hide delivery OTP action buttons when delivered
+                            }
                             const assignmentStatus = repair.delivery_assignment?.status || (Array.isArray(repair.delivery_assignment) ? repair.delivery_assignment[0]?.status : null);
-                            const isReturnLeg = ['Returning', 'Out For Delivery', 'Delivered'].includes(repair.repair_status) ||
-                              ['CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery', 'DeliveryOTPVerified'].includes(assignmentStatus);
+                            const isReturnLeg = ['Returning', 'Out For Delivery'].includes(repair.repair_status) ||
+                              ['CollectFromTechnician', 'TravellingToCustomerForDelivery', 'ReachedCustomerForDelivery'].includes(assignmentStatus);
 
                             if (isReturnLeg) {
                               const delOtpCode = getDeliveryOtpForRepair(repair);

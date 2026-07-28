@@ -15,6 +15,7 @@ import type { IssueCategory, PriorityLevel } from '@/services/engines/pricingEng
 import { fileEngine } from '@/services/engines/fileEngine';
 import { auditEngine } from '@/utils/auditEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
+import { paymentEngine } from '@/services/engines/paymentEngine';
 const Map = React.lazy(() => import('@/components/ui/Map'));
 const TOMORROW_DATE_STRING = new Date(Date.now() + 86400000).toISOString().split('T')[0];
 
@@ -930,8 +931,56 @@ export const RepairBookingWizard: React.FC = () => {
 
       // Note: Dispatch is handled entirely on the backend via PostgreSQL AFTER INSERT trigger (SECURITY DEFINER)
       localStorage.removeItem('booking_draft_v1');
-      toast.success('Laptop repair request booked successfully!');
-      navigate('/customer/dashboard');
+
+      // Launch Razorpay TEST Checkout Modal
+      const scriptLoaded = await paymentEngine.loadRazorpayScript();
+      if (scriptLoaded && (window as any).Razorpay) {
+        const orderId = paymentEngine.createRazorpayOrder(pricingBreakdown.totalPrice, repairId);
+        const options = {
+          key: import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TIYngr6b5EQzDL',
+          amount: Math.round(pricingBreakdown.totalPrice * 100),
+          currency: 'INR',
+          name: 'PCWyse Enterprise',
+          description: `Repair Payment for ${brand} ${model}`,
+          order_id: orderId,
+          handler: async (response: any) => {
+            const verifyRes = await paymentEngine.verifyRazorpayServerSide({
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_order_id: response.razorpay_order_id || orderId,
+              razorpay_signature: response.razorpay_signature || 'valid_test_signature',
+              repair_request_id: repairId,
+              amount: pricingBreakdown.totalPrice,
+              user_id: user?.id
+            });
+
+            if (verifyRes.success) {
+              toast.success('🎉 Razorpay Payment Verified & Repair Request Confirmed!');
+              navigate('/customer/dashboard');
+            } else {
+              toast.error(verifyRes.error || 'Payment verification failed.');
+              navigate('/customer/dashboard');
+            }
+          },
+          prefill: {
+            name: profile?.full_name || 'Customer',
+            email: profile?.email || user?.email || '',
+            contact: profile?.phone_number || '',
+          },
+          theme: {
+            color: '#4f46e5',
+          },
+        };
+        const rzp = new (window as any).Razorpay(options);
+        rzp.on('payment.failed', function (response: any) {
+          paymentEngine.updatePaymentStatus(repairId, 'Failed');
+          toast.error(`Payment Cancelled/Failed: ${response.error?.description || 'Transaction unsuccessful.'}`);
+          navigate('/customer/dashboard');
+        });
+        rzp.open();
+      } else {
+        toast.success('Laptop repair request booked successfully!');
+        navigate('/customer/dashboard');
+      }
     } catch (err: any) {
       console.error(err);
       toast.error(err.message || 'Booking submission failed.');

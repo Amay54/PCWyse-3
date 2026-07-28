@@ -8,6 +8,7 @@ import { Dialog } from '@/components/ui/Dialog';
 import { auditEngine } from '@/utils/auditEngine';
 import { supabase } from '@/lib/supabase';
 import { toast } from '@/components/ui/Toast';
+import { downloadInvoicePDF } from '@/utils/invoiceGenerator';
 
 interface PaymentsModuleProps {
   payments: any[];
@@ -411,6 +412,14 @@ export const PaymentsModule: React.FC<PaymentsModuleProps> = ({
                           className="text-[11px] px-2 py-1"
                         >
                           👁️ Inspect
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => downloadInvoicePDF({ id: p.repair_request_id, updated_at: p.updated_at }, p)}
+                          className="text-[11px] px-2 py-1 font-bold"
+                        >
+                          📄 Invoice
                         </Button>
                       </td>
                     </tr>
