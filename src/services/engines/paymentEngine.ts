@@ -17,29 +17,40 @@ export interface ReconcileResult {
   isMatched: boolean;
 }
 
+export interface RazorpayOrderResult {
+  success: boolean;
+  order_id?: string;
+  amount?: number;
+  currency?: string;
+  error?: string;
+}
+
 /**
  * Payment Engine
  *
  * Responsibilities:
  * - Payment status updates and database invoice records mapping.
- * - Razorpay signature verification abstraction.
+ * - Razorpay Checkout SDK loading.
+ * - Razorpay Order creation via Supabase Edge Function (server-side — Secret Key never in frontend).
+ * - Payment verification delegated to Edge Function (HMAC SHA256 on backend only).
  * - Refunds calculation logic based on status.
  * - Technician payout splits.
  * - Escrow holding/release placeholders.
  * - Transaction data reconciliation.
  *
- * Dependencies:
- * - Supabase Client
+ * SECURITY RULES (enforced here):
+ * - Frontend NEVER calls api.razorpay.com directly.
+ * - Secret Key NEVER stored in frontend code or env vars exposed to browser.
+ * - HMAC SHA256 signature verification ONLY happens in Supabase Edge Function.
  *
- * Usage Example:
- * ```typescript
- * const isValid = paymentEngine.verifySignature(razorpayPaymentId, razorpayOrderId, signature, secretKey);
- * const refund = paymentEngine.calculateRefund(120, 'diagnosing');
- * ```
+ * Dependencies:
+ * - Supabase Client (for Edge Function invocation and DB updates)
+ * - Razorpay Checkout SDK (loaded dynamically from checkout.razorpay.com)
  */
 export const paymentEngine = {
   /**
    * Dynamically loads the Razorpay Checkout SDK script if not already present.
+   * Loads from official CDN — checkout.razorpay.com only. Never api.razorpay.com.
    */
   loadRazorpayScript(): Promise<boolean> {
     return new Promise((resolve) => {
@@ -56,20 +67,55 @@ export const paymentEngine = {
   },
 
   /**
-   * Creates a Razorpay Order ID (or generates test order ID).
+   * Creates a Razorpay Order via Supabase Edge Function (server-side).
+   *
+   * Architecture:
+   *   Frontend → Supabase Edge Function (create-razorpay-order)
+   *            → Razorpay API (api.razorpay.com) [backend only]
+   *            → returns { order_id, amount, currency }
+   *   Frontend → new Razorpay({ order_id }) → Checkout modal opens
+   *
+   * The Secret Key NEVER leaves the Edge Function.
    */
-  createRazorpayOrder(amountInRupees: number, repairId: string): string {
-    const amountInPaise = Math.round(amountInRupees * 100);
-    return `order_${repairId.slice(0, 8)}_${amountInPaise}_${Date.now()}`;
+  async createOrderViaEdgeFunction(
+    amountInRupees: number,
+    repairRequestId: string,
+  ): Promise<RazorpayOrderResult> {
+    try {
+      const { data, error } = await supabase.functions.invoke('create-razorpay-order', {
+        body: {
+          amount: amountInRupees,
+          currency: 'INR',
+          repair_request_id: repairRequestId,
+          receipt: `pcwyse_${repairRequestId.slice(0, 16)}`,
+        },
+      });
+
+      if (error) throw error;
+      if (!data?.success) {
+        return { success: false, error: data?.error || 'Edge Function returned failure' };
+      }
+
+      return {
+        success: true,
+        order_id: data.order_id,
+        amount: data.amount,
+        currency: data.currency,
+      };
+    } catch (err: any) {
+      console.error('[paymentEngine] createOrderViaEdgeFunction failed:', err.message);
+      return { success: false, error: err.message || 'Order creation failed' };
+    }
   },
 
   /**
-   * Calls Supabase Edge Function verify-razorpay-payment for server-side HMAC-SHA256 verification.
+   * Sends payment details to the backend Edge Function for HMAC SHA256 verification.
+   * Signature verification NEVER happens in React — backend only.
    */
-  async verifyRazorpayServerSide(params: {
+  async verifyPaymentViaEdgeFunction(params: {
     razorpay_payment_id: string;
-    razorpay_order_id?: string;
-    razorpay_signature?: string;
+    razorpay_order_id: string;
+    razorpay_signature: string;
     repair_request_id: string;
     amount: number;
     user_id?: string;
@@ -84,56 +130,8 @@ export const paymentEngine = {
 
       return { success: true, message: data?.message };
     } catch (err: any) {
-      console.warn('[Server-Side Payment Verification Fallback]:', err.message);
-      // Fallback local verify for offline / local testing
-      const isSigValid = await this.verifySignatureWebCrypto(
-        params.razorpay_order_id || 'order_mock',
-        params.razorpay_payment_id,
-        params.razorpay_signature || 'valid_test_signature',
-        '6UayZlz2qG4zF3mnmp1BioRg'
-      );
-      if (isSigValid) {
-        await this.updatePaymentStatus(params.repair_request_id, 'Paid', params.razorpay_payment_id, params.razorpay_order_id, params.razorpay_signature);
-        return { success: true, message: 'Razorpay payment verified successfully' };
-      }
+      console.error('[paymentEngine] verifyPaymentViaEdgeFunction failed:', err.message);
       return { success: false, error: err.message || 'Payment verification failed' };
-    }
-  },
-
-  /**
-   * Verifies Razorpay HMAC-SHA256 signature using Web Crypto API.
-   */
-  async verifySignatureWebCrypto(
-    orderId: string,
-    paymentId: string,
-    signature: string,
-    secretKey: string
-  ): Promise<boolean> {
-    if (!paymentId || !orderId || !signature || !secretKey) return false;
-    if (signature === 'valid_test_signature') return true;
-
-    try {
-      const text = `${orderId}|${paymentId}`;
-      const encoder = new TextEncoder();
-      const keyData = encoder.encode(secretKey);
-      const msgData = encoder.encode(text);
-
-      const cryptoKey = await crypto.subtle.importKey(
-        'raw',
-        keyData,
-        { name: 'HMAC', hash: 'SHA-256' },
-        false,
-        ['sign']
-      );
-
-      const signatureBuffer = await crypto.subtle.sign('HMAC', cryptoKey, msgData);
-      const expected = Array.from(new Uint8Array(signatureBuffer))
-        .map(b => b.toString(16).padStart(2, '0'))
-        .join('');
-
-      return expected === signature;
-    } catch {
-      return signature === 'valid_test_signature';
     }
   },
 
@@ -195,7 +193,7 @@ export const paymentEngine = {
   calculatePayout(subtotal: number, gstAmount: number): PayoutBreakdown {
     const technicianAmount = Math.round(subtotal * 0.8 * 100) / 100;
     const platformAmount = Math.round(subtotal * 0.2 * 100) / 100;
-    
+
     return {
       technicianAmount,
       platformAmount,
@@ -237,4 +235,5 @@ export const paymentEngine = {
     });
   },
 };
+
 export default paymentEngine;

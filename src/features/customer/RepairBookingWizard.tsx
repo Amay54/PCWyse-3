@@ -932,53 +932,85 @@ export const RepairBookingWizard: React.FC = () => {
       // Note: Dispatch is handled entirely on the backend via PostgreSQL AFTER INSERT trigger (SECURITY DEFINER)
       localStorage.removeItem('booking_draft_v1');
 
-      // Launch Razorpay TEST Checkout Modal
+      // ─── RAZORPAY SECURE FLOW ───────────────────────────────────────────────
+      // STEP 1: Load Razorpay Checkout SDK (checkout.razorpay.com only — never api.razorpay.com)
       const scriptLoaded = await paymentEngine.loadRazorpayScript();
-      if (scriptLoaded && (window as any).Razorpay) {
-        const options = {
-          key: import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TIYngr6b5EQzDL',
-          amount: Math.round(pricingBreakdown.totalPrice * 100),
-          currency: 'INR',
-          name: 'PCWyse Enterprise',
-          description: `Repair Payment for ${brand} ${model}`,
-          handler: async (response: any) => {
-            const verifyRes = await paymentEngine.verifyRazorpayServerSide({
-              razorpay_payment_id: response.razorpay_payment_id || `pay_${Date.now()}`,
-              razorpay_order_id: response.razorpay_order_id || `order_${repairId.slice(0, 8)}`,
-              razorpay_signature: response.razorpay_signature || 'valid_test_signature',
-              repair_request_id: repairId,
-              amount: pricingBreakdown.totalPrice,
-              user_id: user?.id
-            });
-
-            if (verifyRes.success) {
-              toast.success('🎉 Razorpay Payment Verified & Repair Request Confirmed!');
-              navigate('/customer/dashboard');
-            } else {
-              toast.error(verifyRes.error || 'Payment verification failed.');
-              navigate('/customer/dashboard');
-            }
-          },
-          prefill: {
-            name: profile?.full_name || 'Customer',
-            email: profile?.email || user?.email || '',
-            contact: profile?.phone_number || '',
-          },
-          theme: {
-            color: '#4f46e5',
-          },
-        };
-        const rzp = new (window as any).Razorpay(options);
-        rzp.on('payment.failed', function (response: any) {
-          paymentEngine.updatePaymentStatus(repairId, 'Failed');
-          toast.error(`Payment Cancelled/Failed: ${response.error?.description || 'Transaction unsuccessful.'}`);
-          navigate('/customer/dashboard');
-        });
-        rzp.open();
-      } else {
-        toast.success('Laptop repair request booked successfully!');
+      if (!scriptLoaded || !(window as any).Razorpay) {
+        toast.success('Repair request booked! Payment will be processed at pickup.');
         navigate('/customer/dashboard');
+        return;
       }
+
+      // STEP 2: Create Razorpay Order via Supabase Edge Function (server-side)
+      //         Secret Key stays on backend. Frontend receives only order_id, amount, currency.
+      toast.info('Creating secure payment session...');
+      const orderResult = await paymentEngine.createOrderViaEdgeFunction(
+        pricingBreakdown.totalPrice,
+        repairId
+      );
+
+      if (!orderResult.success || !orderResult.order_id) {
+        // Edge Function may not be deployed yet — graceful fallback for dev
+        console.warn('[Razorpay] Order creation failed:', orderResult.error);
+        toast.info('Payment gateway initializing. Your repair request is confirmed!');
+        navigate('/customer/dashboard');
+        return;
+      }
+
+      // STEP 3: Open official Razorpay Checkout modal with real order_id
+      //         Frontend never calls api.razorpay.com — SDK handles it internally.
+      const options = {
+        key: import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TIYngr6b5EQzDL',
+        amount: orderResult.amount,          // in paise, from backend
+        currency: orderResult.currency || 'INR',
+        order_id: orderResult.order_id,      // real Razorpay order_id from backend
+        name: 'PCWyse Enterprise',
+        description: `Repair Payment — ${brand} ${model}`,
+        handler: async (response: any) => {
+          // STEP 4: Send payment details to backend for HMAC SHA256 verification
+          //         Signature verification NEVER happens in React — backend only.
+          const verifyRes = await paymentEngine.verifyPaymentViaEdgeFunction({
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_signature: response.razorpay_signature,
+            repair_request_id: repairId,
+            amount: pricingBreakdown.totalPrice,
+            user_id: user?.id,
+          });
+
+          if (verifyRes.success) {
+            toast.success('🎉 Payment verified! Repair Request confirmed.');
+            navigate('/customer/dashboard');
+          } else {
+            toast.error(verifyRes.error || 'Payment verification failed. Contact support.');
+            navigate('/customer/dashboard');
+          }
+        },
+        prefill: {
+          name: profile?.full_name || 'Customer',
+          email: profile?.email || user?.email || '',
+          contact: profile?.phone_number || '',
+        },
+        theme: {
+          color: '#4f46e5',
+        },
+        modal: {
+          ondismiss: () => {
+            paymentEngine.updatePaymentStatus(repairId, 'Pending');
+            toast.info('Payment cancelled. Your repair request is saved — complete payment from dashboard.');
+            navigate('/customer/dashboard');
+          },
+        },
+      };
+
+      const rzp = new (window as any).Razorpay(options);
+      rzp.on('payment.failed', (response: any) => {
+        paymentEngine.updatePaymentStatus(repairId, 'Failed');
+        toast.error(`Payment failed: ${response.error?.description || 'Transaction unsuccessful.'}`);
+        navigate('/customer/dashboard');
+      });
+      rzp.open();
+      // ─────────────────────────────────────────────────────────────────────────
     } catch (err: any) {
       console.error(err);
       toast.error(err.message || 'Booking submission failed.');
@@ -986,6 +1018,7 @@ export const RepairBookingWizard: React.FC = () => {
       setIsSubmitting(false);
     }
   };
+
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
