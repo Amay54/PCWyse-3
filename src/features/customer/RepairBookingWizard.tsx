@@ -933,42 +933,75 @@ export const RepairBookingWizard: React.FC = () => {
       localStorage.removeItem('booking_draft_v1');
 
       // ─── RAZORPAY SECURE FLOW ───────────────────────────────────────────────
-      // STEP 1: Load Razorpay Checkout SDK (checkout.razorpay.com only — never api.razorpay.com)
+      console.group('[PCWyse] Razorpay Payment Flow');
+      console.log('[Step 1] Loading Razorpay Checkout SDK from checkout.razorpay.com...');
+
+      // STEP 1: Load SDK — checkout.razorpay.com ONLY. Never api.razorpay.com.
       const scriptLoaded = await paymentEngine.loadRazorpayScript();
-      if (!scriptLoaded || !(window as any).Razorpay) {
-        toast.success('Repair request booked! Payment will be processed at pickup.');
+      const sdkReady = scriptLoaded && !!(window as any).Razorpay;
+      console.log('[Step 1] SDK loaded:', sdkReady, '| window.Razorpay:', typeof (window as any).Razorpay);
+
+      if (!sdkReady) {
+        console.warn('[Step 1] SDK failed to load. Navigating to dashboard.');
+        console.groupEnd();
+        toast.success('Repair request booked! Complete payment from dashboard.');
         navigate('/customer/dashboard');
         return;
       }
 
-      // STEP 2: Create Razorpay Order via Supabase Edge Function (server-side)
-      //         Secret Key stays on backend. Frontend receives only order_id, amount, currency.
+      // STEP 2: Create order via Edge Function (server-side — Secret Key NEVER in browser)
+      console.log('[Step 2] Calling Edge Function: create-razorpay-order ...');
       toast.info('Creating secure payment session...');
       const orderResult = await paymentEngine.createOrderViaEdgeFunction(
         pricingBreakdown.totalPrice,
         repairId
       );
+      console.log('[Step 2] Edge Function result:', orderResult);
 
-      if (!orderResult.success || !orderResult.order_id) {
-        // Edge Function may not be deployed yet — graceful fallback for dev
-        console.warn('[Razorpay] Order creation failed:', orderResult.error);
-        toast.info('Payment gateway initializing. Your repair request is confirmed!');
+      // CRITICAL GUARD — validate order_id before EVER touching window.Razorpay
+      // A missing/invalid order_id causes checkout.js to call api.razorpay.com
+      // which returns 401 → browser shows Basic Auth popup.
+      const isValidOrderId = (
+        orderResult.success === true &&
+        typeof orderResult.order_id === 'string' &&
+        orderResult.order_id.startsWith('order_') &&
+        orderResult.order_id.length > 12
+      );
+
+      console.log('[Step 2] order_id valid:', isValidOrderId, '| value:', orderResult.order_id);
+
+      if (!isValidOrderId) {
+        console.error('[Step 2] BLOCKED: Invalid or missing order_id. Aborting checkout to prevent Basic Auth popup.');
+        console.error('[Step 2] Error:', orderResult.error);
+        console.groupEnd();
+        toast.error(
+          'Payment gateway not configured. Please set up your Razorpay keys and deploy the Edge Function.'
+        );
         navigate('/customer/dashboard');
         return;
       }
 
-      // STEP 3: Open official Razorpay Checkout modal with real order_id
-      //         Frontend never calls api.razorpay.com — SDK handles it internally.
+      // STEP 3: Open Razorpay Checkout with verified real order_id
+      // At this point we have a real Razorpay order_id — the checkout WILL open correctly.
+      console.log('[Step 3] Opening Razorpay Checkout with order_id:', orderResult.order_id);
       const options = {
-        key: import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TIYngr6b5EQzDL',
-        amount: orderResult.amount,          // in paise, from backend
+        key: import.meta.env.VITE_RAZORPAY_KEY_ID,         // Key ID from env — NEVER hardcode
+        amount: orderResult.amount,                          // in paise, from backend
         currency: orderResult.currency || 'INR',
-        order_id: orderResult.order_id,      // real Razorpay order_id from backend
+        order_id: orderResult.order_id,                      // real Razorpay order_id from backend
         name: 'PCWyse Enterprise',
-        description: `Repair Payment — ${brand} ${model}`,
+        description: `Repair — ${brand} ${model}`,
+        image: '/vite.svg',
         handler: async (response: any) => {
-          // STEP 4: Send payment details to backend for HMAC SHA256 verification
-          //         Signature verification NEVER happens in React — backend only.
+          // STEP 4: Send ALL three Razorpay response fields to backend for HMAC SHA256 verification.
+          // Signature verification NEVER happens in React — backend only.
+          console.log('[Step 4] Payment response received. Sending to verify-razorpay-payment...');
+          console.log('[Step 4]', {
+            razorpay_payment_id: response.razorpay_payment_id,
+            razorpay_order_id: response.razorpay_order_id,
+            razorpay_signature: response.razorpay_signature ? '***present***' : 'MISSING',
+          });
+
           const verifyRes = await paymentEngine.verifyPaymentViaEdgeFunction({
             razorpay_payment_id: response.razorpay_payment_id,
             razorpay_order_id: response.razorpay_order_id,
@@ -977,6 +1010,9 @@ export const RepairBookingWizard: React.FC = () => {
             amount: pricingBreakdown.totalPrice,
             user_id: user?.id,
           });
+
+          console.log('[Step 4] Verification result:', verifyRes);
+          console.groupEnd();
 
           if (verifyRes.success) {
             toast.success('🎉 Payment verified! Repair Request confirmed.');
@@ -991,13 +1027,13 @@ export const RepairBookingWizard: React.FC = () => {
           email: profile?.email || user?.email || '',
           contact: profile?.phone_number || '',
         },
-        theme: {
-          color: '#4f46e5',
-        },
+        theme: { color: '#4f46e5' },
         modal: {
           ondismiss: () => {
+            console.log('[Step 3] Checkout dismissed by user.');
+            console.groupEnd();
             paymentEngine.updatePaymentStatus(repairId, 'Pending');
-            toast.info('Payment cancelled. Your repair request is saved — complete payment from dashboard.');
+            toast.info('Payment cancelled. Your repair is saved — complete payment from dashboard.');
             navigate('/customer/dashboard');
           },
         },
@@ -1005,12 +1041,17 @@ export const RepairBookingWizard: React.FC = () => {
 
       const rzp = new (window as any).Razorpay(options);
       rzp.on('payment.failed', (response: any) => {
+        console.error('[Step 3] Payment failed:', response.error);
+        console.groupEnd();
         paymentEngine.updatePaymentStatus(repairId, 'Failed');
         toast.error(`Payment failed: ${response.error?.description || 'Transaction unsuccessful.'}`);
         navigate('/customer/dashboard');
       });
+
+      console.log('[Step 3] Calling rzp.open() ...');
       rzp.open();
       // ─────────────────────────────────────────────────────────────────────────
+
     } catch (err: any) {
       console.error(err);
       toast.error(err.message || 'Booking submission failed.');
