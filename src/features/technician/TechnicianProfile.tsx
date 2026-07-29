@@ -181,8 +181,43 @@ export const TechnicianProfile: React.FC = () => {
   }
 
   useEffect(() => {
-    fetchTechProfile();
-  }, [user]);
+    if (!isEditing) {
+      fetchTechProfile();
+    }
+  }, [user?.id]);
+
+  const isDirty = stagedAvatarFile !== null || (
+    savedSnapshot ? (
+      fullName.trim() !== (savedSnapshot.fullName || '') ||
+      phoneNumber.trim() !== (savedSnapshot.phoneNumber || '') ||
+      freelancer !== savedSnapshot.freelancer ||
+      (shopName || '').trim() !== (savedSnapshot.shopName || '') ||
+      (shopAddress || '').trim() !== (savedSnapshot.shopAddress || '') ||
+      Number(experienceYears) !== Number(savedSnapshot.experienceYears) ||
+      (qualification || '').trim() !== (savedSnapshot.qualification || '') ||
+      (workingHours || '').trim() !== (savedSnapshot.workingHours || '') ||
+      Number(serviceRadius) !== Number(savedSnapshot.serviceRadius) ||
+      JSON.stringify((selectedDays || []).slice().sort()) !== JSON.stringify((savedSnapshot.selectedDays || []).slice().sort()) ||
+      (upiId || '').trim() !== (savedSnapshot.upiId || '') ||
+      (bankName || '').trim() !== (savedSnapshot.bankName || '') ||
+      (accountNumber || '').trim() !== (savedSnapshot.accountNumber || '') ||
+      (ifscCode || '').trim() !== (savedSnapshot.ifscCode || '') ||
+      (gstNumber || '').trim() !== (savedSnapshot.gstNumber || '') ||
+      availabilityStatus !== savedSnapshot.availabilityStatus
+    ) : false
+  );
+
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isEditing && isDirty) {
+        e.preventDefault();
+        e.returnValue = 'You have unsaved changes. Are you sure you want to leave?';
+        return e.returnValue;
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isEditing, isDirty]);
 
   const toggleDay = (day: string) => {
     if (!isEditing) return;
@@ -269,28 +304,7 @@ export const TechnicianProfile: React.FC = () => {
     }
 
     // --- Dirty State Detection ---
-    const isDirty = stagedAvatarFile !== null || (
-      savedSnapshot && (
-        fullName.trim() !== (savedSnapshot.fullName || '') ||
-        phoneNumber.trim() !== (savedSnapshot.phoneNumber || '') ||
-        freelancer !== savedSnapshot.freelancer ||
-        (shopName || '').trim() !== (savedSnapshot.shopName || '') ||
-        (shopAddress || '').trim() !== (savedSnapshot.shopAddress || '') ||
-        Number(experienceYears) !== Number(savedSnapshot.experienceYears) ||
-        (qualification || '').trim() !== (savedSnapshot.qualification || '') ||
-        (workingHours || '').trim() !== (savedSnapshot.workingHours || '') ||
-        Number(serviceRadius) !== Number(savedSnapshot.serviceRadius) ||
-        JSON.stringify((selectedDays || []).slice().sort()) !== JSON.stringify((savedSnapshot.selectedDays || []).slice().sort()) ||
-        (upiId || '').trim() !== (savedSnapshot.upiId || '') ||
-        (bankName || '').trim() !== (savedSnapshot.bankName || '') ||
-        (accountNumber || '').trim() !== (savedSnapshot.accountNumber || '') ||
-        (ifscCode || '').trim() !== (savedSnapshot.ifscCode || '') ||
-        (gstNumber || '').trim() !== (savedSnapshot.gstNumber || '') ||
-        availabilityStatus !== savedSnapshot.availabilityStatus
-      )
-    );
-
-    if (!isDirty && isExistingProfile) {
+    if (!isDirty) {
       toast.info('No changes detected.');
       setIsEditing(false);
       return;

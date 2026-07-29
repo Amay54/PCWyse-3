@@ -182,8 +182,41 @@ export const DeliveryProfile: React.FC = () => {
   }
 
   useEffect(() => {
-    fetchDeliveryProfile();
-  }, [user]);
+    if (!isEditing) {
+      fetchDeliveryProfile();
+    }
+  }, [user?.id]);
+
+  const isDirty = stagedAvatarFile !== null || (
+    savedSnapshot ? (
+      fullName.trim() !== (savedSnapshot.fullName || '') ||
+      phoneNumber.trim() !== (savedSnapshot.phoneNumber || '') ||
+      vehicleType !== savedSnapshot.vehicleType ||
+      (vehicleNumber || '').trim() !== (savedSnapshot.vehicleNumber || '') ||
+      (drivingLicenseNumber || '').trim() !== (savedSnapshot.drivingLicenseNumber || '') ||
+      (insurancePolicyNumber || '').trim() !== (savedSnapshot.insurancePolicyNumber || '') ||
+      (rcNumber || '').trim() !== (savedSnapshot.rcNumber || '') ||
+      (bankName || '').trim() !== (savedSnapshot.bankName || '') ||
+      (bankAccountNumber || '').trim() !== (savedSnapshot.bankAccountNumber || '') ||
+      (bankIfscCode || '').trim() !== (savedSnapshot.bankIfscCode || '') ||
+      (upiId || '').trim() !== (savedSnapshot.upiId || '') ||
+      availability !== savedSnapshot.availability ||
+      currentStatus !== savedSnapshot.currentStatus ||
+      Number(operatingRadius) !== Number(savedSnapshot.operatingRadius)
+    ) : false
+  );
+
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isEditing && isDirty) {
+        e.preventDefault();
+        e.returnValue = 'You have unsaved changes. Are you sure you want to leave?';
+        return e.returnValue;
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isEditing, isDirty]);
 
   const handleAvatarSelect = (file: File | null) => {
     if (!file) return;
@@ -259,26 +292,7 @@ export const DeliveryProfile: React.FC = () => {
     }
 
     // --- Dirty State Detection ---
-    const isDirty = stagedAvatarFile !== null || (
-      savedSnapshot && (
-        fullName.trim() !== (savedSnapshot.fullName || '') ||
-        phoneNumber.trim() !== (savedSnapshot.phoneNumber || '') ||
-        vehicleType !== savedSnapshot.vehicleType ||
-        (vehicleNumber || '').trim() !== (savedSnapshot.vehicleNumber || '') ||
-        (drivingLicenseNumber || '').trim() !== (savedSnapshot.drivingLicenseNumber || '') ||
-        (insurancePolicyNumber || '').trim() !== (savedSnapshot.insurancePolicyNumber || '') ||
-        (rcNumber || '').trim() !== (savedSnapshot.rcNumber || '') ||
-        (bankName || '').trim() !== (savedSnapshot.bankName || '') ||
-        (bankAccountNumber || '').trim() !== (savedSnapshot.bankAccountNumber || '') ||
-        (bankIfscCode || '').trim() !== (savedSnapshot.bankIfscCode || '') ||
-        (upiId || '').trim() !== (savedSnapshot.upiId || '') ||
-        availability !== savedSnapshot.availability ||
-        currentStatus !== savedSnapshot.currentStatus ||
-        Number(operatingRadius) !== Number(savedSnapshot.operatingRadius)
-      )
-    );
-
-    if (!isDirty && isExistingProfile) {
+    if (!isDirty) {
       toast.info('No changes detected.');
       setIsEditing(false);
       return;

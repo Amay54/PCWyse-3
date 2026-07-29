@@ -364,11 +364,29 @@ export const CustomerDashboard: React.FC = () => {
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
   useEffect(() => {
-    if (profile) {
+    if (profile && !savedCustSnapshot) {
       if (profile.phone_number) setPhoneNum(profile.phone_number);
       if (profile.full_name) setCustFullName(profile.full_name);
     }
-  }, [profile]);
+  }, [profile?.id, savedCustSnapshot]);
+
+  const isCustDirty = savedCustSnapshot ? (
+    custFullName.trim() !== (savedCustSnapshot.fullName || '') ||
+    phoneNum.replace(/[\s\-+]/g, '').replace(/^91/, '') !== (savedCustSnapshot.phoneNum || '') ||
+    addressLine.trim() !== (savedCustSnapshot.addressLine || '')
+  ) : false;
+
+  useEffect(() => {
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (isCustDirty) {
+        e.preventDefault();
+        e.returnValue = 'You have unsaved settings changes. Are you sure you want to leave?';
+        return e.returnValue;
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isCustDirty]);
   
   // Review form states
   const [rating, setRating] = useState(5);

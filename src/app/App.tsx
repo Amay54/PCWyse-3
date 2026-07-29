@@ -58,7 +58,16 @@ import { SearchBar } from '@/components/ui/SearchBar';
 import { Breadcrumb } from '@/components/ui/Breadcrumb';
 import { useToast } from '@/store/useToastStore';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      refetchOnWindowFocus: false,
+      refetchOnReconnect: false,
+      refetchOnMount: false,
+      staleTime: 1000 * 60 * 5,
+    },
+  },
+});
 
 // A demo showcase feature widget that can trigger an intentional render error
 const BuggyWidget: React.FC = () => {
