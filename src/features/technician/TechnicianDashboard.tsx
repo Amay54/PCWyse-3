@@ -582,7 +582,7 @@ export const TechnicianDashboard: React.FC = () => {
 
       // Auto-ensure active OTPs for relevant custody legs
       const processedActive = await Promise.all((activeData || []).map(async (repairItem: any) => {
-        if (repairItem.service_flow === 'PickupRequired') {
+        if (repairItem.service_flow === 'PickupRequired' || repairItem.delivery_required) {
           if (['DeviceCollected', 'TravellingToTechnician', 'Laptop Picked', 'In Transit'].includes(repairItem.repair_status)) {
             if (!repairItem.lab_receive_otp || repairItem.lab_receive_otp_verified) {
               const res = await otpEngine.getOrGenerateOtp(repairItem.id, 'lab_receive');
@@ -590,12 +590,11 @@ export const TechnicianDashboard: React.FC = () => {
                 repairItem.lab_receive_otp = res.plainOtp;
               }
             }
-          } else if (['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery'].includes(repairItem.repair_status)) {
-            if (!repairItem.lab_return_otp || repairItem.lab_return_otp_verified) {
-              const res = await otpEngine.getOrGenerateOtp(repairItem.id, 'lab_return');
-              if (res.success && res.plainOtp) {
-                repairItem.lab_return_otp = res.plainOtp;
-              }
+          } else if (['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery', 'Returning'].includes(repairItem.repair_status)) {
+            const res = await otpEngine.getOrGenerateOtp(repairItem.id, 'lab_return');
+            if (res.success && res.plainOtp) {
+              repairItem.lab_return_otp = res.plainOtp;
+              repairItem.lab_return_expires_at = res.expiresAt;
             }
           }
         }
@@ -1007,6 +1006,15 @@ export const TechnicianDashboard: React.FC = () => {
 
       if (updateErr) throw updateErr;
       const updatedRepair = updatedData;
+
+      if (['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery', 'Returning'].includes(parentStatus) &&
+          (repair.service_flow === 'PickupRequired' || repair.delivery_required)) {
+        const otpRes = await otpEngine.getOrGenerateOtp(repair.id, 'lab_return');
+        if (otpRes.success && otpRes.plainOtp) {
+          updatedRepair.lab_return_otp = otpRes.plainOtp;
+          updatedRepair.lab_return_expires_at = otpRes.expiresAt;
+        }
+      }
 
       if (nextSubStatus === 'Delivered') {
         try {
@@ -1595,7 +1603,7 @@ export const TechnicianDashboard: React.FC = () => {
               )}
 
               {/* Phase 2: Lab Return Custody OTP Card for Technician (Handover) */}
-              {['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery'].includes(activeSelected.repair_status) && activeSelected.service_flow === 'PickupRequired' && (
+              {['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery', 'Returning'].includes(activeSelected.repair_status) && (activeSelected.service_flow === 'PickupRequired' || activeSelected.delivery_required) && (
                 <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 space-y-2 shadow-sm animate-fadeIn">
                   <div className="flex items-center justify-between">
                     <h4 className="font-extrabold text-amber-900 text-xs flex items-center gap-1.5 uppercase tracking-wider">
@@ -1615,6 +1623,11 @@ export const TechnicianDashboard: React.FC = () => {
                           <span className="text-sm font-semibold text-slate-400 animate-pulse">Generating OTP...</span>
                         )}
                       </p>
+                      {activeSelected.lab_return_expires_at && (
+                        <p className="text-[10px] font-medium text-amber-700 mt-1">
+                          Valid for 10 minutes
+                        </p>
+                      )}
                     </div>
                     <div className="flex gap-2">
                       <Button

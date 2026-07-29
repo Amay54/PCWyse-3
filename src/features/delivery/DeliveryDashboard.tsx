@@ -134,13 +134,7 @@ export const DeliveryDashboard: React.FC = () => {
         .select(`
           *,
           repair:repair_request_id(
-            id,
-            customer_id,
-            brand,
-            model,
-            problem_category,
-            repair_status,
-            priority_type,
+            *,
             pickup_address:pickup_address_id(address_line, landmark, city, state, postal_code, latitude, longitude),
             customer:customer_id(id, full_name, phone_number),
             technician:technician_id(shop_name, shop_address, latitude, longitude, profile:profile_id(full_name, phone_number))
