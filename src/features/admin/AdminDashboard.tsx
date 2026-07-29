@@ -80,10 +80,10 @@ export const AdminDashboard: React.FC = () => {
   });
 
   useEffect(() => {
-    if (user) {
+    if (user?.id) {
       loadAdminWorkspace();
     }
-  }, [user]);
+  }, [user?.id]);
 
   async function loadAdminWorkspace() {
     setLoading(true);

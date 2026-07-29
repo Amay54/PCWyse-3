@@ -96,10 +96,10 @@ export const ConsultationBooking: React.FC = () => {
   }
 
   useEffect(() => {
-    if (user) {
+    if (user?.id) {
       fetchRepairs();
     }
-  }, [user]);
+  }, [user?.id]);
 
   useEffect(() => {
     if (bookingDate) {

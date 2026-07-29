@@ -942,7 +942,7 @@ export const CustomerDashboard: React.FC = () => {
       supabase.removeChannel(repairChannel);
       supabase.removeChannel(notificationChannel);
     };
-  }, [user, profile]);
+  }, [profile?.id]);
 
   const activeRepairsList = repairs.filter(
     (r) => !['Completed', 'Cancelled', 'Rejected'].includes(r.repair_status)

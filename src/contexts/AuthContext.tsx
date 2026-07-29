@@ -53,15 +53,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const isOauth = currentUser.app_metadata?.provider && currentUser.app_metadata.provider !== 'email';
         
         if (isEmailConfirmed || isOauth) {
-          const updates: Partial<Profile> = {
-            last_login: new Date().toISOString(),
-          };
-          // Set active and verified when email confirmed, UNLESS account is Suspended
+          // Only execute database update if account status needs activation
           if (userProfile.account_status === 'Pending' || (!userProfile.is_verified && (userProfile.account_status || '').toLowerCase() !== 'suspended')) {
-            updates.is_verified = true;
-            updates.account_status = 'Active';
+            userProfile = await authService.updateProfile(userId, {
+              is_verified: true,
+              account_status: 'Active',
+              last_login: new Date().toISOString(),
+            });
           }
-          userProfile = await authService.updateProfile(userId, updates);
         }
       }
       setProfile(userProfile);
@@ -95,13 +94,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     // 2. Subscribe to auth state changes
     const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (_event, currentSession) => {
+      async (event, currentSession) => {
         setSession(currentSession);
         setUser(currentSession?.user ?? null);
 
-        if (currentSession?.user) {
-          await fetchAndSetProfile(currentSession.user.id, currentSession.user);
-        } else {
+        // DO NOT refetch profile or trigger DB updates on TOKEN_REFRESHED (window focus / background token refresh)
+        if (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'INITIAL_SESSION') {
+          if (currentSession?.user) {
+            await fetchAndSetProfile(currentSession.user.id, currentSession.user, false);
+          }
+        } else if (!currentSession?.user) {
           setProfile(null);
           setLoading(false);
         }

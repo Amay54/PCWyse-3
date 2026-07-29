@@ -287,10 +287,10 @@ export const TechnicianDashboard: React.FC = () => {
   }, [location.pathname, activeTab, availableJobs.length, activeRepairs.length]);
 
   useEffect(() => {
-    if (user) {
+    if (user?.id) {
       loadTechnicianData();
     }
-  }, [user]);
+  }, [user?.id]);
 
   useEffect(() => {
     if (techProfile) {

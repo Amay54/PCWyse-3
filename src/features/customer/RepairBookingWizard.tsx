@@ -326,10 +326,10 @@ export const RepairBookingWizard: React.FC = () => {
   }
 
   useEffect(() => {
-    if (user) {
+    if (user?.id) {
       fetchSavedAddresses();
     }
-  }, [user]);
+  }, [user?.id]);
 
   // Fetch device types dynamically from DB
   useEffect(() => {

@@ -110,7 +110,7 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
       };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile]);
+  }, [profile?.id]);
 
   const handleMarkAllAsRead = async () => {
     if (!profile) return;
