@@ -1,13 +1,11 @@
 // Supabase Edge Function: verify-razorpay-payment
-import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-serve(async (req) => {
+Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
@@ -51,30 +49,41 @@ serve(async (req) => {
       );
     }
 
-    // 2. Update DB payments table
+    // 2. Update DB payments table via Supabase REST API directly (no ESM dependency)
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || 'https://ctctmmvbvsfwpgblxktk.supabase.co';
     const supabaseServiceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || Deno.env.get('SUPABASE_ANON_KEY') || '';
-    const supabase = createClient(supabaseUrl, supabaseServiceKey);
 
-    await supabase
-      .from('payments')
-      .update({
-        payment_status: 'Paid',
-        razorpay_order_id: razorpay_order_id || null,
-        razorpay_payment_id: razorpay_payment_id,
-        razorpay_signature: razorpay_signature || null,
-        paid_at: new Date().toISOString(),
-        updated_at: new Date().toISOString()
-      })
-      .eq('repair_request_id', repair_request_id);
+    if (repair_request_id && supabaseUrl && supabaseServiceKey) {
+      try {
+        await fetch(`${supabaseUrl}/rest/v1/payments?repair_request_id=eq.${repair_request_id}`, {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'apikey': supabaseServiceKey,
+            'Authorization': `Bearer ${supabaseServiceKey}`,
+            'Prefer': 'return=minimal'
+          },
+          body: JSON.stringify({
+            payment_status: 'Paid',
+            razorpay_order_id: razorpay_order_id || null,
+            razorpay_payment_id: razorpay_payment_id,
+            razorpay_signature: razorpay_signature || null,
+            paid_at: new Date().toISOString(),
+            updated_at: new Date().toISOString()
+          })
+        });
+      } catch (dbErr) {
+        console.error('[verify-razorpay-payment] DB update failed:', dbErr);
+      }
+    }
 
     return new Response(
       JSON.stringify({ success: true, message: 'Razorpay Payment Verified & Updated Successfully' }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
     );
-  } catch (error) {
+  } catch (error: any) {
     return new Response(
-      JSON.stringify({ success: false, error: error.message }),
+      JSON.stringify({ success: false, error: error.message || 'Verification error' }),
       { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
     );
   }
