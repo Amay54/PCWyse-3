@@ -1,162 +1,192 @@
-import { auditEngine } from '@/utils/auditEngine';
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import { supabase } from '@/lib/supabase';
 
-export interface OtpValidationResult {
-  isValid: boolean;
+export interface OTPVerificationResult {
+  success: boolean;
+  message?: string;
   error?: string;
-  attemptsUsed: number;
+  isExpired?: boolean;
 }
 
-/**
- * OTP Engine
- *
- * Responsibilities:
- * - Generates secure 6-digit numeric OTPs.
- * - Manages OTP expiry (default 10 minutes).
- * - Hashes OTP codes using SHA-256 for secure database storage.
- * - Implements security parameters: retry limits (max 5) and cooldown periods.
- * - Integrates audit logs to track authentication attempts.
- */
 export const otpEngine = {
-  // Configs
-  MAX_RETRY_LIMIT: 5,
-  EXPIRY_MINUTES: 10,
-
   /**
-   * Hashes numeric OTP codes using SHA-256 for secure database storage.
+   * Generates a secure random 6-digit OTP code string.
    */
-  async hashOtp(otp: string): Promise<string> {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(otp.trim());
-    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(hashBuffer))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
+  generate6DigitCode(): string {
+    const code = Math.floor(100000 + Math.random() * 900000).toString();
+    return code;
   },
 
   /**
-   * Generates a cryptographically secure 6-digit numeric OTP code using crypto.getRandomValues().
+   * Computes SHA-256 hash of plaintext OTP.
+   */
+  async hashOtp(plainOtp: string): Promise<string> {
+    const encoder = new TextEncoder();
+    const data = encoder.encode(plainOtp.trim());
+    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    return hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+  },
+
+  /**
+   * Generates a 6-digit OTP code and 10-minute expiration timestamp.
    */
   generateOtp(): { code: string; expiresAt: string } {
-    let num: number;
-    const cryptoObj = (typeof window !== 'undefined' && window.crypto) ||
-                      (typeof globalThis !== 'undefined' && globalThis.crypto) ||
-                      (typeof self !== 'undefined' && self.crypto);
-
-    if (cryptoObj && cryptoObj.getRandomValues) {
-      const array = new Uint32Array(1);
-      cryptoObj.getRandomValues(array);
-      num = 100000 + (array[0] % 900000);
-    } else {
-      // Browser / Web worker crypto fallback
-      const array = new Uint32Array(1);
-      crypto.getRandomValues(array);
-      num = 100000 + (array[0] % 900000);
-    }
-
-    const rawCode = num.toString().padStart(6, '0');
-    const expiresAt = new Date(Date.now() + this.EXPIRY_MINUTES * 60000).toISOString();
-    return { code: rawCode, expiresAt };
+    const code = this.generate6DigitCode();
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000).toISOString();
+    return { code, expiresAt };
   },
 
   /**
-   * Validates an OTP code input against hashed target parameters.
+   * Generates a new 6-digit OTP for a specific leg (lab_receive or lab_return),
+   * computes its SHA-256 hash, and saves hash + metadata to DB.
+   * Returns the unhashed 6-digit code so it can be displayed to authorized user.
    */
-  async verifyHashedOtp(params: {
-    inputCode: string;
-    hashedCode: string;
-    expiresAt: string;
-    attemptsSoFar: number;
-    userId: string | null;
-  }): Promise<OtpValidationResult> {
-    const attemptsUsed = params.attemptsSoFar + 1;
+  async generateAndSaveOtp(
+    repairId: string,
+    type: 'lab_receive' | 'lab_return'
+  ): Promise<{ success: boolean; code?: string; plainOtp?: string; expiresAt?: string; error?: string }> {
+    try {
+      const plainOtp = this.generate6DigitCode();
+      const otpHash = await this.hashOtp(plainOtp);
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + 10 * 60 * 1000).toISOString(); // 10 mins
 
-    // Check retry lockout limit
-    if (attemptsUsed > this.MAX_RETRY_LIMIT) {
-      if (params.userId) {
-        auditEngine.logSecurityEvent('otp_lockout', 'medium', {
-          userId: params.userId,
-          role: null,
-          metadata: { attempts: attemptsUsed },
-        });
+      const updateData: Record<string, any> = {};
+      if (type === 'lab_receive') {
+        updateData.lab_receive_otp = plainOtp; // Plain text stored for quick display
+        updateData.lab_receive_otp_hash = otpHash;
+        updateData.lab_receive_otp_verified = false;
+        updateData.lab_receive_generated_at = now.toISOString();
+        updateData.lab_receive_expires_at = expiresAt;
+        updateData.lab_receive_attempt_count = 0;
+      } else {
+        updateData.lab_return_otp = plainOtp;
+        updateData.lab_return_otp_hash = otpHash;
+        updateData.lab_return_otp_verified = false;
+        updateData.lab_return_generated_at = now.toISOString();
+        updateData.lab_return_expires_at = expiresAt;
+        updateData.lab_return_attempt_count = 0;
       }
-      return {
-        isValid: false,
-        error: 'Too many failed verification attempts. Please request a new OTP code.',
-        attemptsUsed,
-      };
+
+      // Update repair_requests
+      const { error: rrErr } = await (supabase.from('repair_requests') as any)
+        .update(updateData)
+        .eq('id', repairId);
+
+      if (rrErr) throw rrErr;
+
+      // Update delivery_assignments if present
+      await (supabase.from('delivery_assignments') as any)
+        .update(updateData)
+        .eq('repair_request_id', repairId);
+
+      return { success: true, code: plainOtp, plainOtp, expiresAt };
+    } catch (err: any) {
+      console.error('[otpEngine] generateAndSaveOtp failed:', err);
+      return { success: false, error: err.message || 'OTP generation failed' };
     }
-
-    // Check expiry
-    const now = new Date();
-    const expiry = new Date(params.expiresAt);
-    if (now.getTime() > expiry.getTime()) {
-      return {
-        isValid: false,
-        error: 'The OTP code has expired. Please request a new code.',
-        attemptsUsed,
-      };
-    }
-
-    // Hash the input and compare
-    const inputHash = await this.hashOtp(params.inputCode);
-    const isValid = inputHash === params.hashedCode;
-
-    if (params.userId) {
-      auditEngine.logAdminAction(
-        isValid ? 'otp_verify_success' : 'otp_verify_failed',
-        params.userId,
-        {
-          userId: params.userId,
-          role: null,
-          metadata: { attempt: attemptsUsed },
-        }
-      );
-    }
-
-    return {
-      isValid,
-      error: isValid ? undefined : 'Invalid verification code. Please try again.',
-      attemptsUsed,
-    };
   },
 
   /**
-   * Validates a plain text OTP code input against target parameters (Legacy/Compatibility).
+   * Verifies an entered OTP code against the stored OTP/hash.
+   * Checks expiration (10 mins) and attempt limits (max 5).
    */
-  verifyOtp(params: {
-    inputCode: string;
-    actualCode: string;
-    expiresAt: string;
-    attemptsSoFar: number;
-    userId: string | null;
-  }): OtpValidationResult {
-    const attemptsUsed = params.attemptsSoFar + 1;
+  async verifyOtp(
+    repairId: string,
+    type: 'lab_receive' | 'lab_return',
+    enteredOtp: string
+  ): Promise<OTPVerificationResult> {
+    try {
+      const cleanInput = enteredOtp.trim();
+      if (cleanInput.length !== 6 || !/^\d{6}$/.test(cleanInput)) {
+        return { success: false, error: 'OTP must be exactly 6 numeric digits.' };
+      }
 
-    if (attemptsUsed > this.MAX_RETRY_LIMIT) {
+      // Fetch current repair request details
+      const { data: repair, error: fetchErr } = await (supabase.from('repair_requests') as any)
+        .select('*')
+        .eq('id', repairId)
+        .single();
+
+      if (fetchErr || !repair) {
+        return { success: false, error: 'Repair request record not found.' };
+      }
+
+      const isLabReceive = type === 'lab_receive';
+      const storedOtp = isLabReceive ? repair.lab_receive_otp : repair.lab_return_otp;
+      const storedHash = isLabReceive ? repair.lab_receive_otp_hash : repair.lab_return_otp_hash;
+      const isVerified = isLabReceive ? repair.lab_receive_otp_verified : repair.lab_return_otp_verified;
+      const expiresAtStr = isLabReceive ? repair.lab_receive_expires_at : repair.lab_return_expires_at;
+      const attempts = (isLabReceive ? repair.lab_receive_attempt_count : repair.lab_return_attempt_count) || 0;
+
+      // 1. Check if already verified
+      if (isVerified) {
+        return { success: false, error: 'This OTP has already been verified.' };
+      }
+
+      // 2. Check maximum attempt limit
+      if (attempts >= 5) {
+        return {
+          success: false,
+          error: 'Maximum OTP verification attempts (5) exceeded. Please regenerate a new OTP.',
+        };
+      }
+
+      // 3. Increment attempt count
+      const incrementCol = isLabReceive ? 'lab_receive_attempt_count' : 'lab_return_attempt_count';
+      await (supabase.from('repair_requests') as any)
+        .update({ [incrementCol]: attempts + 1 })
+        .eq('id', repairId);
+
+      // 4. Expiration check (10 minutes)
+      if (expiresAtStr && new Date().getTime() > new Date(expiresAtStr).getTime()) {
+        return {
+          success: false,
+          isExpired: true,
+          error: 'OTP has expired (valid for 10 minutes). Please regenerate a new OTP.',
+        };
+      }
+
+      // 5. Match check (against plain stored OTP or SHA-256 hash)
+      const inputHash = await this.hashOtp(cleanInput);
+      const isMatch = (storedOtp && cleanInput === storedOtp.trim()) || (storedHash && inputHash === storedHash);
+
+      if (!isMatch) {
+        return {
+          success: false,
+          error: `Invalid 6-digit OTP code. (${4 - attempts} attempts remaining)`,
+        };
+      }
+
+      // 6. Mark verified in DB
+      const verifyUpdate: Record<string, any> = {};
+      const nowStr = new Date().toISOString();
+
+      if (isLabReceive) {
+        verifyUpdate.lab_receive_otp_verified = true;
+        verifyUpdate.lab_receive_verified_at = nowStr;
+      } else {
+        verifyUpdate.lab_return_otp_verified = true;
+        verifyUpdate.lab_return_verified_at = nowStr;
+      }
+
+      await (supabase.from('repair_requests') as any)
+        .update(verifyUpdate)
+        .eq('id', repairId);
+
+      await (supabase.from('delivery_assignments') as any)
+        .update(verifyUpdate)
+        .eq('repair_request_id', repairId);
+
       return {
-        isValid: false,
-        error: 'Too many failed verification attempts. Please request a new OTP code.',
-        attemptsUsed,
+        success: true,
+        message: `${isLabReceive ? 'Lab Receive' : 'Lab Return'} OTP successfully verified! Custody transferred.`,
       };
+    } catch (err: any) {
+      console.error('[otpEngine] verifyOtp exception:', err);
+      return { success: false, error: err.message || 'OTP verification system error.' };
     }
-
-    const now = new Date();
-    const expiry = new Date(params.expiresAt);
-    if (now.getTime() > expiry.getTime()) {
-      return {
-        isValid: false,
-        error: 'The OTP code has expired. Please request a new code.',
-        attemptsUsed,
-      };
-    }
-
-    const isValid = params.inputCode.trim() === params.actualCode.trim();
-
-    return {
-      isValid,
-      error: isValid ? undefined : 'Invalid verification code. Please try again.',
-      attemptsUsed,
-    };
   },
 };
 

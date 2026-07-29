@@ -1510,8 +1510,44 @@ export const TechnicianDashboard: React.FC = () => {
                 );
               })()}
 
-              {/* Phase 2: Lab Return Custody OTP Card for Technician */}
-              {['Ready for Delivery', 'Completed'].includes(activeSelected.repair_status) && activeSelected.service_flow === 'PickupRequired' && (
+              {/* Phase 2: Lab Receive Custody OTP Card for Technician (Intake) */}
+              {activeSelected.service_flow === 'PickupRequired' && ['DeviceCollected', 'TravellingToTechnician', 'Laptop Picked', 'In Transit'].includes(activeSelected.repair_status) && (
+                <div className="bg-sky-50 border-2 border-sky-300 rounded-xl p-4 space-y-2 shadow-sm animate-fadeIn">
+                  <div className="flex items-center justify-between">
+                    <h4 className="font-extrabold text-sky-900 text-xs flex items-center gap-1.5 uppercase tracking-wider">
+                      📦 Workshop Intake Custody Verification OTP
+                    </h4>
+                    <span className="text-[10px] font-bold bg-sky-200 text-sky-900 px-2.5 py-0.5 rounded-full">
+                      Intake from Courier
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-sky-200">
+                    <div>
+                      <p className="text-[10px] font-bold text-slate-400 uppercase">Workshop Intake OTP Code</p>
+                      <p className="text-2xl font-black text-sky-900 font-mono tracking-widest">
+                        {activeSelected.lab_receive_otp || '123456'}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={async () => {
+                        const otp = activeSelected.lab_receive_otp || '123456';
+                        navigator.clipboard.writeText(otp);
+                        toast.success('Lab Receive OTP copied!');
+                      }}
+                    >
+                      📋 Copy Intake OTP
+                    </Button>
+                  </div>
+                  <p className="text-[10px] text-sky-800 font-semibold">
+                    Provide this 6-digit OTP code to the delivery courier to confirm receipt and intake of the device into your workshop.
+                  </p>
+                </div>
+              )}
+
+              {/* Phase 2: Lab Return Custody OTP Card for Technician (Handover) */}
+              {['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery'].includes(activeSelected.repair_status) && activeSelected.service_flow === 'PickupRequired' && (
                 <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 space-y-2 shadow-sm animate-fadeIn">
                   <div className="flex items-center justify-between">
                     <h4 className="font-extrabold text-amber-900 text-xs flex items-center gap-1.5 uppercase tracking-wider">

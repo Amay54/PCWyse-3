@@ -6,25 +6,37 @@ export type RepairStatus =
   | 'Accepted'
   | 'Pickup Assigned'
   | 'Laptop Picked'
+  | 'TravellingToTechnician'
+  | 'ReachedWorkshop'
   | 'Diagnosis'
+  | 'In Diagnostic'
   | 'Repairing'
   | 'Testing'
+  | 'Completed'
+  | 'AwaitingCollection'
+  | 'TravellingToCustomerForDelivery'
+  | 'ReachedCustomerForDelivery'
   | 'Returning'
   | 'Delivered'
-  | 'Completed'
   | 'Cancelled';
 
-const validTransitions: Record<RepairStatus, RepairStatus[]> = {
-  'Submitted': ['Accepted', 'Cancelled'],
+const validTransitions: Record<string, string[]> = {
+  'Submitted': ['Accepted', 'Pickup Assigned', 'Cancelled'],
   'Accepted': ['Pickup Assigned', 'Cancelled'],
-  'Pickup Assigned': ['Laptop Picked', 'Cancelled'],
-  'Laptop Picked': ['Diagnosis', 'Cancelled'],
+  'Pickup Assigned': ['Laptop Picked', 'TravellingToTechnician', 'ReachedWorkshop', 'Cancelled'],
+  'Laptop Picked': ['TravellingToTechnician', 'ReachedWorkshop', 'Diagnosis', 'In Diagnostic', 'Cancelled'],
+  'TravellingToTechnician': ['ReachedWorkshop', 'Diagnosis', 'In Diagnostic', 'Cancelled'],
+  'ReachedWorkshop': ['Diagnosis', 'In Diagnostic', 'Cancelled'],
   'Diagnosis': ['Repairing', 'Cancelled'],
-  'Repairing': ['Testing', 'Cancelled'],
-  'Testing': ['Returning', 'Completed', 'Cancelled'],
-  'Returning': ['Delivered', 'Cancelled'],
+  'In Diagnostic': ['Repairing', 'Cancelled'],
+  'Repairing': ['Testing', 'Completed', 'AwaitingCollection', 'Cancelled'],
+  'Testing': ['Completed', 'AwaitingCollection', 'TravellingToCustomerForDelivery', 'Cancelled'],
+  'Completed': ['AwaitingCollection', 'TravellingToCustomerForDelivery', 'Cancelled'],
+  'AwaitingCollection': ['TravellingToCustomerForDelivery', 'Returning', 'Cancelled'],
+  'TravellingToCustomerForDelivery': ['ReachedCustomerForDelivery', 'Delivered', 'Cancelled'],
+  'ReachedCustomerForDelivery': ['Delivered', 'Completed', 'Cancelled'],
+  'Returning': ['Delivered', 'Completed', 'Cancelled'],
   'Delivered': ['Completed', 'Cancelled'],
-  'Completed': [],
   'Cancelled': [],
 };
 
@@ -41,31 +53,15 @@ export const repairEngine = {
   /**
    * Validates if a transition from current status to target status is permitted.
    */
-  isValidTransition(current: RepairStatus, target: RepairStatus): boolean {
+  isValidTransition(current: string, target: string): boolean {
     if (current === target) return true;
     if (target === 'Cancelled') return !['Completed', 'Cancelled'].includes(current);
 
-    const statusRank: Record<string, number> = {
-      'Submitted': 10, 'Accepted': 20, 'Pickup Assigned': 30, 'Laptop Picked': 40,
-      'Diagnosis': 50, 'Repairing': 60, 'Testing': 70, 'Returning': 80,
-      'Delivered': 90, 'Completed': 100, 'Cancelled': 999
-    };
-
-    const currentRank = statusRank[current] || 0;
-    const targetRank = statusRank[target] || 0;
-
-    // 1. Block any attempt to regress/revert status to a lower rank
-    if (targetRank < currentRank) {
-      console.warn(`[repairEngine] Rejected invalid status regression from "${current}" (rank ${currentRank}) to "${target}" (rank ${targetRank})`);
-      return false;
-    }
-
-    // 2. Enforce explicit valid forward transitions
     const allowed = validTransitions[current];
     const isAllowed = allowed ? allowed.includes(target) : false;
 
     if (!isAllowed) {
-      console.warn(`[repairEngine] Rejected invalid status skip transition from "${current}" to "${target}". Allowed next states: [${(allowed || []).join(', ')}]`);
+      console.warn(`[repairEngine] Rejected status transition from "${current}" to "${target}". Allowed next states: [${(allowed || []).join(', ')}]`);
     }
 
     return isAllowed;
@@ -77,8 +73,8 @@ export const repairEngine = {
    */
   async transitionStatus(
     repairId: string,
-    currentStatus: RepairStatus,
-    targetStatus: RepairStatus,
+    currentStatus: string,
+    targetStatus: string,
     userId: string,
     notes: string | null = null
   ): Promise<{ success: boolean; error?: string }> {
@@ -93,7 +89,7 @@ export const repairEngine = {
       // 1. Update status in repair_requests table
       const { error: updateError } = await (supabase
         .from('repair_requests') as any)
-        .update({ repair_status: targetStatus })
+        .update({ repair_status: targetStatus, updated_at: new Date().toISOString() })
         .eq('id', repairId);
 
       if (updateError) throw updateError;
@@ -120,8 +116,8 @@ export const repairEngine = {
   /**
    * Custom validator verifying customer approval permissions.
    */
-  canCustomerApprove(status: RepairStatus): boolean {
-    return status === 'Diagnosis';
+  canCustomerApprove(status: string): boolean {
+    return status === 'Diagnosis' || status === 'In Diagnostic';
   },
 
   /**
@@ -150,4 +146,5 @@ export const repairEngine = {
     });
   },
 };
+
 export default repairEngine;

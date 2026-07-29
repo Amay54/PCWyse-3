@@ -970,7 +970,7 @@ export const RepairBookingWizard: React.FC = () => {
       // Pure production Razorpay TEST/LIVE mode flow — NO mock paths
       console.log('[Step 3] Opening official Razorpay Checkout with order_id:', orderResult.order_id);
       const options = {
-        key: import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TIYngr6b5EQzDL',
+        key: import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TJNgXRVVwutyRo',
         amount: orderResult.amount,
         currency: orderResult.currency || 'INR',
         order_id: orderResult.order_id,

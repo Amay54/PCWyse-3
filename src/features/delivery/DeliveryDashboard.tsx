@@ -62,7 +62,12 @@ export const DeliveryDashboard: React.FC = () => {
   const [otpInput, setOtpInput] = useState('');
   const [isVerifying, setIsVerifying] = useState(false);
 
-  // Phase 2: Lab Return Custody OTP states
+  // Phase 2: Lab Receive Custody OTP states (Delivery Partner -> Technician)
+  const [showLabReceiveOtpDialog, setShowLabReceiveOtpDialog] = useState(false);
+  const [labReceiveOtpInput, setLabReceiveOtpInput] = useState('');
+  const [isVerifyingLabReceiveOtp, setIsVerifyingLabReceiveOtp] = useState(false);
+
+  // Phase 2: Lab Return Custody OTP states (Technician -> Delivery Partner)
   const [showLabReturnOtpDialog, setShowLabReturnOtpDialog] = useState(false);
   const [labReturnOtpInput, setLabReturnOtpInput] = useState('');
   const [isVerifyingLabOtp, setIsVerifyingLabOtp] = useState(false);
@@ -1249,12 +1254,16 @@ export const DeliveryDashboard: React.FC = () => {
                             )}
                             {job.status === 'DeviceCollected' && (
                               <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToTechnician')}>
-                                Deliver to Lab
+                                Deliver to Workshop
                               </Button>
                             )}
                             {job.status === 'TravellingToTechnician' && (
-                              <Button size="sm" onClick={() => handleTransitionState(job, 'DeliveredToTechnician')}>
-                                Handover to Tech
+                              <Button size="sm" onClick={() => {
+                                setSelectedJob(job);
+                                setLabReceiveOtpInput('');
+                                setShowLabReceiveOtpDialog(true);
+                              }} className="bg-sky-600 hover:bg-sky-700 text-white font-bold">
+                                🔐 Enter Lab Receive OTP
                               </Button>
                             )}
                             {job.status === 'DeliveredToTechnician' && (
@@ -1269,17 +1278,19 @@ export const DeliveryDashboard: React.FC = () => {
                               </span>
                             )}
 
-                            {job.status === 'WaitingForRepair' && ['Testing', 'Returning'].includes(rState) && (
+                            {job.status === 'WaitingForRepair' && ['Testing', 'Completed', 'AwaitingCollection', 'Returning'].includes(rState) && (
                               <Button size="sm" onClick={() => handleTransitionState(job, 'CollectFromTechnician')}>
-                                Arrived at Lab
+                                Arrived at Workshop for Collection
                               </Button>
                             )}
 
-                            {/* BUG FIX: CollectFromTechnician → TravellingToCustomerForDelivery (return leg)
-                                Previously this went to TravellingToCustomer which caused Pickup OTP to trigger */}
                             {job.status === 'CollectFromTechnician' && (
-                              <Button size="sm" onClick={() => handleTransitionState(job, 'TravellingToCustomerForDelivery', 'Courier collected repaired device from lab and is travelling to customer for delivery.')}>
-                                Collect & Start Return Delivery
+                              <Button size="sm" onClick={() => {
+                                setSelectedJob(job);
+                                setLabReturnOtpInput('');
+                                setShowLabReturnOtpDialog(true);
+                              }} className="bg-amber-600 hover:bg-amber-700 text-white font-bold">
+                                🔐 Enter Lab Return OTP
                               </Button>
                             )}
 
@@ -1820,6 +1831,79 @@ export const DeliveryDashboard: React.FC = () => {
         </div>
       </Dialog>
 
+      {/* PHASE 2: LAB RECEIVE CUSTODY OTP VERIFICATION DIALOG */}
+      <Dialog
+        isOpen={showLabReceiveOtpDialog}
+        onClose={() => {
+          setShowLabReceiveOtpDialog(false);
+          setLabReceiveOtpInput('');
+        }}
+        title="📦 Workshop Intake Custody OTP Verification"
+      >
+        <form onSubmit={async (e) => {
+          e.preventDefault();
+          if (!selectedJob) return;
+
+          setIsVerifyingLabReceiveOtp(true);
+          try {
+            const repairId = selectedJob.repair_request_id;
+            const res = await otpEngine.verifyOtp(repairId, 'lab_receive', labReceiveOtpInput);
+
+            if (!res.success) {
+              toast.error(res.error || 'Invalid Lab Receive OTP.');
+              setIsVerifyingLabReceiveOtp(false);
+              return;
+            }
+
+            toast.success('🎉 Lab Receive OTP Verified! Custody successfully transferred to Workshop Technician.');
+            setShowLabReceiveOtpDialog(false);
+            setLabReceiveOtpInput('');
+
+            await handleTransitionState(selectedJob, 'DeliveredToTechnician', 'Lab Receive Custody OTP verified at workshop intake.');
+          } catch (err: any) {
+            toast.error(err.message || 'Lab Receive OTP Verification failed.');
+          } finally {
+            setIsVerifyingLabReceiveOtp(false);
+          }
+        }} className="space-y-4">
+          <div className="bg-sky-50 border border-sky-200 p-3 rounded-lg text-xs space-y-1 text-sky-900">
+            <p className="font-extrabold uppercase text-[10px]">Workshop Intake Custody Protocol</p>
+            <p>Please enter the 6-digit <strong>Lab Receive OTP</strong> code to transfer custody of the device to the workshop technician for diagnostic evaluation.</p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700">Enter 6-Digit Lab Receive OTP</label>
+            <Input
+              required
+              maxLength={6}
+              placeholder="e.g. 123456"
+              value={labReceiveOtpInput}
+              onChange={(e) => setLabReceiveOtpInput(e.target.value)}
+              className="text-center text-lg font-mono tracking-widest"
+            />
+          </div>
+
+          <div className="flex gap-2 border-t pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowLabReceiveOtpDialog(false)}
+              className="w-1/2 text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              loading={isVerifyingLabReceiveOtp}
+              disabled={labReceiveOtpInput.trim().length !== 6}
+              className="w-1/2 text-xs bg-sky-600 hover:bg-sky-700 text-white font-bold"
+            >
+              Verify & Transfer Custody
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
       {/* PHASE 2: LAB RETURN CUSTODY OTP VERIFICATION DIALOG */}
       <Dialog
         isOpen={showLabReturnOtpDialog}
@@ -1835,20 +1919,16 @@ export const DeliveryDashboard: React.FC = () => {
 
           setIsVerifyingLabOtp(true);
           try {
-            const expectedOtp = selectedJob.repair?.lab_return_otp || '789123';
-            if (labReturnOtpInput.trim() !== expectedOtp.trim()) {
-              toast.error('❌ Invalid Lab Return OTP. Please ask technician at workshop for the 6-digit OTP code.');
+            const repairId = selectedJob.repair_request_id;
+            const res = await otpEngine.verifyOtp(repairId, 'lab_return', labReturnOtpInput);
+
+            if (!res.success) {
+              toast.error(res.error || 'Invalid Lab Return OTP.');
               setIsVerifyingLabOtp(false);
               return;
             }
 
-            const { error } = await (supabase.from('repair_requests') as any)
-              .update({ lab_return_otp_verified: true, updated_at: new Date().toISOString() })
-              .eq('id', selectedJob.repair_request_id);
-
-            if (error) throw error;
-
-            toast.success('🎉 Lab Return Custody OTP Verified! Device handover confirmed.');
+            toast.success('🎉 Lab Return Custody OTP Verified! Repaired device custody collected.');
             setShowLabReturnOtpDialog(false);
             setLabReturnOtpInput('');
 
