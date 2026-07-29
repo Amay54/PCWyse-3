@@ -301,6 +301,10 @@ export const CustomerDashboard: React.FC = () => {
   const getPickupOtpForRepair = (repair: any) => {
     if (!repair || !profile) return null;
 
+    if (repair.customer_pickup_otp) {
+      return repair.customer_pickup_otp;
+    }
+
     // STRICT UNIQUE MATCH: Must match user_id === profile.id AND repair_id === repair.id
     const matchingNotif = customerNotifications.find((n: any) =>
       n.user_id === profile.id &&
@@ -322,6 +326,10 @@ export const CustomerDashboard: React.FC = () => {
 
   const getDeliveryOtpForRepair = (repair: any) => {
     if (!repair || !profile) return null;
+
+    if (repair.customer_delivery_otp) {
+      return repair.customer_delivery_otp;
+    }
 
     // STRICT UNIQUE MATCH: Must match user_id === profile.id AND repair_id === repair.id
     const matchingNotif = customerNotifications.find((n: any) =>

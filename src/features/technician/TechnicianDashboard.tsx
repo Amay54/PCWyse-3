@@ -21,6 +21,7 @@ import { videoEngine } from '@/services/engines/videoEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { paymentEngine } from '@/services/engines/paymentEngine';
+import { otpEngine } from '@/services/engines/otpEngine';
 const Map = React.lazy(() => import('@/components/ui/Map'));
 import { deliveryRouteEngine } from '@/services/engines/deliveryRouteEngine';
 import { trackingEngine } from '@/services/engines/trackingEngine';
@@ -578,17 +579,40 @@ export const TechnicianDashboard: React.FC = () => {
         .order('updated_at', { ascending: false });
 
       if (activeErr) throw activeErr;
-      setActiveRepairs(activeData || []);
+
+      // Auto-ensure active OTPs for relevant custody legs
+      const processedActive = await Promise.all((activeData || []).map(async (repairItem: any) => {
+        if (repairItem.service_flow === 'PickupRequired') {
+          if (['DeviceCollected', 'TravellingToTechnician', 'Laptop Picked', 'In Transit'].includes(repairItem.repair_status)) {
+            if (!repairItem.lab_receive_otp || repairItem.lab_receive_otp_verified) {
+              const res = await otpEngine.getOrGenerateOtp(repairItem.id, 'lab_receive');
+              if (res.success && res.plainOtp) {
+                repairItem.lab_receive_otp = res.plainOtp;
+              }
+            }
+          } else if (['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery'].includes(repairItem.repair_status)) {
+            if (!repairItem.lab_return_otp || repairItem.lab_return_otp_verified) {
+              const res = await otpEngine.getOrGenerateOtp(repairItem.id, 'lab_return');
+              if (res.success && res.plainOtp) {
+                repairItem.lab_return_otp = res.plainOtp;
+              }
+            }
+          }
+        }
+        return repairItem;
+      }));
+
+      setActiveRepairs(processedActive);
 
       if (activeSelectedRef.current) {
-        const latest = (activeData || []).find((r: any) => r.id === activeSelectedRef.current.id);
+        const latest = processedActive.find((r: any) => r.id === activeSelectedRef.current.id);
         if (latest) {
           setSelectedRepair(latest);
         } else {
-          setSelectedRepair(activeData && activeData.length > 0 ? activeData[0] : null);
+          setSelectedRepair(processedActive.length > 0 ? processedActive[0] : null);
         }
-      } else if (activeData && activeData.length > 0) {
-        setSelectedRepair(activeData[0]);
+      } else if (processedActive.length > 0) {
+        setSelectedRepair(processedActive[0]);
       }
 
       // 3. Fetch completed repairs
@@ -1525,20 +1549,44 @@ export const TechnicianDashboard: React.FC = () => {
                     <div>
                       <p className="text-[10px] font-bold text-slate-400 uppercase">Workshop Intake OTP Code</p>
                       <p className="text-2xl font-black text-sky-900 font-mono tracking-widest">
-                        {activeSelected.lab_receive_otp || '123456'}
+                        {activeSelected.lab_receive_otp ? (
+                          activeSelected.lab_receive_otp
+                        ) : (
+                          <span className="text-sm font-semibold text-slate-400 animate-pulse">Generating OTP...</span>
+                        )}
                       </p>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={async () => {
-                        const otp = activeSelected.lab_receive_otp || '123456';
-                        navigator.clipboard.writeText(otp);
-                        toast.success('Lab Receive OTP copied!');
-                      }}
-                    >
-                      📋 Copy Intake OTP
-                    </Button>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!activeSelected.lab_receive_otp}
+                        onClick={() => {
+                          if (activeSelected.lab_receive_otp) {
+                            navigator.clipboard.writeText(activeSelected.lab_receive_otp);
+                            toast.success('Lab Receive OTP copied!');
+                          }
+                        }}
+                      >
+                        📋 Copy Intake OTP
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-sky-300 text-sky-800 hover:bg-sky-100"
+                        onClick={async () => {
+                          const res = await otpEngine.getOrGenerateOtp(activeSelected.id, 'lab_receive', true);
+                          if (res.success && res.plainOtp) {
+                            toast.success('New Lab Receive OTP generated!');
+                            if (techProfile) fetchDashboardJobs(techProfile.id, 'regenerate_lab_receive_otp');
+                          } else {
+                            toast.error(res.error || 'Failed to regenerate OTP');
+                          }
+                        }}
+                      >
+                        🔄 Regenerate
+                      </Button>
+                    </div>
                   </div>
                   <p className="text-[10px] text-sky-800 font-semibold">
                     Provide this 6-digit OTP code to the delivery courier to confirm receipt and intake of the device into your workshop.
@@ -1561,19 +1609,44 @@ export const TechnicianDashboard: React.FC = () => {
                     <div>
                       <p className="text-[10px] font-bold text-slate-400 uppercase">Courier Handover OTP Code</p>
                       <p className="text-2xl font-black text-amber-900 font-mono tracking-widest">
-                        {activeSelected.lab_return_otp || '789123'}
+                        {activeSelected.lab_return_otp ? (
+                          activeSelected.lab_return_otp
+                        ) : (
+                          <span className="text-sm font-semibold text-slate-400 animate-pulse">Generating OTP...</span>
+                        )}
                       </p>
                     </div>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        navigator.clipboard.writeText(activeSelected.lab_return_otp || '789123');
-                        toast.success('Lab Return Custody OTP copied!');
-                      }}
-                    >
-                      📋 Copy Custody OTP
-                    </Button>
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={!activeSelected.lab_return_otp}
+                        onClick={() => {
+                          if (activeSelected.lab_return_otp) {
+                            navigator.clipboard.writeText(activeSelected.lab_return_otp);
+                            toast.success('Lab Return Custody OTP copied!');
+                          }
+                        }}
+                      >
+                        📋 Copy Custody OTP
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="border-amber-300 text-amber-800 hover:bg-amber-100"
+                        onClick={async () => {
+                          const res = await otpEngine.getOrGenerateOtp(activeSelected.id, 'lab_return', true);
+                          if (res.success && res.plainOtp) {
+                            toast.success('New Lab Return OTP generated!');
+                            if (techProfile) fetchDashboardJobs(techProfile.id, 'regenerate_lab_return_otp');
+                          } else {
+                            toast.error(res.error || 'Failed to regenerate OTP');
+                          }
+                        }}
+                      >
+                        🔄 Regenerate
+                      </Button>
+                    </div>
                   </div>
                   <p className="text-[10px] text-amber-800 font-semibold">
                     The delivery courier must enter and verify this OTP at your workshop before taking custody of the repaired device.
