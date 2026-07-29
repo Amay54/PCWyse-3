@@ -18,7 +18,7 @@ Deno.serve(async (req) => {
     if (!amount || !repair_request_id) {
       return new Response(
         JSON.stringify({ success: false, error: 'amount and repair_request_id are required' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
       );
     }
 
@@ -30,7 +30,7 @@ Deno.serve(async (req) => {
       console.error('[create-razorpay-order] Missing Razorpay API keys in Supabase Secrets');
       return new Response(
         JSON.stringify({ success: false, error: 'Razorpay API keys not configured in server secrets' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
       );
     }
 
@@ -62,10 +62,11 @@ Deno.serve(async (req) => {
       return new Response(
         JSON.stringify({
           success: false,
-          error: order.error?.description || 'Razorpay order creation failed',
+          error: `Razorpay API error (${razorpayRes.status}): ${order.error?.description || 'Authentication/Order Creation Failed'}`,
           code: order.error?.code,
+          status: razorpayRes.status,
         }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: razorpayRes.status }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
       );
     }
 
@@ -84,7 +85,7 @@ Deno.serve(async (req) => {
     console.error('[create-razorpay-order] Unexpected error:', error);
     return new Response(
       JSON.stringify({ success: false, error: error.message || 'Internal server error' }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
     );
   }
 });

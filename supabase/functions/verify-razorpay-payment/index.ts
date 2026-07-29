@@ -17,7 +17,7 @@ Deno.serve(async (req) => {
     if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature || !repair_request_id) {
       return new Response(
         JSON.stringify({ success: false, error: 'Missing required parameters for payment verification' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
       );
     }
 
@@ -27,7 +27,7 @@ Deno.serve(async (req) => {
       console.error('[verify-razorpay-payment] Missing RAZORPAY_KEY_SECRET in Supabase Secrets');
       return new Response(
         JSON.stringify({ success: false, error: 'Server configuration error: missing secret key' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
       );
     }
 
@@ -59,7 +59,7 @@ Deno.serve(async (req) => {
       });
       return new Response(
         JSON.stringify({ success: false, error: 'Invalid Razorpay HMAC SHA256 Signature' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 400 }
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
       );
     }
 
@@ -108,7 +108,7 @@ Deno.serve(async (req) => {
     console.error('[verify-razorpay-payment] Unexpected error:', error);
     return new Response(
       JSON.stringify({ success: false, error: error.message || 'Verification error' }),
-      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+      { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
     );
   }
 });
