@@ -360,6 +360,12 @@ export const CustomerDashboard: React.FC = () => {
   const [addressLine, setAddressLine] = useState('');
   const [phoneNum, setPhoneNum] = useState(profile?.phone_number || '');
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  useEffect(() => {
+    if (profile) {
+      if (profile.phone_number) setPhoneNum(profile.phone_number);
+    }
+  }, [profile]);
   
   // Review form states
   const [rating, setRating] = useState(5);
