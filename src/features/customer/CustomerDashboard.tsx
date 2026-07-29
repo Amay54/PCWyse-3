@@ -359,11 +359,14 @@ export const CustomerDashboard: React.FC = () => {
   // Form states
   const [addressLine, setAddressLine] = useState('');
   const [phoneNum, setPhoneNum] = useState(profile?.phone_number || '');
+  const [custFullName, setCustFullName] = useState(profile?.full_name || '');
+  const [savedCustSnapshot, setSavedCustSnapshot] = useState<{ fullName: string; phoneNum: string; addressLine: string } | null>(null);
   const [isSavingProfile, setIsSavingProfile] = useState(false);
 
   useEffect(() => {
     if (profile) {
       if (profile.phone_number) setPhoneNum(profile.phone_number);
+      if (profile.full_name) setCustFullName(profile.full_name);
     }
   }, [profile]);
   
@@ -394,6 +397,11 @@ export const CustomerDashboard: React.FC = () => {
       if (error) throw error;
       if (data) {
         setAddressLine(data.address_line);
+        setSavedCustSnapshot({
+          fullName: profile.full_name || '',
+          phoneNum: profile.phone_number || '',
+          addressLine: data.address_line || '',
+        });
       }
     } catch (err: any) {
       console.error('Failed to load default address:', err);
@@ -698,72 +706,104 @@ export const CustomerDashboard: React.FC = () => {
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!user) return;
+
+    if (!custFullName.trim()) {
+      toast.error('Full Name is required.');
+      return;
+    }
+
+    // Indian mobile phone number validation
+    const indianMobileRegex = /^[6-9]\d{9}$/;
+    const normalizedPhone = phoneNum.replace(/[\s\-+]/g, '').replace(/^91/, '');
+    if (!normalizedPhone || !indianMobileRegex.test(normalizedPhone)) {
+      toast.error('A valid 10-digit Indian mobile number starting with 6, 7, 8, or 9 is required.');
+      if (phoneInputRef.current) {
+        phoneInputRef.current.focus();
+      }
+      return;
+    }
+
+    // --- Dirty State Detection ---
+    const isDirty = savedCustSnapshot && (
+      custFullName.trim() !== (savedCustSnapshot.fullName || '') ||
+      normalizedPhone !== (savedCustSnapshot.phoneNum || '') ||
+      addressLine.trim() !== (savedCustSnapshot.addressLine || '')
+    );
+
+    if (!isDirty && savedCustSnapshot) {
+      toast.info('No changes detected.');
+      return;
+    }
+
     setIsSavingProfile(true);
     try {
-      if (!user) return;
-
-      // Indian mobile phone number validation
-      const indianMobileRegex = /^[6-9]\d{9}$/;
-      const normalizedPhone = phoneNum.replace(/[\s\-+]/g, '').replace(/^91/, '');
-      if (!normalizedPhone || !indianMobileRegex.test(normalizedPhone)) {
-        toast.error('A valid 10-digit Indian mobile number starting with 6, 7, 8, or 9 is required.');
-        setIsSavingProfile(false);
-        if (phoneInputRef.current) {
-          phoneInputRef.current.focus();
-        }
-        return;
-      }
-
-      const { error } = await (supabase.from('profiles') as any)
+      const targetUserId = profile?.id || user.id;
+      const { data: updatedProf, error: profErr } = await (supabase.from('profiles') as any)
         .update({
+          full_name: custFullName.trim(),
           phone_number: normalizedPhone,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', user.id);
+        .eq('id', targetUserId)
+        .select()
+        .single();
 
-      if (error) throw error;
-
-      // Force refresh AuthContext profile state so React memory immediately receives fresh profile data
-      await refreshProfile();
+      if (profErr || !updatedProf) {
+        throw new Error(`Failed to update customer profile: ${profErr?.message || 'No row updated'}`);
+      }
 
       // Check if default address exists
       const { data: existingAddr, error: addrError } = await (supabase
         .from('customer_addresses') as any)
         .select('id')
-        .eq('customer_id', profile?.id || user?.id)
+        .eq('customer_id', targetUserId)
         .eq('is_default', true)
         .maybeSingle();
 
       if (addrError) throw addrError;
 
       if (existingAddr) {
-        const { error: updError } = await (supabase
+        const { data: updAddr, error: updError } = await (supabase
           .from('customer_addresses') as any)
           .update({
-            address_line: addressLine,
+            address_line: addressLine.trim(),
             updated_at: new Date().toISOString(),
           })
-          .eq('id', existingAddr.id);
+          .eq('id', existingAddr.id)
+          .select()
+          .single();
 
-        if (updError) throw updError;
+        if (updError || !updAddr) throw new Error(`Failed to update customer address: ${updError?.message || 'No row updated'}`);
       } else {
-        const { error: insError } = await (supabase
+        const { data: insAddr, error: insError } = await (supabase
           .from('customer_addresses') as any)
           .insert({
-            customer_id: profile?.id || user?.id,
-            address_line: addressLine,
+            customer_id: targetUserId,
+            address_line: addressLine.trim(),
             city: 'Bengaluru',
             state: 'Karnataka',
             postal_code: '560001',
             is_default: true,
-          });
+          })
+          .select()
+          .single();
 
-        if (insError) throw insError;
+        if (insError || !insAddr) throw new Error(`Failed to create customer address: ${insError?.message || 'No row created'}`);
       }
 
-      await auditEngine.logAdminAction('profile_update', user!.id, {
-        userId: user!.id,
+      await auditEngine.logAdminAction('profile_update', user.id, {
+        userId: user.id,
         role: 'customer',
+      });
+
+      // Force refresh AuthContext profile state so React memory immediately receives fresh profile data
+      await refreshProfile();
+
+      setSavedCustSnapshot({
+        fullName: custFullName.trim(),
+        phoneNum: normalizedPhone,
+        addressLine: addressLine.trim(),
       });
 
       toast.success('Profile and address details saved successfully.');
@@ -1542,8 +1582,15 @@ export const CustomerDashboard: React.FC = () => {
                     <Input value={user?.email || ''} disabled className="bg-slate-100 cursor-not-allowed" />
                   </div>
                   <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700">Full Name</label>
-                    <Input value={profile?.full_name || ''} disabled className="bg-slate-100 cursor-not-allowed" />
+                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      Full Name <span className="text-rose-500 font-extrabold">*</span>
+                    </label>
+                    <Input
+                      placeholder="Enter full name"
+                      value={custFullName}
+                      onChange={(e) => setCustFullName(e.target.value)}
+                      className="focus:ring-2 focus:ring-amber-500 border-amber-300 font-semibold"
+                    />
                   </div>
                   <div className="space-y-1">
                     <label className="text-xs font-bold text-slate-700 flex items-center gap-1">

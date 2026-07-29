@@ -258,6 +258,32 @@ export const DeliveryProfile: React.FC = () => {
       }
     }
 
+    // --- Dirty State Detection ---
+    const isDirty = stagedAvatarFile !== null || (
+      savedSnapshot && (
+        fullName.trim() !== (savedSnapshot.fullName || '') ||
+        phoneNumber.trim() !== (savedSnapshot.phoneNumber || '') ||
+        vehicleType !== savedSnapshot.vehicleType ||
+        (vehicleNumber || '').trim() !== (savedSnapshot.vehicleNumber || '') ||
+        (drivingLicenseNumber || '').trim() !== (savedSnapshot.drivingLicenseNumber || '') ||
+        (insurancePolicyNumber || '').trim() !== (savedSnapshot.insurancePolicyNumber || '') ||
+        (rcNumber || '').trim() !== (savedSnapshot.rcNumber || '') ||
+        (bankName || '').trim() !== (savedSnapshot.bankName || '') ||
+        (bankAccountNumber || '').trim() !== (savedSnapshot.bankAccountNumber || '') ||
+        (bankIfscCode || '').trim() !== (savedSnapshot.bankIfscCode || '') ||
+        (upiId || '').trim() !== (savedSnapshot.upiId || '') ||
+        availability !== savedSnapshot.availability ||
+        currentStatus !== savedSnapshot.currentStatus ||
+        Number(operatingRadius) !== Number(savedSnapshot.operatingRadius)
+      )
+    );
+
+    if (!isDirty && isExistingProfile) {
+      toast.info('No changes detected.');
+      setIsEditing(false);
+      return;
+    }
+
     setSaving(true);
 
     try {
@@ -275,24 +301,27 @@ export const DeliveryProfile: React.FC = () => {
         currentPhotoUrl = signedRes.url || uploadRes.filePath || null;
       }
 
-      // 2. Update main `profiles` table
-      const { error: profErr } = await (supabase.from('profiles') as any)
+      // 2. Update main `profiles` table with strict single row verification
+      const targetUserId = profile?.id || user.id;
+      const { data: updatedProf, error: profErr } = await (supabase.from('profiles') as any)
         .update({
           full_name: fullName.trim(),
           phone_number: phoneNumber.trim(),
           profile_photo: currentPhotoUrl,
           updated_at: new Date().toISOString(),
         })
-        .or(`id.eq.${user.id},auth_user_id.eq.${user.id}`);
+        .eq('id', targetUserId)
+        .select()
+        .single();
 
-      if (profErr) {
+      if (profErr || !updatedProf) {
         console.error("Profiles update error:", profErr);
-        throw new Error(`Failed to update base profile: ${profErr.message}`);
+        throw new Error(`Failed to update base profile: ${profErr?.message || 'No row updated'}`);
       }
 
-      // 3. Upsert `delivery_partner_profiles` table
+      // 3. Upsert `delivery_partner_profiles` table with strict single row verification
       const payload = {
-        id: user.id,
+        id: targetUserId,
         vehicle_type: vehicleType,
         vehicle_number: vehicleNumber,
         driving_license_number: drivingLicenseNumber || null,
@@ -308,11 +337,15 @@ export const DeliveryProfile: React.FC = () => {
         updated_at: new Date().toISOString(),
       };
 
-      const { error: dpErr } = await (supabase
+      const { data: updatedDp, error: dpErr } = await (supabase
         .from('delivery_partner_profiles') as any)
-        .upsert(payload, { onConflict: 'id' });
+        .upsert(payload, { onConflict: 'id' })
+        .select()
+        .single();
 
-      if (dpErr) throw dpErr;
+      if (dpErr || !updatedDp) {
+        throw new Error(`Failed to update delivery partner profile: ${dpErr?.message || 'No row updated'}`);
+      }
 
       await auditEngine.logAdminAction('delivery_profile_update', user.id, {
         userId: user.id,
@@ -345,7 +378,7 @@ export const DeliveryProfile: React.FC = () => {
       setIsEditing(false); // Lock form post-save and switch to View Mode
 
       toast.success('Delivery partner profile updated successfully!');
-      refreshProfile();
+      await refreshProfile();
       fetchDocuments();
     } catch (err: any) {
       console.error("Save delivery profile error:", err);
@@ -567,7 +600,11 @@ export const DeliveryProfile: React.FC = () => {
           ) : (
             <Button
               type="button"
-              onClick={() => setIsEditing(true)}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsEditing(true);
+              }}
               className="px-6 text-xs font-bold bg-primary text-white shadow-md hover:shadow-lg transition-all"
             >
               ✏️ Edit Profile
@@ -813,7 +850,11 @@ export const DeliveryProfile: React.FC = () => {
                   {!isEditing ? (
                     <Button
                       type="button"
-                      onClick={() => setIsEditing(true)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsEditing(true);
+                      }}
                       className="px-6 text-xs font-bold bg-primary text-white"
                     >
                       Edit Profile

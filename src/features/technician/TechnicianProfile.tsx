@@ -268,6 +268,34 @@ export const TechnicianProfile: React.FC = () => {
       }
     }
 
+    // --- Dirty State Detection ---
+    const isDirty = stagedAvatarFile !== null || (
+      savedSnapshot && (
+        fullName.trim() !== (savedSnapshot.fullName || '') ||
+        phoneNumber.trim() !== (savedSnapshot.phoneNumber || '') ||
+        freelancer !== savedSnapshot.freelancer ||
+        (shopName || '').trim() !== (savedSnapshot.shopName || '') ||
+        (shopAddress || '').trim() !== (savedSnapshot.shopAddress || '') ||
+        Number(experienceYears) !== Number(savedSnapshot.experienceYears) ||
+        (qualification || '').trim() !== (savedSnapshot.qualification || '') ||
+        (workingHours || '').trim() !== (savedSnapshot.workingHours || '') ||
+        Number(serviceRadius) !== Number(savedSnapshot.serviceRadius) ||
+        JSON.stringify((selectedDays || []).slice().sort()) !== JSON.stringify((savedSnapshot.selectedDays || []).slice().sort()) ||
+        (upiId || '').trim() !== (savedSnapshot.upiId || '') ||
+        (bankName || '').trim() !== (savedSnapshot.bankName || '') ||
+        (accountNumber || '').trim() !== (savedSnapshot.accountNumber || '') ||
+        (ifscCode || '').trim() !== (savedSnapshot.ifscCode || '') ||
+        (gstNumber || '').trim() !== (savedSnapshot.gstNumber || '') ||
+        availabilityStatus !== savedSnapshot.availabilityStatus
+      )
+    );
+
+    if (!isDirty && isExistingProfile) {
+      toast.info('No changes detected.');
+      setIsEditing(false);
+      return;
+    }
+
     setSaving(true);
 
     try {
@@ -286,24 +314,27 @@ export const TechnicianProfile: React.FC = () => {
         currentPhotoUrl = signedRes.url || uploadRes.filePath || null;
       }
 
-      // 2. Update main `profiles` table
-      const { error: profErr } = await (supabase.from('profiles') as any)
+      // 2. Update main `profiles` table with strict single row verification
+      const targetUserId = profile?.id || user.id;
+      const { data: updatedProf, error: profErr } = await (supabase.from('profiles') as any)
         .update({
           full_name: fullName.trim(),
           phone_number: phoneNumber.trim(),
           profile_photo: currentPhotoUrl,
           updated_at: new Date().toISOString(),
         })
-        .or(`id.eq.${user.id},auth_user_id.eq.${user.id}`);
+        .eq('id', targetUserId)
+        .select()
+        .single();
 
-      if (profErr) {
+      if (profErr || !updatedProf) {
         console.error("Profiles update error:", profErr);
-        throw new Error(`Failed to update base profile: ${profErr.message}`);
+        throw new Error(`Failed to update base profile: ${profErr?.message || 'No row updated'}`);
       }
 
-      // 3. Upsert `technician_profiles` table
+      // 3. Upsert `technician_profiles` table with strict single row verification
       const payload = {
-        profile_id: profile?.id || user.id,
+        profile_id: targetUserId,
         freelancer,
         shop_name: freelancer ? null : shopName,
         shop_address: freelancer ? null : shopAddress,
@@ -337,12 +368,16 @@ export const TechnicianProfile: React.FC = () => {
       }
 
       if (techId) {
-        const { error: techUpdateErr } = await (supabase
+        const { data: updatedTech, error: techUpdateErr } = await (supabase
           .from('technician_profiles') as any)
           .update(payload)
-          .eq('id', techId);
+          .eq('id', techId)
+          .select()
+          .single();
 
-        if (techUpdateErr) throw techUpdateErr;
+        if (techUpdateErr || !updatedTech) {
+          throw new Error(`Failed to update technician profile: ${techUpdateErr?.message || 'No row updated'}`);
+        }
       } else {
         const { data: newTech, error: techInsertErr } = await (supabase
           .from('technician_profiles') as any)
@@ -350,7 +385,9 @@ export const TechnicianProfile: React.FC = () => {
           .select()
           .single();
 
-        if (techInsertErr) throw techInsertErr;
+        if (techInsertErr || !newTech) {
+          throw new Error(`Failed to insert technician profile: ${techInsertErr?.message || 'No row created'}`);
+        }
         techId = newTech.id;
         setTechProfileId(techId);
       }
@@ -388,7 +425,7 @@ export const TechnicianProfile: React.FC = () => {
       setIsEditing(false); // Lock form post-save and switch to View Mode
 
       toast.success('Technician profile updated successfully!');
-      refreshProfile();
+      await refreshProfile();
       if (techId) {
         fetchDocuments(techId);
       }
@@ -608,7 +645,11 @@ export const TechnicianProfile: React.FC = () => {
           ) : (
             <Button
               type="button"
-              onClick={() => setIsEditing(true)}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setIsEditing(true);
+              }}
               className="px-6 text-xs font-bold bg-primary text-white shadow-md hover:shadow-lg transition-all"
             >
               ✏️ Edit Profile
@@ -910,7 +951,11 @@ export const TechnicianProfile: React.FC = () => {
                   {!isEditing ? (
                     <Button
                       type="button"
-                      onClick={() => setIsEditing(true)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setIsEditing(true);
+                      }}
                       className="px-6 text-xs font-bold bg-primary text-white"
                     >
                       Edit Profile
