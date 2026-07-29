@@ -961,43 +961,13 @@ export const RepairBookingWizard: React.FC = () => {
       if (!orderResult.success || !orderResult.order_id) {
         console.error('[Step 2] Order creation failed:', orderResult.error);
         console.groupEnd();
-        toast.error('Payment gateway error. Please try again or contact support.');
+        toast.error(orderResult.error || 'Payment order creation failed. Please check gateway setup.');
         navigate('/customer/dashboard');
         return;
       }
 
-      // ─── SAFEGUARD AGAINST 401 BROWSER BASIC AUTH POPUP ─────────────────────
-      // If the backend returned a mock/test order (due to test credentials or fallback mode),
-      // passing a mock order ID to window.Razorpay() causes checkout.js to query api.razorpay.com,
-      // which returns 401 WWW-Authenticate: Basic → triggering the browser auth popup.
-      //
-      // For mock/test orders, we complete verification directly via verifyPaymentViaEdgeFunction.
-      if ((orderResult as any).is_mock) {
-        console.log('[Step 3] Mock/Test order detected. Completing verification via Edge Function...');
-        const mockVerifyRes = await paymentEngine.verifyPaymentViaEdgeFunction({
-          razorpay_payment_id: `pay_test_${Date.now()}`,
-          razorpay_order_id: orderResult.order_id,
-          razorpay_signature: 'valid_test_signature',
-          repair_request_id: repairId,
-          amount: pricingBreakdown.totalPrice,
-          user_id: user?.id,
-        });
-
-        console.log('[Step 4] Verification result:', mockVerifyRes);
-        console.groupEnd();
-
-        if (mockVerifyRes.success) {
-          toast.success('🎉 Test Payment Verified & Repair Request Confirmed!');
-          navigate('/customer/dashboard');
-        } else {
-          toast.error(mockVerifyRes.error || 'Payment verification failed.');
-          navigate('/customer/dashboard');
-        }
-        return;
-      }
-
-      // ─── REAL RAZORPAY CHECKOUT MODAL ──────────────────────────────────────
-      // For real Razorpay orders created via api.razorpay.com on the backend:
+      // ─── OFFICIAL RAZORPAY CHECKOUT MODAL ──────────────────────────────────
+      // Pure production Razorpay TEST/LIVE mode flow — NO mock paths
       console.log('[Step 3] Opening official Razorpay Checkout with order_id:', orderResult.order_id);
       const options = {
         key: import.meta.env.VITE_RAZORPAY_KEY_ID || 'rzp_test_TIYngr6b5EQzDL',

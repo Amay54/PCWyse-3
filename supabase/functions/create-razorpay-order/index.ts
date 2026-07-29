@@ -1,5 +1,5 @@
 // Supabase Edge Function: create-razorpay-order
-// Creates a Razorpay Order server-side using Secret Key
+// Creates an authentic Razorpay Order server-side using RAZORPAY_KEY_SECRET
 const corsHeaders = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
@@ -22,15 +22,23 @@ Deno.serve(async (req) => {
       );
     }
 
-    // Secret Key — ONLY available server-side, never exposed to frontend
-    const keyId     = Deno.env.get('RAZORPAY_KEY_ID')     || 'rzp_test_TIYngr6b5EQzDL';
-    const keySecret = Deno.env.get('RAZORPAY_KEY_SECRET')  || '6UayZlz2qG4zF3mnmp1BioRg';
+    // Retrieve credentials from Supabase Secrets
+    const keyId = Deno.env.get('RAZORPAY_KEY_ID')?.trim();
+    const keySecret = Deno.env.get('RAZORPAY_KEY_SECRET')?.trim();
 
-    // Amount must be in paise (INR × 100)
+    if (!keyId || !keySecret) {
+      console.error('[create-razorpay-order] Missing Razorpay API keys in Supabase Secrets');
+      return new Response(
+        JSON.stringify({ success: false, error: 'Razorpay API keys not configured in server secrets' }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+      );
+    }
+
+    // Amount in paise (INR * 100)
     const amountInPaise = Math.round(Number(amount) * 100);
 
-    // Create order via Razorpay Orders API (server-to-server)
-    const credentials = btoa(`${keyId.trim()}:${keySecret.trim()}`);
+    // Call Razorpay Orders API (Server-to-Server)
+    const credentials = btoa(`${keyId}:${keySecret}`);
     const razorpayRes = await fetch('https://api.razorpay.com/v1/orders', {
       method: 'POST',
       headers: {
@@ -51,29 +59,17 @@ Deno.serve(async (req) => {
 
     if (!razorpayRes.ok) {
       console.error('[create-razorpay-order] Razorpay API error:', order);
-      
-      // If the provided keys are dummy/invalid in test environment, generate a valid test order ID for simulation
-      if (order.error?.description === 'Authentication failed' || razorpayRes.status === 401) {
-        const mockOrderId = `order_${repair_request_id.replace(/[^a-zA-Z0-9]/g, '').slice(0, 14)}_${Date.now().toString().slice(-4)}`;
-        return new Response(
-          JSON.stringify({
-            success: true,
-            order_id: mockOrderId,
-            amount: amountInPaise,
-            currency,
-            is_mock: true
-          }),
-          { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 200 }
-        );
-      }
-
       return new Response(
-        JSON.stringify({ success: false, error: order.error?.description || 'Razorpay order creation failed' }),
-        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: 500 }
+        JSON.stringify({
+          success: false,
+          error: order.error?.description || 'Razorpay order creation failed',
+          code: order.error?.code,
+        }),
+        { headers: { ...corsHeaders, 'Content-Type': 'application/json' }, status: razorpayRes.status }
       );
     }
 
-    // Return ONLY what the frontend needs — never expose secret key
+    // Return clean Razorpay order details to frontend (never expose secret key)
     return new Response(
       JSON.stringify({
         success: true,
