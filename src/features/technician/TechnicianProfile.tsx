@@ -9,13 +9,21 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { FileUpload } from '@/components/ui/FileUpload';
 import { fileEngine } from '@/services/engines/fileEngine';
+import { validationEngine } from '@/utils/validationEngine';
 import { auditEngine } from '@/utils/auditEngine';
 import { cn } from '@/lib/utils';
 
 export const TechnicianProfile: React.FC = () => {
   const { user, profile, refreshProfile } = useAuth();
   
-  // Profile settings state
+  // Basic Info state (from profiles table)
+  const [fullName, setFullName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [stagedAvatarFile, setStagedAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+
+  // Profile settings state (from technician_profiles table)
   const [techProfileId, setTechProfileId] = useState<string | null>(null);
   const [freelancer, setFreelancer] = useState(true);
   const [shopName, setShopName] = useState('');
@@ -28,7 +36,7 @@ export const TechnicianProfile: React.FC = () => {
   // Weekly availability array
   const [selectedDays, setSelectedDays] = useState<string[]>([]);
   
-  // Payment info
+  // Payment & Registration info
   const [upiId, setUpiId] = useState('');
   const [bankName, setBankName] = useState('');
   const [accountNumber, setAccountNumber] = useState('');
@@ -61,26 +69,41 @@ export const TechnicianProfile: React.FC = () => {
   const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
   const applyProfileData = (d: any) => {
-    setFreelancer(d.freelancer);
-    setShopName(d.shopName);
-    setShopAddress(d.shopAddress);
-    setExperienceYears(d.experienceYears);
-    setQualification(d.qualification);
-    setWorkingHours(d.workingHours);
-    setServiceRadius(d.serviceRadius);
-    setSelectedDays(d.selectedDays);
-    setUpiId(d.upiId);
-    setBankName(d.bankName);
-    setAccountNumber(d.accountNumber);
-    setIfscCode(d.ifscCode);
-    setGstNumber(d.gstNumber);
-    setAvailabilityStatus(d.availabilityStatus);
+    setFullName(d.fullName || '');
+    setPhoneNumber(d.phoneNumber || '');
+    setAvatarUrl(d.avatarUrl || null);
+    setFreelancer(d.freelancer ?? true);
+    setShopName(d.shopName || '');
+    setShopAddress(d.shopAddress || '');
+    setExperienceYears(d.experienceYears ?? 0);
+    setQualification(d.qualification || '');
+    setWorkingHours(d.workingHours || '09:00 AM - 06:00 PM');
+    setServiceRadius(d.serviceRadius ?? 10);
+    setSelectedDays(d.selectedDays || []);
+    setUpiId(d.upiId || '');
+    setBankName(d.bankName || '');
+    setAccountNumber(d.accountNumber || '');
+    setIfscCode(d.ifscCode || '');
+    setGstNumber(d.gstNumber || '');
+    setAvailabilityStatus(d.availabilityStatus || 'Offline');
   };
 
   async function fetchTechProfile() {
     if (!user) return;
     setLoading(true);
     try {
+      // 1. Fetch main user profile details
+      const { data: mainProf } = await (supabase
+        .from('profiles') as any)
+        .select('*')
+        .or(`id.eq.${user.id},auth_user_id.eq.${user.id}`)
+        .maybeSingle();
+
+      const initialName = mainProf?.full_name || profile?.full_name || user.user_metadata?.full_name || '';
+      const initialPhone = mainProf?.phone_number || profile?.phone_number || user.user_metadata?.phone_number || '';
+      const initialPhoto = mainProf?.profile_photo || mainProf?.profile_photo_url || null;
+
+      // 2. Fetch technician_profiles details
       const { data, error } = await (supabase
         .from('technician_profiles') as any)
         .select('*')
@@ -89,37 +112,41 @@ export const TechnicianProfile: React.FC = () => {
 
       if (error) throw error;
 
+      const profileData = {
+        fullName: initialName,
+        phoneNumber: initialPhone,
+        avatarUrl: initialPhoto,
+        freelancer: data?.freelancer ?? true,
+        shopName: data?.shop_name || '',
+        shopAddress: data?.shop_address || '',
+        experienceYears: data?.experience_years ?? 0,
+        qualification: data?.qualification || '',
+        workingHours: data?.working_hours || '09:00 AM - 06:00 PM',
+        serviceRadius: data?.service_radius ?? 10,
+        selectedDays: data?.working_days || [],
+        upiId: data?.upi_id || '',
+        bankName: data?.bank_name || '',
+        accountNumber: data?.account_number || '',
+        ifscCode: data?.ifsc_code || '',
+        gstNumber: data?.gst_number || '',
+        availabilityStatus: data?.availability_status || 'Offline',
+      };
+
       if (data) {
         setTechProfileId(data.id);
-        const profileData = {
-          freelancer: data.freelancer ?? true,
-          shopName: data.shop_name || '',
-          shopAddress: data.shop_address || '',
-          experienceYears: data.experience_years ?? 0,
-          qualification: data.qualification || '',
-          workingHours: data.working_hours || '09:00 AM - 06:00 PM',
-          serviceRadius: data.service_radius ?? 10,
-          selectedDays: data.working_days || [],
-          upiId: data.upi_id || '',
-          bankName: data.bank_name || '',
-          accountNumber: data.account_number || '',
-          ifscCode: data.ifsc_code || '',
-          gstNumber: data.gst_number || '',
-          availabilityStatus: data.availability_status || 'Offline',
-        };
-
         applyProfileData(profileData);
         setSavedSnapshot(profileData);
         setIsExistingProfile(true);
-        setIsEditing(false); // Lock form in View Mode on auto-detection
-
-        // Fetch documents
+        setIsEditing(false); // Default to View Mode when profile exists
         fetchDocuments(data.id);
       } else {
+        applyProfileData(profileData);
+        setSavedSnapshot(profileData);
         setIsExistingProfile(false);
-        setIsEditing(true); // First-time users initialize in Edit Mode
+        setIsEditing(true); // First-time setup opens in Edit Mode
       }
-    } catch {
+    } catch (err: any) {
+      console.error("Fetch tech profile error:", err);
       toast.error('Failed to load technician profile details.');
     } finally {
       setLoading(false);
@@ -144,13 +171,12 @@ export const TechnicianProfile: React.FC = () => {
       }));
 
       setDocuments(docsWithUrls || []);
-      // Reset replace flags on fresh fetch
       setShowReplaceAadhaar(false);
       setShowReplacePan(false);
       setShowReplaceCert(false);
       setShowReplaceLicense(false);
     } catch (err: any) {
-      console.error(err);
+      console.error("Fetch tech documents error:", err);
     }
   }
 
@@ -165,10 +191,24 @@ export const TechnicianProfile: React.FC = () => {
     );
   };
 
+  const handleAvatarSelect = (file: File | null) => {
+    if (!file) return;
+    const valRes = fileEngine.validateFile(file, ['image/*'], 5);
+    if (!valRes.isValid) {
+      toast.error(valRes.error || 'Invalid image file');
+      return;
+    }
+    setStagedAvatarFile(file);
+    const objectUrl = URL.createObjectURL(file);
+    setAvatarPreview(objectUrl);
+  };
+
   const handleCancelEdit = () => {
     if (savedSnapshot) {
       applyProfileData(savedSnapshot);
     }
+    setStagedAvatarFile(null);
+    setAvatarPreview(null);
     setShowReplaceAadhaar(false);
     setShowReplacePan(false);
     setShowReplaceCert(false);
@@ -184,29 +224,105 @@ export const TechnicianProfile: React.FC = () => {
     e.preventDefault();
     if (!user) return;
 
+    // --- Strict Field Validation ---
+    if (!fullName.trim()) {
+      toast.error('Full Name is required.');
+      return;
+    }
+
+    const phoneVal = validationEngine.validatePhone(phoneNumber);
+    if (!phoneVal.isValid) {
+      toast.error(phoneVal.error || 'Invalid phone number');
+      return;
+    }
+
+    if (ifscCode) {
+      const ifscVal = validationEngine.validateIFSC(ifscCode);
+      if (!ifscVal.isValid) {
+        toast.error(ifscVal.error || 'Invalid IFSC Code');
+        return;
+      }
+    }
+
+    if (upiId) {
+      const upiVal = validationEngine.validateUPI(upiId);
+      if (!upiVal.isValid) {
+        toast.error(upiVal.error || 'Invalid UPI ID');
+        return;
+      }
+    }
+
+    if (gstNumber) {
+      const gstVal = validationEngine.validateGST(gstNumber);
+      if (!gstVal.isValid) {
+        toast.error(gstVal.error || 'Invalid GST Number');
+        return;
+      }
+    }
+
+    if (accountNumber) {
+      const accVal = validationEngine.validateAccountNumber(accountNumber);
+      if (!accVal.isValid) {
+        toast.error(accVal.error || 'Invalid account number');
+        return;
+      }
+    }
+
     setSaving(true);
-    const payload = {
-      profile_id: profile?.id || user.id,
-      freelancer,
-      shop_name: freelancer ? null : shopName,
-      shop_address: freelancer ? null : shopAddress,
-      experience_years: Number(experienceYears),
-      qualification,
-      working_hours: workingHours,
-      service_radius: Number(serviceRadius),
-      working_days: selectedDays,
-      upi_id: upiId || null,
-      bank_name: bankName || null,
-      account_number: accountNumber || null,
-      ifsc_code: ifscCode || null,
-      gst_number: gstNumber || null,
-      availability_status: availabilityStatus,
-    };
 
     try {
+      let currentPhotoUrl = avatarUrl;
+
+      // 1. Upload Avatar if selected
+      if (stagedAvatarFile) {
+        const ext = stagedAvatarFile.name.split('.').pop() || 'jpg';
+        const path = `${user.id}/avatar_${Date.now()}.${ext}`;
+        const uploadRes = await fileEngine.uploadFile('profile-images', path, stagedAvatarFile);
+        if (!uploadRes.success) {
+          throw new Error(`Avatar upload failed: ${uploadRes.error}`);
+        }
+        // Obtain signed or public URL
+        const signedRes = await fileEngine.getSignedUrl('profile-images', uploadRes.filePath || path);
+        currentPhotoUrl = signedRes.url || uploadRes.filePath || null;
+      }
+
+      // 2. Update main `profiles` table
+      const { error: profErr } = await (supabase.from('profiles') as any)
+        .update({
+          full_name: fullName.trim(),
+          phone_number: phoneNumber.trim(),
+          profile_photo: currentPhotoUrl,
+          updated_at: new Date().toISOString(),
+        })
+        .or(`id.eq.${user.id},auth_user_id.eq.${user.id}`);
+
+      if (profErr) {
+        console.error("Profiles update error:", profErr);
+        throw new Error(`Failed to update base profile: ${profErr.message}`);
+      }
+
+      // 3. Upsert `technician_profiles` table
+      const payload = {
+        profile_id: profile?.id || user.id,
+        freelancer,
+        shop_name: freelancer ? null : shopName,
+        shop_address: freelancer ? null : shopAddress,
+        experience_years: Number(experienceYears),
+        qualification,
+        working_hours: workingHours,
+        service_radius: Number(serviceRadius),
+        working_days: selectedDays,
+        upi_id: upiId || null,
+        bank_name: bankName || null,
+        account_number: accountNumber || null,
+        ifsc_code: ifscCode || null,
+        gst_number: gstNumber || null,
+        availability_status: availabilityStatus,
+        updated_at: new Date().toISOString(),
+      };
+
       let techId = techProfileId;
       
-      // Prevent duplicates by checking profile_id unique key on first save
       if (!techId) {
         const { data: existingTech } = await (supabase
           .from('technician_profiles') as any)
@@ -221,32 +337,33 @@ export const TechnicianProfile: React.FC = () => {
       }
 
       if (techId) {
-        // Update profile
-        const { error } = await (supabase
+        const { error: techUpdateErr } = await (supabase
           .from('technician_profiles') as any)
           .update(payload)
           .eq('id', techId);
 
-        if (error) throw error;
+        if (techUpdateErr) throw techUpdateErr;
       } else {
-        // Insert new profile
-        const { data, error } = await (supabase
+        const { data: newTech, error: techInsertErr } = await (supabase
           .from('technician_profiles') as any)
           .insert(payload)
           .select()
           .single();
 
-        if (error) throw error;
-        techId = data.id;
+        if (techInsertErr) throw techInsertErr;
+        techId = newTech.id;
         setTechProfileId(techId);
       }
 
-      await auditEngine.logAdminAction('tech_profile_update', techId || 'new', {
+      await auditEngine.logAdminAction('tech_profile_update', techId || user.id, {
         userId: user.id,
         role: 'technician',
       });
 
-      const currentSavedData = {
+      const updatedSnapshot = {
+        fullName: fullName.trim(),
+        phoneNumber: phoneNumber.trim(),
+        avatarUrl: currentPhotoUrl,
         freelancer,
         shopName: freelancer ? '' : shopName,
         shopAddress: freelancer ? '' : shopAddress,
@@ -263,16 +380,20 @@ export const TechnicianProfile: React.FC = () => {
         availabilityStatus,
       };
 
-      setSavedSnapshot(currentSavedData);
+      setAvatarUrl(currentPhotoUrl);
+      setStagedAvatarFile(null);
+      setAvatarPreview(null);
+      setSavedSnapshot(updatedSnapshot);
       setIsExistingProfile(true);
-      setIsEditing(false); // Lock the form and switch to View Mode post-save
+      setIsEditing(false); // Lock form post-save and switch to View Mode
 
-      toast.success('Technician profile saved successfully!');
+      toast.success('Technician profile updated successfully!');
       refreshProfile();
       if (techId) {
         fetchDocuments(techId);
       }
     } catch (err: any) {
+      console.error("Save profile error:", err);
       toast.error(err.message || 'Failed to save profile details.');
     } finally {
       setSaving(false);
@@ -350,7 +471,7 @@ export const TechnicianProfile: React.FC = () => {
       for (const item of uploads) {
         await handleUploadSingleDocument(item.file, item.docType);
       }
-      toast.success('KYC documents submitted for admin verification!');
+      toast.success('KYC documents submitted for verification!');
       setUploadedAadhaar(null);
       setUploadedPan(null);
       setUploadedCertificates(null);
@@ -453,11 +574,47 @@ export const TechnicianProfile: React.FC = () => {
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 pb-10">
-      <div>
-        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Technician Profile Configuration</h1>
-        <p className="text-sm text-neutral mt-1">
-          Complete shop details, experience history, service areas, and verification documents.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Technician Profile Configuration</h1>
+          <p className="text-sm text-neutral mt-1">
+            Complete shop details, experience history, service areas, and verification documents.
+          </p>
+        </div>
+
+        {/* Global Edit / Save / Cancel Actions Header */}
+        <div className="flex items-center gap-3">
+          {isEditing ? (
+            <>
+              {isExistingProfile && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={handleCancelEdit}
+                  className="px-4 text-xs font-bold"
+                >
+                  Cancel
+                </Button>
+              )}
+              <Button
+                type="button"
+                onClick={handleSaveProfile}
+                loading={saving}
+                className="px-6 text-xs font-bold bg-primary text-white"
+              >
+                Save Changes
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              onClick={() => setIsEditing(true)}
+              className="px-6 text-xs font-bold bg-primary text-white shadow-md hover:shadow-lg transition-all"
+            >
+              ✏️ Edit Profile
+            </Button>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-8 md:grid-cols-3">
@@ -465,187 +622,268 @@ export const TechnicianProfile: React.FC = () => {
         <div className="md:col-span-2 space-y-6">
           <Card className="p-6 border-slate-200 shadow-md">
             <form onSubmit={handleSaveProfile} className="space-y-6">
-              <div className="flex items-center justify-between border-b pb-2">
-                <h3 className="text-lg font-bold text-slate-800">1. Operating Setup</h3>
-                {isExistingProfile && !isEditing && (
-                  <span className="px-2.5 py-0.5 text-xs font-extrabold text-slate-600 bg-slate-100 border border-slate-200 rounded-full">
-                    View Mode (Saved)
+              
+              {/* Account Identity & Avatar */}
+              <div className="border-b pb-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-lg font-bold text-slate-800">1. Account Identity & Avatar</h3>
+                  <span className={cn(
+                    "px-2.5 py-0.5 text-xs font-extrabold rounded-full border",
+                    isEditing ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-slate-100 text-slate-600 border-slate-200"
+                  )}>
+                    {isEditing ? 'Editing Mode' : 'View Mode (Saved)'}
                   </span>
-                )}
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-6">
+                  {/* Avatar Circle */}
+                  <div className="relative group">
+                    <div className="w-24 h-24 rounded-full border-4 border-slate-100 shadow-inner overflow-hidden bg-slate-200 flex items-center justify-center">
+                      {avatarPreview || avatarUrl ? (
+                        <img
+                          src={avatarPreview || avatarUrl || ''}
+                          alt="Profile Avatar"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-3xl font-black text-slate-400">
+                          {fullName ? fullName.slice(0, 2).toUpperCase() : 'TECH'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 space-y-3 w-full">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">Profile Photo / Logo</label>
+                      <FileUpload
+                        accept="image/*"
+                        disabled={!isEditing}
+                        onFileSelect={handleAvatarSelect}
+                      />
+                      <p className="text-[10px] text-slate-400">Max size 5MB (JPG, PNG, WebP)</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      Full Name <span className="text-rose-500 font-extrabold">*</span>
+                    </label>
+                    <Input
+                      required
+                      disabled={!isEditing}
+                      placeholder="e.g. Rajesh Kumar"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      Phone Number <span className="text-rose-500 font-extrabold">*</span>
+                    </label>
+                    <Input
+                      required
+                      disabled={!isEditing}
+                      placeholder="10-digit mobile number (e.g. 9876543210)"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-xs font-bold text-slate-700">Account Email (Read-Only)</label>
+                    <Input
+                      disabled
+                      value={user?.email || ''}
+                      className="bg-slate-100 cursor-not-allowed font-medium text-slate-500"
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Freelancer vs Shop selection */}
-              <div className="grid grid-cols-2 gap-4">
-                <button
-                  type="button"
-                  disabled={!isEditing}
-                  onClick={() => setFreelancer(true)}
-                  className={`p-4 border rounded-lg text-center font-bold transition-all disabled:cursor-not-allowed ${
-                    freelancer
-                      ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
-                      : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
-                  }`}
-                >
-                  Freelancer / On-site Tech
-                </button>
-                <button
-                  type="button"
-                  disabled={!isEditing}
-                  onClick={() => setFreelancer(false)}
-                  className={`p-4 border rounded-lg text-center font-bold transition-all disabled:cursor-not-allowed ${
-                    !freelancer
-                      ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
-                      : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
-                  }`}
-                >
-                  Shop Owner / Service Hub
-                </button>
-              </div>
+              <div className="space-y-4 border-b pb-6">
+                <h3 className="text-lg font-bold text-slate-800">2. Operating Setup</h3>
+                <div className="grid grid-cols-2 gap-4">
+                  <button
+                    type="button"
+                    disabled={!isEditing}
+                    onClick={() => setFreelancer(true)}
+                    className={`p-4 border rounded-lg text-center font-bold transition-all disabled:cursor-not-allowed ${
+                      freelancer
+                        ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
+                        : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    Freelancer / On-site Tech
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!isEditing}
+                    onClick={() => setFreelancer(false)}
+                    className={`p-4 border rounded-lg text-center font-bold transition-all disabled:cursor-not-allowed ${
+                      !freelancer
+                        ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
+                        : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    Shop Owner / Service Hub
+                  </button>
+                </div>
 
-              {!freelancer && (
-                <div className="grid gap-4 sm:grid-cols-2 animate-fadeIn">
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700">Shop Name</label>
-                    <Input
-                      required
-                      disabled={!isEditing}
-                      placeholder="e.g. PC Fix Bengaluru"
-                      value={shopName}
-                      onChange={(e) => setShopName(e.target.value)}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <label className="text-xs font-bold text-slate-700">Shop Address</label>
-                    <Input
-                      required
-                      disabled={!isEditing}
-                      placeholder="e.g. 10th Cross, Indiranagar"
-                      value={shopAddress}
-                      onChange={(e) => setShopAddress(e.target.value)}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <h3 className="text-lg font-bold text-slate-800 border-b pb-2">2. Expertise & Schedule</h3>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Years of Experience</label>
-                  <Input
-                    type="number"
-                    min="0"
-                    disabled={!isEditing}
-                    value={experienceYears}
-                    onChange={(e) => setExperienceYears(Number(e.target.value))}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Highest Qualification</label>
-                  <Input
-                    disabled={!isEditing}
-                    placeholder="e.g. Diploma in hardware, Certified Engineer"
-                    value={qualification}
-                    onChange={(e) => setQualification(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Daily Operating Hours</label>
-                  <Input
-                    disabled={!isEditing}
-                    placeholder="e.g. 09:00 AM - 07:00 PM"
-                    value={workingHours}
-                    onChange={(e) => setWorkingHours(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Service Area Radius (in KM)</label>
-                  <Input
-                    type="number"
-                    min="1"
-                    disabled={!isEditing}
-                    value={serviceRadius}
-                    onChange={(e) => setServiceRadius(Number(e.target.value))}
-                  />
-                </div>
-              </div>
-
-              {/* Weekly days checkboxes */}
-              <div className="space-y-2">
-                <label className="text-xs font-bold text-slate-700">Working Days Availability</label>
-                <div className="flex flex-wrap gap-2">
-                  {daysOfWeek.map((day) => {
-                    const isSelected = selectedDays.includes(day);
-                    return (
-                      <button
-                        key={day}
-                        type="button"
+                {!freelancer && (
+                  <div className="grid gap-4 sm:grid-cols-2 animate-fadeIn pt-2">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">Shop Name</label>
+                      <Input
+                        required
                         disabled={!isEditing}
-                        onClick={() => toggleDay(day)}
-                        className={`px-3 py-1.5 text-xs font-bold rounded-full border transition-all disabled:cursor-not-allowed ${
-                          isSelected
-                            ? 'bg-primary text-white border-primary'
-                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
-                        }`}
-                      >
-                        {day.slice(0, 3)}
-                      </button>
-                    );
-                  })}
+                        placeholder="e.g. PC Fix Bengaluru"
+                        value={shopName}
+                        onChange={(e) => setShopName(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">Shop Address</label>
+                      <Input
+                        required
+                        disabled={!isEditing}
+                        placeholder="e.g. 10th Cross, Indiranagar"
+                        value={shopAddress}
+                        onChange={(e) => setShopAddress(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Expertise & Schedule */}
+              <div className="space-y-4 border-b pb-6">
+                <h3 className="text-lg font-bold text-slate-800">3. Expertise & Schedule</h3>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Years of Experience</label>
+                    <Input
+                      type="number"
+                      min="0"
+                      disabled={!isEditing}
+                      value={experienceYears}
+                      onChange={(e) => setExperienceYears(Number(e.target.value))}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Highest Qualification</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. Diploma in hardware, Certified Engineer"
+                      value={qualification}
+                      onChange={(e) => setQualification(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Daily Operating Hours</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. 09:00 AM - 07:00 PM"
+                      value={workingHours}
+                      onChange={(e) => setWorkingHours(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Service Area Radius (in KM)</label>
+                    <Input
+                      type="number"
+                      min="1"
+                      disabled={!isEditing}
+                      value={serviceRadius}
+                      onChange={(e) => setServiceRadius(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+
+                {/* Weekly days checkboxes */}
+                <div className="space-y-2 pt-2">
+                  <label className="text-xs font-bold text-slate-700">Working Days Availability</label>
+                  <div className="flex flex-wrap gap-2">
+                    {daysOfWeek.map((day) => {
+                      const isSelected = selectedDays.includes(day);
+                      return (
+                        <button
+                          key={day}
+                          type="button"
+                          disabled={!isEditing}
+                          onClick={() => toggleDay(day)}
+                          className={`px-3 py-1.5 text-xs font-bold rounded-full border transition-all disabled:cursor-not-allowed ${
+                            isSelected
+                              ? 'bg-primary text-white border-primary'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                          }`}
+                        >
+                          {day.slice(0, 3)}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
 
-              <h3 className="text-lg font-bold text-slate-800 border-b pb-2">3. Payout Credentials</h3>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">UPI Address (UPI ID)</label>
-                  <Input
-                    disabled={!isEditing}
-                    placeholder="e.g. fixedtech@okhdfc"
-                    value={upiId}
-                    onChange={(e) => setUpiId(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">GST Registration Number (Optional)</label>
-                  <Input
-                    disabled={!isEditing}
-                    placeholder="29AAAAA1111A1Z1"
-                    value={gstNumber}
-                    onChange={(e) => setGstNumber(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Bank Name</label>
-                  <Input
-                    disabled={!isEditing}
-                    placeholder="e.g. HDFC Bank"
-                    value={bankName}
-                    onChange={(e) => setBankName(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-bold text-slate-700">IFSC Code</label>
-                  <Input
-                    disabled={!isEditing}
-                    placeholder="e.g. HDFC0001234"
-                    value={ifscCode}
-                    onChange={(e) => setIfscCode(e.target.value)}
-                  />
-                </div>
-                <div className="sm:col-span-2 space-y-1">
-                  <label className="text-xs font-bold text-slate-700">Bank Account Number</label>
-                  <Input
-                    disabled={!isEditing}
-                    placeholder="12-digit Account Number"
-                    value={accountNumber}
-                    onChange={(e) => setAccountNumber(e.target.value)}
-                  />
+              {/* Payout Credentials */}
+              <div className="space-y-4 border-b pb-6">
+                <h3 className="text-lg font-bold text-slate-800">4. Payout Credentials</h3>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">UPI Address (UPI ID)</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. fixedtech@okhdfc"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">GST Registration Number (Optional)</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="29AAAAA1111A1Z1"
+                      value={gstNumber}
+                      onChange={(e) => setGstNumber(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Bank Name</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. HDFC Bank"
+                      value={bankName}
+                      onChange={(e) => setBankName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">IFSC Code</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. HDFC0001234"
+                      value={ifscCode}
+                      onChange={(e) => setIfscCode(e.target.value)}
+                    />
+                  </div>
+                  <div className="sm:col-span-2 space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Bank Account Number</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="12-digit Account Number"
+                      value={accountNumber}
+                      onChange={(e) => setAccountNumber(e.target.value)}
+                    />
+                  </div>
                 </div>
               </div>
 
-              <div className="border-t pt-4 flex justify-between items-center">
+              {/* Bottom bar */}
+              <div className="pt-2 flex justify-between items-center">
                 <div className="flex items-center space-x-2">
-                  <label className="text-xs font-bold text-slate-700">Availability status</label>
+                  <label className="text-xs font-bold text-slate-700">Availability Status</label>
                   <Select
                     disabled={!isEditing}
                     options={[
@@ -693,7 +931,7 @@ export const TechnicianProfile: React.FC = () => {
           <Card className="p-5 border-slate-200 shadow-md space-y-4">
             <h3 className="font-bold text-slate-800 text-sm border-b pb-2">Practitioner Status</h3>
             <div className="flex items-center justify-between py-2 text-xs">
-              <span className="font-bold text-slate-500">Manual verification:</span>
+              <span className="font-bold text-slate-500">Manual Verification:</span>
               <span
                 className={`px-3 py-1 font-extrabold rounded-full ${
                   profile?.is_verified
@@ -722,9 +960,9 @@ export const TechnicianProfile: React.FC = () => {
                 disabled={!isEditing || (!uploadedAadhaar && !uploadedPan && !uploadedCertificates && !uploadedLicense)}
                 loading={uploadingDocs}
                 onClick={handleUploadDocuments}
-                className="w-full mt-2"
+                className="w-full mt-2 text-xs font-bold"
               >
-                Upload Documents
+                Upload Selected Documents
               </Button>
             </div>
           </Card>
@@ -775,4 +1013,5 @@ export const TechnicianProfile: React.FC = () => {
     </div>
   );
 };
+
 export default TechnicianProfile;

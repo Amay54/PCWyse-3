@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps */
+/* eslint-disable @typescript-eslint/no-explicit-any, react-hooks/exhaustive-deps, react-hooks/set-state-in-effect */
 import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
@@ -9,13 +9,22 @@ import { Input } from '@/components/ui/Input';
 import { Select } from '@/components/ui/Select';
 import { FileUpload } from '@/components/ui/FileUpload';
 import { fileEngine } from '@/services/engines/fileEngine';
+import { validationEngine } from '@/utils/validationEngine';
+import { auditEngine } from '@/utils/auditEngine';
 import { cn } from '@/lib/utils';
 
 export const DeliveryProfile: React.FC = () => {
   const { user, profile, refreshProfile } = useAuth();
 
-  // Profile data states
-  const [vehicleType, setVehicleType] = useState('Bike');
+  // Basic Info state (from profiles table)
+  const [fullName, setFullName] = useState('');
+  const [phoneNumber, setPhoneNumber] = useState('');
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(null);
+  const [stagedAvatarFile, setStagedAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+
+  // Delivery Partner profile state (from delivery_partner_profiles table)
+  const [vehicleType, setVehicleType] = useState('Two-Wheeler / Bike');
   const [vehicleNumber, setVehicleNumber] = useState('');
   const [drivingLicenseNumber, setDrivingLicenseNumber] = useState('');
   const [insurancePolicyNumber, setInsurancePolicyNumber] = useState('');
@@ -24,54 +33,78 @@ export const DeliveryProfile: React.FC = () => {
   const [bankAccountNumber, setBankAccountNumber] = useState('');
   const [bankIfscCode, setBankIfscCode] = useState('');
   const [upiId, setUpiId] = useState('');
-  const [operatingRadius, setOperatingRadius] = useState('10');
   const [availability, setAvailability] = useState('Offline');
   const [currentStatus, setCurrentStatus] = useState('Available');
+  const [operatingRadius, setOperatingRadius] = useState(10.0);
 
   // Operating Profile UX Mode State
   const [isExistingProfile, setIsExistingProfile] = useState(false);
   const [isEditing, setIsEditing] = useState(false);
   const [savedSnapshot, setSavedSnapshot] = useState<any>(null);
 
-  // Documents upload state
+  // Document upload state
   const [uploadedLicense, setUploadedLicense] = useState<File | null>(null);
   const [uploadedRc, setUploadedRc] = useState<File | null>(null);
   const [uploadedInsurance, setUploadedInsurance] = useState<File | null>(null);
-  const [uploadedPolice, setUploadedPolice] = useState<File | null>(null);
-  const [uploadedPhoto, setUploadedPhoto] = useState<File | null>(null);
+  const [uploadedAadhaar, setUploadedAadhaar] = useState<File | null>(null);
+  const [uploadedPan, setUploadedPan] = useState<File | null>(null);
+  const [uploadedVehiclePhoto, setUploadedVehiclePhoto] = useState<File | null>(null);
+
   const [documents, setDocuments] = useState<any[]>([]);
 
   // Replacement toggle state variables
   const [showReplaceLicense, setShowReplaceLicense] = useState(false);
   const [showReplaceRc, setShowReplaceRc] = useState(false);
   const [showReplaceInsurance, setShowReplaceInsurance] = useState(false);
-  const [showReplacePolice, setShowReplacePolice] = useState(false);
+  const [showReplaceAadhaar, setShowReplaceAadhaar] = useState(false);
+  const [showReplacePan, setShowReplacePan] = useState(false);
   const [showReplacePhoto, setShowReplacePhoto] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [uploadingDocs, setUploadingDocs] = useState(false);
-  const [delProfile, setDelProfile] = useState<any | null>(null);
+
+  const vehicleOptions = [
+    { value: 'Two-Wheeler / Bike', label: 'Two-Wheeler / Bike' },
+    { value: 'Scooter / EV', label: 'Scooter / EV' },
+    { value: 'Three-Wheeler / Auto', label: 'Three-Wheeler / Auto' },
+    { value: 'Four-Wheeler / Van', label: 'Four-Wheeler / Van' },
+  ];
 
   const applyProfileData = (d: any) => {
-    setVehicleType(d.vehicleType);
-    setVehicleNumber(d.vehicleNumber);
-    setDrivingLicenseNumber(d.drivingLicenseNumber);
-    setInsurancePolicyNumber(d.insurancePolicyNumber);
-    setRcNumber(d.rcNumber);
-    setBankName(d.bankName);
-    setBankAccountNumber(d.bankAccountNumber);
-    setBankIfscCode(d.bankIfscCode);
-    setUpiId(d.upiId);
-    setOperatingRadius(d.operatingRadius);
-    setAvailability(d.availability);
-    setCurrentStatus(d.currentStatus);
+    setFullName(d.fullName || '');
+    setPhoneNumber(d.phoneNumber || '');
+    setAvatarUrl(d.avatarUrl || null);
+    setVehicleType(d.vehicleType || 'Two-Wheeler / Bike');
+    setVehicleNumber(d.vehicleNumber || '');
+    setDrivingLicenseNumber(d.drivingLicenseNumber || '');
+    setInsurancePolicyNumber(d.insurancePolicyNumber || '');
+    setRcNumber(d.rcNumber || '');
+    setBankName(d.bankName || '');
+    setBankAccountNumber(d.bankAccountNumber || '');
+    setBankIfscCode(d.bankIfscCode || '');
+    setUpiId(d.upiId || '');
+    setAvailability(d.availability || 'Offline');
+    setCurrentStatus(d.currentStatus || 'Available');
+    setOperatingRadius(d.operatingRadius ?? 10.0);
   };
 
   async function fetchDeliveryProfile() {
     if (!user) return;
+    setLoading(true);
     try {
-      setLoading(true);
+      // 1. Fetch main user profile details
+      const { data: mainProf } = await (supabase
+        .from('profiles') as any)
+        .select('*')
+        .or(`id.eq.${user.id},auth_user_id.eq.${user.id}`)
+        .maybeSingle();
+
+      const initialName = mainProf?.full_name || profile?.full_name || user.user_metadata?.full_name || '';
+      const initialPhone = mainProf?.phone_number || profile?.phone_number || user.user_metadata?.phone_number || '';
+      const initialPhoto = mainProf?.profile_photo || mainProf?.profile_photo_url || null;
+
+      // 2. Fetch delivery_partner_profiles details
       const { data, error } = await (supabase
         .from('delivery_partner_profiles') as any)
         .select('*')
@@ -80,47 +113,51 @@ export const DeliveryProfile: React.FC = () => {
 
       if (error) throw error;
 
-      if (data) {
-        setDelProfile(data);
-        const profileData = {
-          vehicleType: data.vehicle_type || 'Bike',
-          vehicleNumber: data.vehicle_number || '',
-          drivingLicenseNumber: data.driving_license_number || '',
-          insurancePolicyNumber: data.insurance_policy_number || '',
-          rcNumber: data.rc_number || '',
-          bankName: data.bank_name || '',
-          bankAccountNumber: data.bank_account_number || '',
-          bankIfscCode: data.bank_ifsc_code || '',
-          upiId: data.upi_id || '',
-          operatingRadius: String(data.operating_radius || 10),
-          availability: data.availability || 'Offline',
-          currentStatus: data.current_status || 'Available',
-        };
+      const profileData = {
+        fullName: initialName,
+        phoneNumber: initialPhone,
+        avatarUrl: initialPhoto,
+        vehicleType: data?.vehicle_type || 'Two-Wheeler / Bike',
+        vehicleNumber: data?.vehicle_number || '',
+        drivingLicenseNumber: data?.driving_license_number || '',
+        insurancePolicyNumber: data?.insurance_policy_number || '',
+        rcNumber: data?.rc_number || '',
+        bankName: data?.bank_name || '',
+        bankAccountNumber: data?.bank_account_number || '',
+        bankIfscCode: data?.bank_ifsc_code || '',
+        upiId: data?.upi_id || '',
+        availability: data?.availability || 'Offline',
+        currentStatus: data?.current_status || 'Available',
+        operatingRadius: data?.operating_radius ?? 10.0,
+      };
 
-        applyProfileData(profileData);
-        setSavedSnapshot(profileData);
+      applyProfileData(profileData);
+      setSavedSnapshot(profileData);
+
+      if (data) {
         setIsExistingProfile(true);
-        setIsEditing(false); // Lock form in View Mode on auto-detection
-        
-        // Fetch uploaded KYC documents
-        await fetchDocuments(user.id);
+        setIsEditing(false); // Default to View Mode when profile exists
       } else {
         setIsExistingProfile(false);
-        setIsEditing(true); // First-time users initialize in Edit Mode
+        setIsEditing(true); // First-time setup opens in Edit Mode
       }
-    } catch {
-      toast.error('Failed to load logistics profile details.');
+
+      fetchDocuments();
+    } catch (err: any) {
+      console.error("Fetch delivery profile error:", err);
+      toast.error('Failed to load delivery partner profile details.');
     } finally {
       setLoading(false);
     }
   }
 
-  async function fetchDocuments(userId: string) {
+  async function fetchDocuments() {
+    if (!user) return;
     try {
       const { data, error } = await (supabase
         .from('delivery_documents') as any)
         .select('*')
-        .eq('delivery_partner_id', userId);
+        .eq('delivery_partner_id', user.id);
 
       if (error) throw error;
 
@@ -133,14 +170,14 @@ export const DeliveryProfile: React.FC = () => {
       }));
 
       setDocuments(docsWithUrls || []);
-      // Reset replace toggles on fresh fetch
       setShowReplaceLicense(false);
       setShowReplaceRc(false);
       setShowReplaceInsurance(false);
-      setShowReplacePolice(false);
+      setShowReplaceAadhaar(false);
+      setShowReplacePan(false);
       setShowReplacePhoto(false);
     } catch (err: any) {
-      console.error(err);
+      console.error("Fetch delivery documents error:", err);
     }
   }
 
@@ -148,20 +185,36 @@ export const DeliveryProfile: React.FC = () => {
     fetchDeliveryProfile();
   }, [user]);
 
+  const handleAvatarSelect = (file: File | null) => {
+    if (!file) return;
+    const valRes = fileEngine.validateFile(file, ['image/*'], 5);
+    if (!valRes.isValid) {
+      toast.error(valRes.error || 'Invalid image file');
+      return;
+    }
+    setStagedAvatarFile(file);
+    const objectUrl = URL.createObjectURL(file);
+    setAvatarPreview(objectUrl);
+  };
+
   const handleCancelEdit = () => {
     if (savedSnapshot) {
       applyProfileData(savedSnapshot);
     }
+    setStagedAvatarFile(null);
+    setAvatarPreview(null);
     setShowReplaceLicense(false);
     setShowReplaceRc(false);
     setShowReplaceInsurance(false);
-    setShowReplacePolice(false);
+    setShowReplaceAadhaar(false);
+    setShowReplacePan(false);
     setShowReplacePhoto(false);
     setUploadedLicense(null);
     setUploadedRc(null);
     setUploadedInsurance(null);
-    setUploadedPolice(null);
-    setUploadedPhoto(null);
+    setUploadedAadhaar(null);
+    setUploadedPan(null);
+    setUploadedVehiclePhoto(null);
     setIsEditing(false);
   };
 
@@ -169,44 +222,107 @@ export const DeliveryProfile: React.FC = () => {
     e.preventDefault();
     if (!user) return;
 
+    // --- Strict Field Validation ---
+    if (!fullName.trim()) {
+      toast.error('Full Name is required.');
+      return;
+    }
+
+    const phoneVal = validationEngine.validatePhone(phoneNumber);
+    if (!phoneVal.isValid) {
+      toast.error(phoneVal.error || 'Invalid phone number');
+      return;
+    }
+
+    if (bankIfscCode) {
+      const ifscVal = validationEngine.validateIFSC(bankIfscCode);
+      if (!ifscVal.isValid) {
+        toast.error(ifscVal.error || 'Invalid IFSC Code');
+        return;
+      }
+    }
+
+    if (upiId) {
+      const upiVal = validationEngine.validateUPI(upiId);
+      if (!upiVal.isValid) {
+        toast.error(upiVal.error || 'Invalid UPI ID');
+        return;
+      }
+    }
+
+    if (bankAccountNumber) {
+      const accVal = validationEngine.validateAccountNumber(bankAccountNumber);
+      if (!accVal.isValid) {
+        toast.error(accVal.error || 'Invalid account number');
+        return;
+      }
+    }
+
     setSaving(true);
-    const payload = {
-      id: user.id,
-      vehicle_type: vehicleType,
-      vehicle_number: vehicleNumber,
-      driving_license_number: drivingLicenseNumber,
-      insurance_policy_number: insurancePolicyNumber,
-      rc_number: rcNumber,
-      bank_name: bankName,
-      bank_account_number: bankAccountNumber,
-      bank_ifsc_code: bankIfscCode,
-      upi_id: upiId,
-      operating_radius: Number(operatingRadius),
-      availability,
-      current_status: currentStatus,
-      updated_at: new Date().toISOString(),
-    };
 
     try {
-      let error;
-      if (delProfile) {
-        // Update profile
-        const res = await (supabase
-          .from('delivery_partner_profiles') as any)
-          .update(payload)
-          .eq('id', user.id);
-        error = res.error;
-      } else {
-        // Insert new profile
-        const res = await (supabase
-          .from('delivery_partner_profiles') as any)
-          .insert(payload);
-        error = res.error;
+      let currentPhotoUrl = avatarUrl;
+
+      // 1. Upload Avatar if selected
+      if (stagedAvatarFile) {
+        const ext = stagedAvatarFile.name.split('.').pop() || 'jpg';
+        const path = `${user.id}/avatar_${Date.now()}.${ext}`;
+        const uploadRes = await fileEngine.uploadFile('profile-images', path, stagedAvatarFile);
+        if (!uploadRes.success) {
+          throw new Error(`Avatar upload failed: ${uploadRes.error}`);
+        }
+        const signedRes = await fileEngine.getSignedUrl('profile-images', uploadRes.filePath || path);
+        currentPhotoUrl = signedRes.url || uploadRes.filePath || null;
       }
 
-      if (error) throw error;
+      // 2. Update main `profiles` table
+      const { error: profErr } = await (supabase.from('profiles') as any)
+        .update({
+          full_name: fullName.trim(),
+          phone_number: phoneNumber.trim(),
+          profile_photo: currentPhotoUrl,
+          updated_at: new Date().toISOString(),
+        })
+        .or(`id.eq.${user.id},auth_user_id.eq.${user.id}`);
 
-      const currentSavedData = {
+      if (profErr) {
+        console.error("Profiles update error:", profErr);
+        throw new Error(`Failed to update base profile: ${profErr.message}`);
+      }
+
+      // 3. Upsert `delivery_partner_profiles` table
+      const payload = {
+        id: user.id,
+        vehicle_type: vehicleType,
+        vehicle_number: vehicleNumber,
+        driving_license_number: drivingLicenseNumber || null,
+        insurance_policy_number: insurancePolicyNumber || null,
+        rc_number: rcNumber || null,
+        bank_name: bankName || null,
+        bank_account_number: bankAccountNumber || null,
+        bank_ifsc_code: bankIfscCode || null,
+        upi_id: upiId || null,
+        availability,
+        current_status: currentStatus,
+        operating_radius: Number(operatingRadius),
+        updated_at: new Date().toISOString(),
+      };
+
+      const { error: dpErr } = await (supabase
+        .from('delivery_partner_profiles') as any)
+        .upsert(payload, { onConflict: 'id' });
+
+      if (dpErr) throw dpErr;
+
+      await auditEngine.logAdminAction('delivery_profile_update', user.id, {
+        userId: user.id,
+        role: 'delivery_partner',
+      });
+
+      const updatedSnapshot = {
+        fullName: fullName.trim(),
+        phoneNumber: phoneNumber.trim(),
+        avatarUrl: currentPhotoUrl,
         vehicleType,
         vehicleNumber,
         drivingLicenseNumber,
@@ -216,33 +332,38 @@ export const DeliveryProfile: React.FC = () => {
         bankAccountNumber,
         bankIfscCode,
         upiId,
-        operatingRadius,
         availability,
         currentStatus,
+        operatingRadius: Number(operatingRadius),
       };
 
-      setSavedSnapshot(currentSavedData);
+      setAvatarUrl(currentPhotoUrl);
+      setStagedAvatarFile(null);
+      setAvatarPreview(null);
+      setSavedSnapshot(updatedSnapshot);
       setIsExistingProfile(true);
-      setIsEditing(false); // Lock form post-save
+      setIsEditing(false); // Lock form post-save and switch to View Mode
 
-      toast.success('Logistics operating profile saved successfully!');
+      toast.success('Delivery partner profile updated successfully!');
       refreshProfile();
-      fetchDeliveryProfile();
+      fetchDocuments();
     } catch (err: any) {
-      toast.error(err.message || 'Failed saving logistics profile details.');
+      console.error("Save delivery profile error:", err);
+      toast.error(err.message || 'Failed to save delivery profile details.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleUploadSingleDocument = async (file: File, docType: string) => {
+    if (!user) return;
     const valRes = fileEngine.validateFile(file, ['image/*', 'application/pdf'], 5);
     if (!valRes.isValid) {
       throw new Error(`[${docType}] Validation failed: ${valRes.error}`);
     }
 
     const ext = file.name.split('.').pop() || 'dat';
-    const path = `${user?.id}/${docType.toLowerCase()}_${Date.now()}.${ext}`;
+    const path = `${user.id}/${docType.toLowerCase()}_${Date.now()}.${ext}`;
     const uploadRes = await fileEngine.uploadFile('delivery-documents', path, file);
     if (!uploadRes.success) {
       throw new Error(`[${docType}] Upload failed: ${uploadRes.error}`);
@@ -251,7 +372,7 @@ export const DeliveryProfile: React.FC = () => {
     const { data: existingDoc } = await (supabase
       .from('delivery_documents') as any)
       .select('id, file_url')
-      .eq('delivery_partner_id', user?.id)
+      .eq('delivery_partner_id', user.id)
       .eq('document_type', docType)
       .maybeSingle();
 
@@ -274,7 +395,7 @@ export const DeliveryProfile: React.FC = () => {
       const { error } = await (supabase
         .from('delivery_documents') as any)
         .insert({
-          delivery_partner_id: user?.id,
+          delivery_partner_id: user.id,
           document_type: docType,
           file_url: uploadRes.filePath,
           verification_status: 'Pending',
@@ -286,12 +407,14 @@ export const DeliveryProfile: React.FC = () => {
 
   const handleUploadDocuments = async () => {
     if (!user) return;
+
     const uploads: { file: File; docType: string }[] = [];
-    if (uploadedLicense) uploads.push({ file: uploadedLicense, docType: 'Driving License' });
+    if (uploadedLicense) uploads.push({ file: uploadedLicense, docType: 'License' });
     if (uploadedRc) uploads.push({ file: uploadedRc, docType: 'RC' });
     if (uploadedInsurance) uploads.push({ file: uploadedInsurance, docType: 'Insurance' });
-    if (uploadedPolice) uploads.push({ file: uploadedPolice, docType: 'Police Verification' });
-    if (uploadedPhoto) uploads.push({ file: uploadedPhoto, docType: 'Profile Photo' });
+    if (uploadedAadhaar) uploads.push({ file: uploadedAadhaar, docType: 'Police' }); // Aadhaar / Police verification
+    if (uploadedPan) uploads.push({ file: uploadedPan, docType: 'PAN' });
+    if (uploadedVehiclePhoto) uploads.push({ file: uploadedVehiclePhoto, docType: 'Photo' });
 
     if (uploads.length === 0) {
       toast.error('No new document files selected to upload.');
@@ -303,13 +426,14 @@ export const DeliveryProfile: React.FC = () => {
       for (const item of uploads) {
         await handleUploadSingleDocument(item.file, item.docType);
       }
-      toast.success('KYC documents submitted for admin verification!');
+      toast.success('Logistics documents submitted for verification!');
       setUploadedLicense(null);
       setUploadedRc(null);
       setUploadedInsurance(null);
-      setUploadedPolice(null);
-      setUploadedPhoto(null);
-      fetchDocuments(user.id);
+      setUploadedAadhaar(null);
+      setUploadedPan(null);
+      setUploadedVehiclePhoto(null);
+      fetchDocuments();
     } catch (err: any) {
       toast.error(err.message || 'Failed uploading documents');
     } finally {
@@ -317,12 +441,13 @@ export const DeliveryProfile: React.FC = () => {
     }
   };
 
-  // Helpers for document render
-  const docLicense = documents.find((d) => d.document_type === 'Driving License');
+  // Document Helpers
+  const docLicense = documents.find((d) => d.document_type === 'License');
   const docRc = documents.find((d) => d.document_type === 'RC');
   const docInsurance = documents.find((d) => d.document_type === 'Insurance');
-  const docPolice = documents.find((d) => d.document_type === 'Police Verification');
-  const docPhoto = documents.find((d) => d.document_type === 'Profile Photo');
+  const docPolice = documents.find((d) => d.document_type === 'Police');
+  const docPan = documents.find((d) => d.document_type === 'PAN' || d.document_type === 'PAN Card');
+  const docPhoto = documents.find((d) => d.document_type === 'Photo');
 
   const renderDocUploadField = (
     label: string,
@@ -401,176 +526,26 @@ export const DeliveryProfile: React.FC = () => {
   if (loading) {
     return (
       <div className="h-64 flex items-center justify-center">
-        <span className="text-slate-400 font-bold animate-pulse">Loading logistics profile settings...</span>
+        <span className="text-slate-400 font-bold animate-pulse">Loading delivery partner profile...</span>
       </div>
     );
   }
 
   return (
     <div className="max-w-4xl mx-auto space-y-8 pb-10">
-      <div>
-        <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Logistics Partner Configuration</h1>
-        <p className="text-sm text-neutral mt-1">
-          Setup vehicle specifications, operating radius, payout credentials, and upload compliance certificates.
-        </p>
-      </div>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-extrabold text-slate-900 tracking-tight">Delivery Partner Profile</h1>
+          <p className="text-sm text-neutral mt-1">
+            Manage your vehicle details, driving license, operating zones, and payout credentials.
+          </p>
+        </div>
 
-      <div className="grid gap-8 md:grid-cols-3">
-        {/* Left Side: Forms */}
-        <form onSubmit={handleSaveProfile} className="md:col-span-2 space-y-6">
-          <Card className="p-6 border-slate-200 shadow-md space-y-6">
-            <div className="flex items-center justify-between border-b pb-2">
-              <h3 className="text-lg font-bold text-slate-800">1. Vehicle & Operating Setup</h3>
-              {isExistingProfile && !isEditing && (
-                <span className="px-2.5 py-0.5 text-xs font-extrabold text-slate-600 bg-slate-100 border border-slate-200 rounded-full">
-                  View Mode (Saved)
-                </span>
-              )}
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Vehicle Type</label>
-                <Select
-                  disabled={!isEditing}
-                  options={[
-                    { value: 'Bike', label: 'Two-Wheeler / Motorbike' },
-                    { value: 'Scooter', label: 'Scooter / EV Scooter' },
-                    { value: 'Van', label: 'Delivery Van' },
-                    { value: 'Bicycle', label: 'Bicycle / Pedestrian' },
-                  ]}
-                  value={vehicleType}
-                  onChange={(e) => setVehicleType(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Vehicle Registration Number</label>
-                <Input
-                  required
-                  disabled={!isEditing}
-                  placeholder="e.g. KA-01-AB-1234"
-                  value={vehicleNumber}
-                  onChange={(e) => setVehicleNumber(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Driving License Number</label>
-                <Input
-                  required
-                  disabled={!isEditing}
-                  placeholder="e.g. KA0120200012345"
-                  value={drivingLicenseNumber}
-                  onChange={(e) => setDrivingLicenseNumber(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Vehicle Insurance Policy Number</label>
-                <Input
-                  required
-                  disabled={!isEditing}
-                  placeholder="e.g. POL-9988776655"
-                  value={insurancePolicyNumber}
-                  onChange={(e) => setInsurancePolicyNumber(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">RC (Registration Certificate) Number</label>
-                <Input
-                  required
-                  disabled={!isEditing}
-                  placeholder="e.g. RC-5544332211"
-                  value={rcNumber}
-                  onChange={(e) => setRcNumber(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Service Area Radius (in KM)</label>
-                <Input
-                  type="number"
-                  min="1"
-                  disabled={!isEditing}
-                  value={operatingRadius}
-                  onChange={(e) => setOperatingRadius(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <h3 className="text-lg font-bold text-slate-800 border-b pb-2">2. Payout Credentials</h3>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">UPI Address (UPI ID)</label>
-                <Input
-                  disabled={!isEditing}
-                  placeholder="e.g. couriertech@okhdfc"
-                  value={upiId}
-                  onChange={(e) => setUpiId(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Bank Name</label>
-                <Input
-                  disabled={!isEditing}
-                  placeholder="e.g. ICICI Bank"
-                  value={bankName}
-                  onChange={(e) => setBankName(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Bank Account Number</label>
-                <Input
-                  disabled={!isEditing}
-                  placeholder="12-digit Account Number"
-                  value={bankAccountNumber}
-                  onChange={(e) => setBankAccountNumber(e.target.value)}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">IFSC Code</label>
-                <Input
-                  disabled={!isEditing}
-                  placeholder="e.g. ICIC0001234"
-                  value={bankIfscCode}
-                  onChange={(e) => setBankIfscCode(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <h3 className="text-lg font-bold text-slate-800 border-b pb-2">3. Availability Status</h3>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Duty Availability</label>
-                <Select
-                  disabled={!isEditing}
-                  options={[
-                    { value: 'Offline', label: 'Offline / Shift Ended' },
-                    { value: 'Online', label: 'Online / Ready for Pickups' },
-                  ]}
-                  value={availability}
-                  onChange={(e) => setAvailability(e.target.value)}
-                />
-              </div>
-
-              <div className="space-y-1">
-                <label className="text-xs font-bold text-slate-700">Current Status</label>
-                <Select
-                  disabled={!isEditing}
-                  options={[
-                    { value: 'Available', label: 'Available' },
-                    { value: 'Busy', label: 'Busy' },
-                  ]}
-                  value={currentStatus}
-                  onChange={(e) => setCurrentStatus(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="border-t pt-4 flex justify-end items-center gap-3">
-              {isEditing && isExistingProfile && (
+        {/* Global Edit / Save / Cancel Actions Header */}
+        <div className="flex items-center gap-3">
+          {isEditing ? (
+            <>
+              {isExistingProfile && (
                 <Button
                   type="button"
                   variant="outline"
@@ -580,63 +555,368 @@ export const DeliveryProfile: React.FC = () => {
                   Cancel
                 </Button>
               )}
-              {!isEditing ? (
-                <Button
-                  type="button"
-                  onClick={() => setIsEditing(true)}
-                  className="px-6 text-xs font-bold bg-primary text-white"
-                >
-                  Edit Profile
-                </Button>
-              ) : (
-                <Button type="submit" loading={saving} className="px-6 text-xs font-bold">
-                  {isExistingProfile ? 'Save Changes' : 'Save Operating Profile'}
-                </Button>
-              )}
-            </div>
-          </Card>
-        </form>
+              <Button
+                type="button"
+                onClick={handleSaveProfile}
+                loading={saving}
+                className="px-6 text-xs font-bold bg-primary text-white"
+              >
+                Save Changes
+              </Button>
+            </>
+          ) : (
+            <Button
+              type="button"
+              onClick={() => setIsEditing(true)}
+              className="px-6 text-xs font-bold bg-primary text-white shadow-md hover:shadow-lg transition-all"
+            >
+              ✏️ Edit Profile
+            </Button>
+          )}
+        </div>
+      </div>
 
-        {/* Right Side: KYC Upload views */}
+      <div className="grid gap-8 md:grid-cols-3">
+        {/* Left Side: Setup Forms */}
+        <div className="md:col-span-2 space-y-6">
+          <Card className="p-6 border-slate-200 shadow-md">
+            <form onSubmit={handleSaveProfile} className="space-y-6">
+              
+              {/* Account Identity & Avatar */}
+              <div className="border-b pb-6 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-lg font-bold text-slate-800">1. Account Identity & Avatar</h3>
+                  <span className={cn(
+                    "px-2.5 py-0.5 text-xs font-extrabold rounded-full border",
+                    isEditing ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-slate-100 text-slate-600 border-slate-200"
+                  )}>
+                    {isEditing ? 'Editing Mode' : 'View Mode (Saved)'}
+                  </span>
+                </div>
+
+                <div className="flex flex-col sm:flex-row items-center gap-6">
+                  {/* Avatar Circle */}
+                  <div className="relative group">
+                    <div className="w-24 h-24 rounded-full border-4 border-slate-100 shadow-inner overflow-hidden bg-slate-200 flex items-center justify-center">
+                      {avatarPreview || avatarUrl ? (
+                        <img
+                          src={avatarPreview || avatarUrl || ''}
+                          alt="Profile Avatar"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <span className="text-3xl font-black text-slate-400">
+                          {fullName ? fullName.slice(0, 2).toUpperCase() : 'DP'}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex-1 space-y-3 w-full">
+                    <div className="space-y-1">
+                      <label className="text-xs font-bold text-slate-700">Profile Photo / Avatar</label>
+                      <FileUpload
+                        accept="image/*"
+                        disabled={!isEditing}
+                        onFileSelect={handleAvatarSelect}
+                      />
+                      <p className="text-[10px] text-slate-400">Max size 5MB (JPG, PNG, WebP)</p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      Full Name <span className="text-rose-500 font-extrabold">*</span>
+                    </label>
+                    <Input
+                      required
+                      disabled={!isEditing}
+                      placeholder="e.g. Suresh Kumar"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      Phone Number <span className="text-rose-500 font-extrabold">*</span>
+                    </label>
+                    <Input
+                      required
+                      disabled={!isEditing}
+                      placeholder="10-digit mobile number"
+                      value={phoneNumber}
+                      onChange={(e) => setPhoneNumber(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1 sm:col-span-2">
+                    <label className="text-xs font-bold text-slate-700">Account Email (Read-Only)</label>
+                    <Input
+                      disabled
+                      value={user?.email || ''}
+                      className="bg-slate-100 cursor-not-allowed font-medium text-slate-500"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Vehicle & Driving Credentials */}
+              <div className="space-y-4 border-b pb-6">
+                <h3 className="text-lg font-bold text-slate-800">2. Vehicle & License Details</h3>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Vehicle Type</label>
+                    <Select
+                      disabled={!isEditing}
+                      options={vehicleOptions}
+                      value={vehicleType}
+                      onChange={(e) => setVehicleType(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                      Vehicle Registration Number <span className="text-rose-500 font-extrabold">*</span>
+                    </label>
+                    <Input
+                      required
+                      disabled={!isEditing}
+                      placeholder="e.g. KA-01-EA-1234"
+                      value={vehicleNumber}
+                      onChange={(e) => setVehicleNumber(e.target.value.toUpperCase())}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Driving License Number</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. KA01 20210001234"
+                      value={drivingLicenseNumber}
+                      onChange={(e) => setDrivingLicenseNumber(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">RC Number</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. RC-987654321"
+                      value={rcNumber}
+                      onChange={(e) => setRcNumber(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Insurance Policy Number</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. INS-44556677"
+                      value={insurancePolicyNumber}
+                      onChange={(e) => setInsurancePolicyNumber(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Operating Radius (in KM)</label>
+                    <Input
+                      type="number"
+                      min="1"
+                      disabled={!isEditing}
+                      value={operatingRadius}
+                      onChange={(e) => setOperatingRadius(Number(e.target.value))}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Payout & Bank Credentials */}
+              <div className="space-y-4 border-b pb-6">
+                <h3 className="text-lg font-bold text-slate-800">3. Payout Credentials</h3>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">UPI ID</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. suresh@upi"
+                      value={upiId}
+                      onChange={(e) => setUpiId(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Bank Name</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. State Bank of India"
+                      value={bankName}
+                      onChange={(e) => setBankName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Bank IFSC Code</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="e.g. SBIN0001234"
+                      value={bankIfscCode}
+                      onChange={(e) => setBankIfscCode(e.target.value.toUpperCase())}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-xs font-bold text-slate-700">Bank Account Number</label>
+                    <Input
+                      disabled={!isEditing}
+                      placeholder="11 to 16 digit Account Number"
+                      value={bankAccountNumber}
+                      onChange={(e) => setBankAccountNumber(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Status Controls */}
+              <div className="pt-2 flex justify-between items-center">
+                <div className="flex items-center gap-4">
+                  <div className="flex items-center space-x-2">
+                    <label className="text-xs font-bold text-slate-700">Availability</label>
+                    <Select
+                      disabled={!isEditing}
+                      options={[
+                        { value: 'Offline', label: 'Offline' },
+                        { value: 'Online', label: 'Online' },
+                      ]}
+                      value={availability}
+                      onChange={(e) => setAvailability(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="flex items-center space-x-2">
+                    <label className="text-xs font-bold text-slate-700">Work Status</label>
+                    <Select
+                      disabled={!isEditing}
+                      options={[
+                        { value: 'Available', label: 'Available' },
+                        { value: 'Busy', label: 'Busy / On Run' },
+                      ]}
+                      value={currentStatus}
+                      onChange={(e) => setCurrentStatus(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {isEditing && isExistingProfile && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={handleCancelEdit}
+                      className="px-4 text-xs font-bold"
+                    >
+                      Cancel
+                    </Button>
+                  )}
+                  {!isEditing ? (
+                    <Button
+                      type="button"
+                      onClick={() => setIsEditing(true)}
+                      className="px-6 text-xs font-bold bg-primary text-white"
+                    >
+                      Edit Profile
+                    </Button>
+                  ) : (
+                    <Button type="submit" loading={saving} className="px-6 text-xs font-bold">
+                      {isExistingProfile ? 'Save Changes' : 'Save Delivery Profile'}
+                    </Button>
+                  )}
+                </div>
+              </div>
+            </form>
+          </Card>
+        </div>
+
+        {/* Right Side: Verification Status & Documents */}
         <div className="space-y-6">
           <Card className="p-5 border-slate-200 shadow-md space-y-4">
-            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">Verification status</h3>
+            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">Logistics Verification Status</h3>
             <div className="flex items-center justify-between py-2 text-xs">
-              <span className="font-bold text-slate-500">Logistics verification:</span>
-              <span className={cn(
-                "px-3 py-1 font-extrabold rounded-full",
-                profile?.is_verified ? "bg-success/10 text-success border border-success/20" : "bg-warning/10 text-warning border border-warning/20 animate-pulse"
-              )}>
+              <span className="font-bold text-slate-500">Account Approval:</span>
+              <span
+                className={`px-3 py-1 font-extrabold rounded-full ${
+                  profile?.is_verified
+                    ? 'bg-success/10 text-success border border-success/20'
+                    : 'bg-warning/10 text-warning border border-warning/20 animate-pulse'
+                }`}
+              >
                 {profile?.is_verified ? 'Verified & Active' : 'Pending Verification'}
               </span>
             </div>
             <p className="text-[11px] text-neutral leading-relaxed">
-              Once you submit your Driving License, RC, Insurance, Photo, and Police Verification certificates, our verification desk will review them within 24 hours.
+              Logistics team verifies your driving license and RC details before dispatching high-value hardware repair requests.
             </p>
           </Card>
 
           <Card className="p-5 border-slate-200 shadow-md space-y-4">
-            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">KYC Document Uploads</h3>
+            <h3 className="font-bold text-slate-800 text-sm border-b pb-2">Document Verification Upload</h3>
+            
             <div className="space-y-4">
               {renderDocUploadField('Driving License', docLicense, showReplaceLicense, setShowReplaceLicense, uploadedLicense, setUploadedLicense)}
-              {renderDocUploadField('Registration Certificate (RC)', docRc, showReplaceRc, setShowReplaceRc, uploadedRc, setUploadedRc)}
+              {renderDocUploadField('Vehicle RC', docRc, showReplaceRc, setShowReplaceRc, uploadedRc, setUploadedRc)}
               {renderDocUploadField('Vehicle Insurance', docInsurance, showReplaceInsurance, setShowReplaceInsurance, uploadedInsurance, setUploadedInsurance)}
-              {renderDocUploadField('Police Verification Record', docPolice, showReplacePolice, setShowReplacePolice, uploadedPolice, setUploadedPolice)}
-              {renderDocUploadField('Profile Photo', docPhoto, showReplacePhoto, setShowReplacePhoto, uploadedPhoto, setUploadedPhoto)}
+              {renderDocUploadField('Police Clearance / Aadhaar', docPolice, showReplaceAadhaar, setShowReplaceAadhaar, uploadedAadhaar, setUploadedAadhaar)}
+              {renderDocUploadField('PAN Card', docPan, showReplacePan, setShowReplacePan, uploadedPan, setUploadedPan)}
+              {renderDocUploadField('Partner Photo', docPhoto, showReplacePhoto, setShowReplacePhoto, uploadedVehiclePhoto, setUploadedVehiclePhoto)}
 
               <Button
-                disabled={!isEditing || (!uploadedLicense && !uploadedRc && !uploadedInsurance && !uploadedPolice && !uploadedPhoto)}
+                disabled={!isEditing || (!uploadedLicense && !uploadedRc && !uploadedInsurance && !uploadedAadhaar && !uploadedPan && !uploadedVehiclePhoto)}
                 loading={uploadingDocs}
                 onClick={handleUploadDocuments}
-                className="w-full mt-2"
+                className="w-full mt-2 text-xs font-bold"
               >
-                Upload Documents
+                Upload Selected Documents
               </Button>
             </div>
           </Card>
+
+          {/* List of uploaded documents */}
+          {documents.length > 0 && (
+            <Card className="p-5 border-slate-200 shadow-md space-y-3">
+              <h3 className="font-bold text-slate-800 text-xs border-b pb-2">Submitted Logistics Credentials</h3>
+              <div className="divide-y divide-slate-100 text-xs">
+                {documents.map((doc) => (
+                  <div key={doc.id} className="py-2.5 flex items-center justify-between">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <p className="font-bold text-slate-700">{doc.document_type}</p>
+                        {doc.previewUrl && (
+                          <a
+                            href={doc.previewUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-[10px] text-primary font-bold hover:underline"
+                          >
+                            Preview ↗
+                          </a>
+                        )}
+                      </div>
+                      <span className="text-[10px] text-slate-400">
+                        Uploaded: {new Date(doc.created_at).toLocaleDateString()}
+                      </span>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 text-[10px] font-extrabold rounded-full ${
+                        doc.verification_status === 'Approved'
+                          ? 'bg-success/10 text-success border border-success/15'
+                          : doc.verification_status === 'Rejected'
+                          ? 'bg-danger/10 text-danger border border-danger/15'
+                          : 'bg-warning/10 text-warning border border-warning/15'
+                      }`}
+                    >
+                      {doc.verification_status}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
         </div>
       </div>
     </div>
   );
 };
+
 export default DeliveryProfile;
