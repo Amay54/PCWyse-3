@@ -124,11 +124,27 @@ export const Landing: React.FC = () => {
             Book trusted doorstep services, track every request in real time, and connect with verified professionals for repairs, maintenance, and asset care — all from one platform.
           </p>
           <div className="pt-4 flex flex-wrap items-center justify-center gap-4">
-            <Link to="/signup">
-              <Button size="lg" className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-8 shadow-lg shadow-indigo-600/20">
-                Book a Service
-              </Button>
-            </Link>
+            {isAuthenticated ? (
+              role === 'customer' ? (
+                <Link to="/customer/book">
+                  <Button size="lg" className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-8 shadow-lg shadow-indigo-600/20">
+                    Book a Service
+                  </Button>
+                </Link>
+              ) : (
+                <Link to={role === 'admin' ? '/admin/dashboard' : role === 'technician' ? '/technician/dashboard' : role === 'delivery_partner' ? '/delivery/dashboard' : '/customer/dashboard'}>
+                  <Button size="lg" className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-8 shadow-lg shadow-indigo-600/20">
+                    Go to Dashboard
+                  </Button>
+                </Link>
+              )
+            ) : (
+              <Link to="/signup">
+                <Button size="lg" className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-8 shadow-lg shadow-indigo-600/20">
+                  Book a Service
+                </Button>
+              </Link>
+            )}
             <a href="#vision" className="text-sm font-bold text-slate-700 hover:text-indigo-600 transition flex items-center gap-1">
               Our Vision & Mission <span>→</span>
             </a>
