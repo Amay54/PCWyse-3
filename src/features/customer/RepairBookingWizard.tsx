@@ -335,31 +335,20 @@ export const RepairBookingWizard: React.FC = () => {
   useEffect(() => {
     async function loadDeviceTypes() {
       try {
-        const { data } = await supabase
-          .from('device_types')
+        const { data } = await (supabase
+          .from('device_types') as any)
           .select('*')
+          .eq('is_enabled', true)
+          .eq('is_archived', false)
           .order('display_order', { ascending: true });
         
         if (data && data.length > 0) {
           setDeviceTypes(data);
-          const laptop = data.find((d: any) => d.code === 'laptop') || data[0];
-          setSelectedDeviceType(laptop);
+          const activeItem = data.find((d: any) => d.code === 'laptop') || data[0];
+          setSelectedDeviceType(activeItem);
         } else {
-          const fallback = [
-            { id: 'dt-1', name: 'Laptop', code: 'laptop', icon: '💻', is_enabled: true },
-            { id: 'dt-2', name: 'Mobile', code: 'mobile', icon: '📱', is_enabled: false },
-            { id: 'dt-3', name: 'Tablet', code: 'tablet', icon: '📱', is_enabled: false },
-            { id: 'dt-4', name: 'Desktop', code: 'desktop', icon: '🖥️', is_enabled: false },
-            { id: 'dt-5', name: 'Printer', code: 'printer', icon: '🖨️', is_enabled: false },
-            { id: 'dt-6', name: 'Television', code: 'tv', icon: '📺', is_enabled: false },
-            { id: 'dt-7', name: 'Refrigerator', code: 'refrigerator', icon: '🧊', is_enabled: false },
-            { id: 'dt-8', name: 'Washing Machine', code: 'washing_machine', icon: '🧺', is_enabled: false },
-            { id: 'dt-9', name: 'Air Conditioner', code: 'air_conditioner', icon: '❄️', is_enabled: false },
-            { id: 'dt-10', name: 'Microwave', code: 'microwave', icon: '🍿', is_enabled: false },
-            { id: 'dt-11', name: 'Other', code: 'other', icon: '🔧', is_enabled: false }
-          ];
-          setDeviceTypes(fallback);
-          setSelectedDeviceType(fallback[0]);
+          setDeviceTypes([]);
+          setSelectedDeviceType(null);
         }
       } catch (err) {
         console.error('Failed to load device_types:', err);
@@ -371,13 +360,19 @@ export const RepairBookingWizard: React.FC = () => {
   // Fetch device brands dynamically when selectedDeviceType changes
   useEffect(() => {
     async function loadBrands() {
-      if (!selectedDeviceType) return;
+      if (!selectedDeviceType || !selectedDeviceType.id) {
+        setDeviceBrands([]);
+        setSelectedBrandObj(null);
+        setBrand('');
+        return;
+      }
       try {
-        const { data } = await supabase
-          .from('device_brands')
+        const { data } = await (supabase
+          .from('device_brands') as any)
           .select('*')
           .eq('device_type_id', selectedDeviceType.id)
           .eq('is_enabled', true)
+          .eq('is_archived', false)
           .order('display_order', { ascending: true });
 
         if (data && data.length > 0) {
@@ -385,24 +380,9 @@ export const RepairBookingWizard: React.FC = () => {
           setSelectedBrandObj((data as any[])[0]);
           setBrand((data as any[])[0].name);
         } else {
-          let fallback: string[] = ['Dell', 'HP', 'Lenovo', 'ASUS', 'Acer', 'Apple', 'MSI', 'Samsung'];
-          const code = selectedDeviceType.code;
-          if (code === 'mobile') fallback = ['Apple', 'Samsung', 'OnePlus', 'Xiaomi', 'Vivo', 'Oppo', 'Realme', 'Google', 'Motorola', 'Nothing'];
-          else if (code === 'tv') fallback = ['Sony', 'LG', 'Samsung', 'Panasonic', 'TCL', 'Xiaomi', 'Vu', 'OnePlus'];
-          else if (code === 'refrigerator') fallback = ['LG', 'Samsung', 'Whirlpool', 'Haier', 'Godrej'];
-          else if (code === 'washing_machine') fallback = ['LG', 'Samsung', 'IFB', 'Bosch', 'Whirlpool'];
-          else if (code === 'air_conditioner') fallback = ['Daikin', 'Voltas', 'LG', 'Hitachi', 'Blue Star'];
-          else if (code === 'printer') fallback = ['HP', 'Canon', 'Epson', 'Brother'];
-
-          const formatted = fallback.map((bName, idx) => ({
-            id: `b-${idx}`,
-            name: bName,
-            code: bName.toLowerCase().replace(/\s+/g, '_'),
-            is_enabled: true
-          }));
-          setDeviceBrands(formatted);
-          setSelectedBrandObj(formatted[0]);
-          setBrand(formatted[0].name);
+          setDeviceBrands([]);
+          setSelectedBrandObj(null);
+          setBrand('');
         }
       } catch (err) {
         console.error('Failed to load brands:', err);
@@ -414,13 +394,18 @@ export const RepairBookingWizard: React.FC = () => {
   // Fetch models dynamically when selectedBrandObj changes
   useEffect(() => {
     async function loadModels() {
-      if (!selectedBrandObj || !selectedBrandObj.id) return;
+      if (!selectedBrandObj || !selectedBrandObj.id) {
+        setDeviceModels([]);
+        setModel('');
+        return;
+      }
       try {
-        const { data } = await supabase
-          .from('device_models')
+        const { data } = await (supabase
+          .from('device_models') as any)
           .select('*')
           .eq('brand_id', selectedBrandObj.id)
           .eq('is_enabled', true)
+          .eq('is_archived', false)
           .order('display_order', { ascending: true });
 
         if (data && data.length > 0) {
@@ -428,6 +413,7 @@ export const RepairBookingWizard: React.FC = () => {
           setModel((data as any[])[0].name);
         } else {
           setDeviceModels([]);
+          setModel('');
         }
       } catch (err) {
         console.error('Failed to load models:', err);

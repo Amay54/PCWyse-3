@@ -64,12 +64,34 @@ export const DeliveryProfile: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [uploadingDocs, setUploadingDocs] = useState(false);
 
-  const vehicleOptions = [
-    { value: 'Two-Wheeler / Bike', label: 'Two-Wheeler / Bike' },
-    { value: 'Scooter / EV', label: 'Scooter / EV' },
-    { value: 'Three-Wheeler / Auto', label: 'Three-Wheeler / Auto' },
-    { value: 'Four-Wheeler / Van', label: 'Four-Wheeler / Van' },
-  ];
+  const [dynamicVehicleTypes, setDynamicVehicleTypes] = useState<any[]>([]);
+
+  useEffect(() => {
+    async function loadVehicleTypes() {
+      try {
+        const { data: vTypes } = await (supabase.from('vehicle_types') as any)
+          .select('*')
+          .eq('is_enabled', true)
+          .eq('is_archived', false)
+          .order('display_order', { ascending: true });
+        if (vTypes && vTypes.length > 0) {
+          setDynamicVehicleTypes(vTypes);
+        }
+      } catch (err) {
+        console.error('Failed to load vehicle types:', err);
+      }
+    }
+    loadVehicleTypes();
+  }, []);
+
+  const vehicleOptions = dynamicVehicleTypes.length > 0
+    ? dynamicVehicleTypes.map(v => ({ value: v.name, label: `${v.icon || '🚗'} ${v.name}` }))
+    : [
+        { value: 'Two-Wheeler / Bike', label: '🏍️ Two-Wheeler / Bike' },
+        { value: 'Scooter / EV', label: '🛵 Scooter / EV' },
+        { value: 'Three-Wheeler / Auto', label: '🛺 Three-Wheeler / Auto' },
+        { value: 'Four-Wheeler / Van', label: '🚐 Four-Wheeler / Van' },
+      ];
 
   const applyProfileData = (d: any) => {
     setFullName(d.fullName || '');

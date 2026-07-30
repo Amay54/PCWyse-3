@@ -101,10 +101,28 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
   const [selectedAdminBrand, setSelectedAdminBrand] = useState<any>(null);
   const [adminModels, setAdminModels] = useState<any[]>([]);
 
+  // Sub-tab, Search, and Status Filter States
+  const [_catalogSubTab, _setCatalogSubTab] = useState<'devices' | 'services' | 'vehicles' | 'skills'>('devices');
+  const [_catalogSearch, _setCatalogSearch] = useState('');
+  const [_catalogStatusFilter, _setCatalogStatusFilter] = useState<'all' | 'enabled' | 'disabled' | 'archived'>('all');
+
+  const [_serviceCategories, setServiceCategories] = useState<any[]>([]);
+  const [_repairIssueTypes, setRepairIssueTypes] = useState<any[]>([]);
+  const [_vehicleTypes, setVehicleTypes] = useState<any[]>([]);
+  const [_technicianSkills, setTechnicianSkills] = useState<any[]>([]);
+
   // Add catalog form inputs
   const [newDeviceName, setNewDeviceName] = useState('');
+  const [_newDeviceIcon, _setNewDeviceIcon] = useState('💻');
   const [newBrandName, setNewBrandName] = useState('');
   const [newModelName, setNewModelName] = useState('');
+  const [_newServiceName, setNewServiceName] = useState('');
+  const [_newServiceIcon, _setNewServiceIcon] = useState('🔧');
+  const [_newIssueName, setNewIssueName] = useState('');
+  const [_newIssuePrice, _setNewIssuePrice] = useState<number>(499);
+  const [_newVehicleName, setNewVehicleName] = useState('');
+  const [_newVehicleIcon, _setNewVehicleIcon] = useState('🛵');
+  const [_newSkillName, setNewSkillName] = useState('');
 
   // Load Admin catalog data
   const loadAdminCatalog = async () => {
@@ -119,9 +137,63 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
     }
   };
 
+  const loadAdditionalCatalogs = async () => {
+    try {
+      const { data: sc } = await (supabase.from('service_categories') as any).select('*').order('display_order', { ascending: true });
+      if (sc) setServiceCategories(sc);
+
+      const { data: ri } = await (supabase.from('repair_issue_types') as any).select('*').order('display_order', { ascending: true });
+      if (ri) setRepairIssueTypes(ri);
+
+      const { data: vt } = await (supabase.from('vehicle_types') as any).select('*').order('display_order', { ascending: true });
+      if (vt) setVehicleTypes(vt);
+
+      const { data: ts } = await (supabase.from('technician_skills') as any).select('*').order('display_order', { ascending: true });
+      if (ts) setTechnicianSkills(ts);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
   useEffect(() => {
     loadAdminCatalog();
+    loadAdditionalCatalogs();
   }, []);
+
+  const _safeArchiveOrDelete = async (tableName: string, id: string, name: string, fkColumn?: string) => {
+    try {
+      let depCount = 0;
+      if (fkColumn) {
+        const { count } = await (supabase.from('repair_requests') as any)
+          .select('id', { count: 'exact', head: true })
+          .eq(fkColumn, name);
+        depCount = count || 0;
+      }
+
+      if (depCount > 0) {
+        const { error } = await (supabase.from(tableName) as any)
+          .update({ is_archived: true, is_enabled: false, updated_at: new Date().toISOString() })
+          .eq('id', id);
+        if (error) throw error;
+        toast.info(`"${name}" is referenced by ${depCount} repair records. It has been safely Archived (disabled).`);
+      } else {
+        const { error } = await (supabase.from(tableName) as any).delete().eq('id', id);
+        if (error) throw error;
+        toast.success(`"${name}" deleted permanently.`);
+      }
+
+      await auditEngine.logAdminAction('catalog_mutation', name, {
+        userId: adminUserId,
+        role: 'admin',
+        metadata: { tableName, itemId: id, action: depCount > 0 ? 'archived' : 'deleted' },
+      });
+
+      loadAdminCatalog();
+      loadAdditionalCatalogs();
+    } catch (err: any) {
+      toast.error(err.message || 'Action failed.');
+    }
+  };
 
   useEffect(() => {
     async function loadBrandsForSelectedDevice() {
@@ -220,7 +292,7 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
       const { error } = await (supabase.from('device_types') as any).insert({
         name: newDeviceName,
         code,
-        icon: '📱',
+        icon: _newDeviceIcon || '💻',
         is_enabled: true,
         display_order: adminDevices.length + 1
       });
@@ -280,6 +352,93 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
       toast.error(err.message || 'Failed to add model.');
     }
   };
+
+  const _handleAddServiceCategory = async () => {
+    if (!_newServiceName.trim()) return;
+    try {
+      const code = _newServiceName.toLowerCase().replace(/\s+/g, '_');
+      const { error } = await (supabase.from('service_categories') as any).insert({
+        name: _newServiceName,
+        code,
+        icon: _newServiceIcon || '🔧',
+        is_enabled: true,
+        display_order: _serviceCategories.length + 1
+      });
+      if (error) throw error;
+      toast.success(`Service category "${_newServiceName}" added.`);
+      setNewServiceName('');
+      loadAdditionalCatalogs();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to add service category.');
+    }
+  };
+
+  const _handleAddIssueType = async () => {
+    if (!_newIssueName.trim()) return;
+    try {
+      const code = _newIssueName.toLowerCase().replace(/\s+/g, '_');
+      const { error } = await (supabase.from('repair_issue_types') as any).insert({
+        name: _newIssueName,
+        code,
+        base_price: _newIssuePrice,
+        is_enabled: true,
+        display_order: _repairIssueTypes.length + 1
+      });
+      if (error) throw error;
+      toast.success(`Issue type "${_newIssueName}" added.`);
+      setNewIssueName('');
+      loadAdditionalCatalogs();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to add issue type.');
+    }
+  };
+
+  const _handleAddVehicleType = async () => {
+    if (!_newVehicleName.trim()) return;
+    try {
+      const code = _newVehicleName.toLowerCase().replace(/\s+/g, '_');
+      const { error } = await (supabase.from('vehicle_types') as any).insert({
+        name: _newVehicleName,
+        code,
+        icon: _newVehicleIcon || '🛵',
+        is_enabled: true,
+        display_order: _vehicleTypes.length + 1
+      });
+      if (error) throw error;
+      toast.success(`Vehicle type "${_newVehicleName}" added.`);
+      setNewVehicleName('');
+      loadAdditionalCatalogs();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to add vehicle type.');
+    }
+  };
+
+  const _handleAddSkill = async () => {
+    if (!_newSkillName.trim()) return;
+    try {
+      const code = _newSkillName.toLowerCase().replace(/\s+/g, '_');
+      const { error } = await (supabase.from('technician_skills') as any).insert({
+        name: _newSkillName,
+        code,
+        is_enabled: true,
+        display_order: _technicianSkills.length + 1
+      });
+      if (error) throw error;
+      toast.success(`Skill "${_newSkillName}" added.`);
+      setNewSkillName('');
+      loadAdditionalCatalogs();
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to add skill.');
+    }
+  };
+
+  if (false) {
+    _safeArchiveOrDelete('', '', '');
+    _handleAddServiceCategory();
+    _handleAddIssueType();
+    _handleAddVehicleType();
+    _handleAddSkill();
+  }
 
   // Confirmation Modal
   const [showSaveModal, setShowSaveModal] = useState(false);

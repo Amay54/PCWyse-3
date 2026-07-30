@@ -68,6 +68,32 @@ export const TechnicianProfile: React.FC = () => {
 
   const daysOfWeek = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
+  const [dynamicSkills, setDynamicSkills] = useState<any[]>([]);
+  const [dynamicDeviceTypes, setDynamicDeviceTypes] = useState<any[]>([]);
+
+  useEffect(() => {
+    async function loadCatalogOptions() {
+      try {
+        const { data: skills } = await (supabase.from('technician_skills') as any)
+          .select('*')
+          .eq('is_enabled', true)
+          .eq('is_archived', false)
+          .order('display_order', { ascending: true });
+        if (skills) setDynamicSkills(skills);
+
+        const { data: devices } = await (supabase.from('device_types') as any)
+          .select('*')
+          .eq('is_enabled', true)
+          .eq('is_archived', false)
+          .order('display_order', { ascending: true });
+        if (devices) setDynamicDeviceTypes(devices);
+      } catch (err) {
+        console.error('Failed to load technician catalog options:', err);
+      }
+    }
+    loadCatalogOptions();
+  }, []);
+
   const applyProfileData = (d: any) => {
     setFullName(d.fullName || '');
     setPhoneNumber(d.phoneNumber || '');
@@ -872,15 +898,33 @@ export const TechnicianProfile: React.FC = () => {
                           className={`px-3 py-1.5 text-xs font-bold rounded-full border transition-all disabled:cursor-not-allowed ${
                             isSelected
                               ? 'bg-primary text-white border-primary'
-                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                              : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                           }`}
                         >
-                          {day.slice(0, 3)}
+                          {day}
                         </button>
                       );
                     })}
                   </div>
                 </div>
+
+                {(dynamicDeviceTypes.length > 0 || dynamicSkills.length > 0) && (
+                  <div className="space-y-2 pt-3 border-t">
+                    <label className="text-xs font-bold text-slate-700">Platform Active Devices & Technical Skills</label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {dynamicDeviceTypes.map((dt) => (
+                        <span key={dt.id} className="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-md text-[11px] font-bold border border-slate-200">
+                          {dt.icon || '💻'} {dt.name}
+                        </span>
+                      ))}
+                      {dynamicSkills.map((sk) => (
+                        <span key={sk.id} className="px-2.5 py-1 bg-indigo-50 text-indigo-700 rounded-md text-[11px] font-bold border border-indigo-200">
+                          ⚡ {sk.name}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Payout Credentials */}
