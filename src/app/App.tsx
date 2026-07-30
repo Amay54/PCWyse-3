@@ -11,19 +11,34 @@ import { PublicLayout } from '@/layouts/PublicLayout';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { ThemeProvider } from '@/contexts/ThemeContext';
 
-// Route-Level Code Splitting (React.lazy)
-const Login = lazy(() => import('@/pages/Login'));
-const Signup = lazy(() => import('@/pages/Signup'));
-const ForgotPassword = lazy(() => import('@/pages/ForgotPassword'));
-const ResetPassword = lazy(() => import('@/pages/ResetPassword'));
-const Forbidden = lazy(() => import('@/pages/Forbidden'));
-const Landing = lazy(() => import('@/pages/Landing'));
-const CustomerDashboard = lazy(() => import('@/features/customer/CustomerDashboard'));
-const RepairBookingWizard = lazy(() => import('@/features/customer/RepairBookingWizard'));
-const ConsultationBooking = lazy(() => import('@/features/customer/ConsultationBooking'));
-const TechnicianDashboard = lazy(() => import('@/features/technician/TechnicianDashboard'));
-const DeliveryDashboard = lazy(() => import('@/features/delivery/DeliveryDashboard'));
-const AdminDashboard = lazy(() => import('@/features/admin/AdminDashboard'));
+// Fail-safe Route-Level Code Splitting (React.lazy with chunk reload recovery)
+const retryLazy = (componentImport: () => Promise<any>) =>
+  lazy(async () => {
+    try {
+      return await componentImport();
+    } catch (error) {
+      console.warn('Lazy chunk load failed, retrying page reload...', error);
+      const isRefreshed = sessionStorage.getItem('pcwyse_chunk_refreshed');
+      if (!isRefreshed) {
+        sessionStorage.setItem('pcwyse_chunk_refreshed', 'true');
+        window.location.reload();
+      }
+      throw error;
+    }
+  });
+
+const Login = retryLazy(() => import('@/pages/Login'));
+const Signup = retryLazy(() => import('@/pages/Signup'));
+const ForgotPassword = retryLazy(() => import('@/pages/ForgotPassword'));
+const ResetPassword = retryLazy(() => import('@/pages/ResetPassword'));
+const Forbidden = retryLazy(() => import('@/pages/Forbidden'));
+const Landing = retryLazy(() => import('@/pages/Landing'));
+const CustomerDashboard = retryLazy(() => import('@/features/customer/CustomerDashboard'));
+const RepairBookingWizard = retryLazy(() => import('@/features/customer/RepairBookingWizard'));
+const ConsultationBooking = retryLazy(() => import('@/features/customer/ConsultationBooking'));
+const TechnicianDashboard = retryLazy(() => import('@/features/technician/TechnicianDashboard'));
+const DeliveryDashboard = retryLazy(() => import('@/features/delivery/DeliveryDashboard'));
+const AdminDashboard = retryLazy(() => import('@/features/admin/AdminDashboard'));
 
 const PageFallback = () => (
   <div className="flex h-screen w-screen items-center justify-center bg-slate-50 dark:bg-slate-950">
