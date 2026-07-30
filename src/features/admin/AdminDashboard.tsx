@@ -22,13 +22,14 @@ const SupportCenterModule = lazy(() => import('./components/SupportCenterModule'
 const AuditLogsModule = lazy(() => import('./components/AuditLogsModule'));
 const PlatformSettingsModule = lazy(() => import('./components/PlatformSettingsModule'));
 const RatingsManagementModule = lazy(() => import('./components/RatingsManagementModule'));
+const ComplaintsManagementModule = lazy(() => import('./components/ComplaintsManagementModule'));
 
 export const AdminDashboard: React.FC = () => {
   const { user } = useAuth();
 
   // Active Admin Sub-tab
   const [activeTab, setActiveTab] = useState<
-    'overview' | 'users' | 'repairs' | 'tech_approvals' | 'courier_approvals' | 'ratings' | 'payments' | 'analytics' | 'notifications' | 'support' | 'audit' | 'settings'
+    'overview' | 'users' | 'repairs' | 'tech_approvals' | 'courier_approvals' | 'ratings' | 'complaints' | 'payments' | 'analytics' | 'notifications' | 'support' | 'audit' | 'settings'
   >('overview');
 
   // Loading State
@@ -375,6 +376,7 @@ export const AdminDashboard: React.FC = () => {
             { id: 'tech_approvals', label: '🛡️ Tech Approvals' },
             { id: 'courier_approvals', label: '🚚 Courier Approvals' },
             { id: 'ratings', label: '⭐ Ratings & Reviews' },
+            { id: 'complaints', label: '🚨 Complaints Desk' },
             { id: 'payments', label: '💳 Financials' },
             { id: 'analytics', label: '📈 Analytics' },
             { id: 'notifications', label: '📢 Notifications' },
@@ -450,6 +452,13 @@ export const AdminDashboard: React.FC = () => {
 
             {activeTab === 'ratings' && (
               <RatingsManagementModule
+                adminUserId={user?.id || ''}
+                onRefresh={loadAdminWorkspace}
+              />
+            )}
+
+            {activeTab === 'complaints' && (
+              <ComplaintsManagementModule
                 adminUserId={user?.id || ''}
                 onRefresh={loadAdminWorkspace}
               />

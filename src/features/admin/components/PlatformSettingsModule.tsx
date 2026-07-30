@@ -145,10 +145,37 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
   const [_newVehicleIcon, _setNewVehicleIcon] = useState('🛵');
   const [_newSkillName, setNewSkillName] = useState('');
 
+  const DEFAULT_DEVICES = [
+    { name: 'Laptop', code: 'laptop', icon: '💻', is_enabled: true, display_order: 1 },
+    { name: 'Desktop', code: 'desktop', icon: '🖥️', is_enabled: true, display_order: 2 },
+    { name: 'Gaming PC', code: 'gaming_pc', icon: '🎮', is_enabled: true, display_order: 3 },
+    { name: 'Mobile', code: 'mobile', icon: '📱', is_enabled: true, display_order: 4 },
+    { name: 'Tablet', code: 'tablet', icon: '📱', is_enabled: true, display_order: 5 },
+    { name: 'Printer', code: 'printer', icon: '🖨️', is_enabled: true, display_order: 6 },
+    { name: 'Router', code: 'router', icon: '🌐', is_enabled: true, display_order: 7 },
+    { name: 'Camera', code: 'camera', icon: '📷', is_enabled: true, display_order: 8 },
+    { name: 'Gaming Console', code: 'gaming_console', icon: '🕹️', is_enabled: true, display_order: 9 },
+    { name: 'Television', code: 'television', icon: '📺', is_enabled: false, display_order: 10 },
+    { name: 'Refrigerator', code: 'refrigerator', icon: '🧊', is_enabled: false, display_order: 11 },
+    { name: 'Air Conditioner', code: 'air_conditioner', icon: '❄️', is_enabled: false, display_order: 12 },
+    { name: 'Washing Machine', code: 'washing_machine', icon: '🧺', is_enabled: false, display_order: 13 },
+    { name: 'Microwave', code: 'microwave', icon: '🍿', is_enabled: false, display_order: 14 },
+    { name: 'Water Purifier', code: 'water_purifier', icon: '💧', is_enabled: false, display_order: 15 },
+    { name: 'Smart Watch', code: 'smart_watch', icon: '⌚', is_enabled: false, display_order: 16 },
+  ];
+
   // Load Admin catalog data & device metrics
   const loadAdminCatalog = async () => {
     try {
-      const { data: dt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
+      let { data: dt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
+
+      // Auto-seed default devices if empty or missing
+      if (!dt || dt.length === 0) {
+        await (supabase.from('device_types') as any).insert(DEFAULT_DEVICES);
+        const { data: freshDt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
+        dt = freshDt || DEFAULT_DEVICES;
+      }
+
       if (dt) {
         setAdminDevices(dt);
         if (!selectedAdminDevice && dt.length > 0) setSelectedAdminDevice(dt[0]);

@@ -401,6 +401,47 @@ export const CustomerDashboard: React.FC = () => {
   const [cardCvv, setCardCvv] = useState('');
   const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
+  // Complaint Submission Modal State
+  const [showComplaintModal, setShowComplaintModal] = useState(false);
+  const [complaintCategory, setComplaintCategory] = useState('Technician');
+  const [complaintTitle, setComplaintTitle] = useState('');
+  const [complaintDescription, setComplaintDescription] = useState('');
+  const [isSubmittingComplaint, setIsSubmittingComplaint] = useState(false);
+
+  const handleSubmitComplaint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedRepair || !complaintTitle.trim() || !complaintDescription.trim()) return;
+
+    setIsSubmittingComplaint(true);
+    try {
+      const targetUserId =
+        complaintCategory === 'Technician' ? selectedRepair.technician_id :
+        complaintCategory === 'Delivery Partner' ? selectedRepair.delivery_partner_id : null;
+
+      const { error } = await (supabase.from('customer_complaints') as any).insert({
+        customer_id: user?.id,
+        repair_id: selectedRepair.id,
+        target_type: complaintCategory,
+        target_user_id: targetUserId,
+        title: complaintTitle,
+        description: complaintDescription,
+        priority: 'Medium',
+        status: 'Pending',
+      });
+
+      if (error) throw error;
+
+      toast.success('Complaint submitted successfully! Admin Desk will review it immediately.');
+      setShowComplaintModal(false);
+      setComplaintTitle('');
+      setComplaintDescription('');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to submit complaint.');
+    } finally {
+      setIsSubmittingComplaint(false);
+    }
+  };
+
   async function fetchDefaultAddress() {
     if (!profile) return;
     try {
@@ -1402,6 +1443,18 @@ export const CustomerDashboard: React.FC = () => {
                             Timeline Log
                           </Button>
 
+                          <Button
+                            variant="danger"
+                            size="sm"
+                            onClick={() => {
+                              setSelectedRepair(repair);
+                              setShowComplaintModal(true);
+                            }}
+                            className="bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200 font-bold"
+                          >
+                            🚨 File Complaint
+                          </Button>
+
                           {/* Diagnostic quote review approval action */}
                           {repair.repair_status === 'Diagnosis' && (
                             <Button size="sm" onClick={() => {
@@ -1841,6 +1894,63 @@ export const CustomerDashboard: React.FC = () => {
 
               <Button type="submit" loading={isSubmittingReview} className="w-full mt-2">
                 Submit Rating & Review
+              </Button>
+            </form>
+          )}
+        </Dialog>
+
+        {/* MODAL: Customer Complaint Submission */}
+        <Dialog
+          isOpen={showComplaintModal}
+          onClose={() => setShowComplaintModal(false)}
+          title={`File a Complaint / Dispute (#${selectedRepair?.id?.slice(0, 8)})`}
+        >
+          {selectedRepair && (
+            <form onSubmit={handleSubmitComplaint} className="space-y-4">
+              <p className="text-xs text-slate-500 leading-relaxed">
+                Report an issue regarding technician behavior, delivery delay, repair quality, or payment discrepancy. Our Admin Desk will investigate immediately.
+              </p>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Complaint Category / Target</label>
+                <Select
+                  options={[
+                    { value: 'Technician', label: '🛠️ Technician Dispute / Behavior' },
+                    { value: 'Delivery Partner', label: '🚚 Delivery Partner / Courier Delay' },
+                    { value: 'Repair Quality', label: '🔧 Repair Quality / Defect' },
+                    { value: 'Behaviour', label: '💬 Unprofessional Behaviour' },
+                    { value: 'Delay', label: '⏱️ SLA Delay / No Show' },
+                    { value: 'Payment', label: '💳 Payment Mismatch' },
+                    { value: 'Other', label: '📌 Other Issue' },
+                  ]}
+                  value={complaintCategory}
+                  onChange={(e) => setComplaintCategory(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Complaint Title</label>
+                <Input
+                  required
+                  placeholder="E.g. Technician delayed pickup by 3 hours"
+                  value={complaintTitle}
+                  onChange={(e) => setComplaintTitle(e.target.value)}
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-xs font-bold text-slate-700">Detailed Description</label>
+                <Textarea
+                  required
+                  rows={4}
+                  placeholder="Provide full details of the incident or dispute..."
+                  value={complaintDescription}
+                  onChange={(e) => setComplaintDescription(e.target.value)}
+                />
+              </div>
+
+              <Button type="submit" loading={isSubmittingComplaint} variant="danger" className="w-full mt-2 font-bold">
+                🚨 Submit Official Complaint
               </Button>
             </form>
           )}
