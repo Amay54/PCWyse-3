@@ -6,58 +6,96 @@ import { Button } from '@/components/ui/Button';
 export const Landing: React.FC = () => {
   const { isAuthenticated, role } = useAuth();
 
-  const supportedBrands = [
-    'Dell', 'HP', 'Lenovo', 'ASUS', 'Acer', 'Apple', 'MSI', 'Samsung', 'Microsoft', 'LG'
+  const supportedDevices = [
+    { name: 'Laptops', icon: '💻' },
+    { name: 'Desktops', icon: '🖥️' },
+    { name: 'Gaming PCs', icon: '🎮' },
+    { name: 'Mobiles', icon: '📱' },
+    { name: 'Tablets', icon: '📱' },
+    { name: 'Printers', icon: '🖨️' },
+    { name: 'Routers', icon: '🌐' },
+    { name: 'Cameras', icon: '📷' },
+    { name: 'Consoles', icon: '🕹️' },
+    { name: 'Televisions', icon: '📺' },
+    { name: 'Appliances', icon: '❄️' },
+  ];
+
+  const serviceFeatures = [
+    {
+      title: 'Doorstep Repairs',
+      desc: 'Expert technicians arrive at your location or handle doorstep device collection.',
+      icon: '🛠️',
+    },
+    {
+      title: 'Preventive Maintenance',
+      desc: 'Deep thermal repasting, dust cleaning, hardware health checks, and OS tuning.',
+      icon: '🧹',
+    },
+    {
+      title: 'Precision Diagnostics',
+      desc: 'Transparent fault diagnosis with upfront pricing and zero hidden fees.',
+      icon: '🔬',
+    },
+    {
+      title: 'OTP-Secured Logistics',
+      desc: '4-leg custody chain with 4-digit OTP verification for total device safety.',
+      icon: '🔐',
+    },
   ];
 
   const pricingTiers = [
     {
-      name: 'Normal Service',
+      name: 'Standard Care',
       price: '₹499 base fee',
-      description: 'Standard diagnostic and repair pickup.',
-      sla: 'SLA response: 24 - 48 Hours',
+      description: 'Standard diagnostic, doorstep pickup, and repair handling.',
+      sla: 'SLA Response: 24 - 48 Hours',
     },
     {
-      name: 'Express Service',
-      price: '₹499 base + ₹499 Express fee',
-      description: 'Expedited processing and prioritization.',
-      sla: 'SLA response: 4 - 6 Hours',
+      name: 'Express Care',
+      price: '₹499 base + ₹499 Express',
+      description: 'Expedited processing, priority technician dispatch, and fast-track delivery.',
+      sla: 'SLA Response: 4 - 6 Hours',
     },
     {
-      name: 'Emergency Service',
-      price: '₹499 base + ₹999 Emergency fee',
-      description: 'Immediate technician assignment.',
-      sla: 'SLA response: 1 - 2 Hours',
+      name: 'Emergency Care',
+      price: '₹499 base + ₹999 Emergency',
+      description: 'Immediate priority assignment with instant courier routing.',
+      sla: 'SLA Response: 1 - 2 Hours',
     },
   ];
 
   const faqs = [
     {
-      question: 'How do I book a laptop repair?',
-      answer: 'Create an account, select your laptop brand, fill in details of the issues, choose your preferred pickup slot, select your priority level, and submit the payment. Our delivery partner will collect it from your doorstep.',
+      question: 'How do I book a repair or maintenance service?',
+      answer: 'Sign in to PCWyse, select your device type (Laptop, Mobile, Desktop, Appliance, etc.), describe your issue, select your preferred pickup or onsite slot, and submit your request. Our verified partner handles the rest.',
     },
     {
-      question: 'Is my laptop data secure?',
-      answer: 'Yes, data confidentiality is our priority. Technicians are verified professionals, and all repair status actions and handovers are fully audited and logged on our platform.',
+      question: 'Is my data and physical device secure?',
+      answer: 'Absolute device safety is guaranteed. Handover transits are guarded by 4-digit OTP handshakes between customer, courier, and technician. Every action is logged on our tamper-proof audit trail.',
     },
     {
-      question: 'Are there diagnostic charges?',
-      answer: 'The base diagnostic and pickup fee is ₹499. If the technician identifies additional repairs/parts, a revised quotation is sent for your authorization before work begins.',
+      question: 'How are service charges calculated?',
+      answer: 'We charge a transparent ₹499 base fee for doorstep pickup and professional diagnosis. If hardware replacement or component repair is needed, you receive an itemized quote for authorization before work begins.',
     },
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col">
+    <div className="min-h-screen bg-slate-50 flex flex-col font-sans">
       {/* Header / Navbar */}
-      <nav className="sticky top-0 z-50 border-b bg-white/95 px-6 py-4 shadow-sm">
+      <nav className="sticky top-0 z-50 border-b bg-white/95 backdrop-blur px-6 py-4 shadow-sm">
         <div className="mx-auto flex max-w-7xl items-center justify-between">
-          <span className="text-2xl font-bold tracking-tight text-primary">
-            PCWyse
-          </span>
-          <div className="flex items-center space-x-4">
+          <div className="flex items-center space-x-3">
+            <span className="text-2xl font-black tracking-tight text-indigo-600">
+              PCWyse
+            </span>
+            <span className="hidden sm:inline-block text-[10px] font-extrabold uppercase tracking-widest text-slate-400 bg-slate-100 px-2 py-0.5 rounded border border-slate-200">
+              Smart Service. Simplified.
+            </span>
+          </div>
+          <div className="flex items-center space-x-3">
             {isAuthenticated ? (
               <Link to={role === 'admin' ? '/admin' : role === 'technician' ? '/technician' : role === 'delivery_partner' ? '/delivery' : '/customer'}>
-                <Button size="sm">Go to Dashboard</Button>
+                <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700">Go to Dashboard</Button>
               </Link>
             ) : (
               <>
@@ -65,7 +103,7 @@ export const Landing: React.FC = () => {
                   <Button variant="ghost" size="sm">Sign In</Button>
                 </Link>
                 <Link to="/signup">
-                  <Button size="sm">Get Started</Button>
+                  <Button size="sm" className="bg-indigo-600 hover:bg-indigo-700">Get Started</Button>
                 </Link>
               </>
             )}
@@ -74,89 +112,125 @@ export const Landing: React.FC = () => {
       </nav>
 
       {/* Hero Section */}
-      <section className="bg-white px-6 py-20 text-center border-b">
-        <div className="mx-auto max-w-4xl">
-          <h1 className="text-4xl font-extrabold tracking-tight text-slate-900 sm:text-6xl">
-            India's Most Reliable Laptop Repair Marketplace
+      <section className="bg-gradient-to-b from-white via-indigo-50/20 to-slate-50 px-6 py-20 text-center border-b">
+        <div className="mx-auto max-w-4xl space-y-6">
+          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-indigo-100/80 border border-indigo-200 text-indigo-800 text-xs font-extrabold tracking-wide uppercase">
+            ⚡ India's Smart Service Marketplace
+          </div>
+          <h1 className="text-4xl font-extrabold tracking-tight text-slate-900 sm:text-6xl leading-tight">
+            India's Most Trusted Device Repair & Home Service Platform
           </h1>
-          <p className="mt-6 text-lg leading-8 text-neutral max-w-2xl mx-auto">
-            Book professional diagnostics, track repairs in real time, and coordinate pickups and deliveries with full transparency and zero hassle.
+          <p className="text-base sm:text-lg leading-relaxed text-slate-600 max-w-2xl mx-auto font-normal">
+            Book trusted doorstep services, track every request in real time, and connect with verified professionals for repairs, maintenance, and asset care — all from one platform.
           </p>
-          <div className="mt-10 flex items-center justify-center gap-x-6">
+          <div className="pt-4 flex flex-wrap items-center justify-center gap-4">
             <Link to="/signup">
-              <Button size="lg">Book a Repair</Button>
+              <Button size="lg" className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold px-8 shadow-lg shadow-indigo-600/20">
+                Book a Service
+              </Button>
             </Link>
-            <a href="#services" className="text-sm font-semibold leading-6 text-slate-900 hover:underline">
-              How it works <span aria-hidden="true">→</span>
+            <a href="#vision" className="text-sm font-bold text-slate-700 hover:text-indigo-600 transition flex items-center gap-1">
+              Our Vision & Mission <span>→</span>
             </a>
           </div>
         </div>
       </section>
 
-      {/* Services/How it works */}
-      <section id="services" className="px-6 py-16 mx-auto max-w-7xl">
-        <h2 className="text-3xl font-bold text-center tracking-tight text-slate-900">
-          How PCWyse Works
-        </h2>
-        <div className="mt-12 grid gap-8 sm:grid-cols-3">
-          <div className="rounded-lg border bg-white p-6 shadow-sm">
-            <div className="flex h-12 w-12 items-center justify-center rounded-md bg-primary text-white font-bold text-lg mb-4">
-              1
-            </div>
-            <h3 className="text-lg font-bold text-slate-800">Request Pickup</h3>
-            <p className="mt-2 text-sm text-neutral">
-              Submit your request using our step-by-step wizard. Choose custom pickup times and select normal, express, or emergency priorities.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-white p-6 shadow-sm">
-            <div className="flex h-12 w-12 items-center justify-center rounded-md bg-primary text-white font-bold text-lg mb-4">
-              2
-            </div>
-            <h3 className="text-lg font-bold text-slate-800">Expert Diagnosis</h3>
-            <p className="mt-2 text-sm text-neutral">
-              Laptops are routed to verified technicians. Get detailed quotes and live progress updates direct from the workbench.
-            </p>
-          </div>
-          <div className="rounded-lg border bg-white p-6 shadow-sm">
-            <div className="flex h-12 w-12 items-center justify-center rounded-md bg-primary text-white font-bold text-lg mb-4">
-              3
-            </div>
-            <h3 className="text-lg font-bold text-slate-800">Secure Delivery</h3>
-            <p className="mt-2 text-sm text-neutral">
-              Laptops are returned to your address using OTP handshakes, with all transits logged in real-time.
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Supported Brands */}
-      <section className="bg-white px-6 py-12 border-y">
+      {/* Multi-Device Supported Strip */}
+      <section className="bg-white px-6 py-10 border-b">
         <div className="mx-auto max-w-7xl text-center">
-          <h2 className="text-lg font-semibold text-primary">Supported Brands</h2>
-          <div className="mt-6 flex flex-wrap justify-center gap-6">
-            {supportedBrands.map((brand) => (
-              <span key={brand} className="px-4 py-2 rounded-full border bg-slate-50 text-sm font-semibold text-slate-700">
-                {brand}
+          <p className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-6">
+            Supported Device Categories & Services
+          </p>
+          <div className="flex flex-wrap justify-center gap-3">
+            {supportedDevices.map((dev) => (
+              <span key={dev.name} className="flex items-center gap-2 px-4 py-2 rounded-xl border bg-slate-50 text-xs font-bold text-slate-700 hover:border-indigo-300 hover:bg-indigo-50/50 transition">
+                <span>{dev.icon}</span>
+                <span>{dev.name}</span>
               </span>
             ))}
           </div>
         </div>
       </section>
 
-      {/* Pricing Information */}
-      <section className="px-6 py-16 mx-auto max-w-7xl">
-        <h2 className="text-3xl font-bold text-center tracking-tight text-slate-900">
-          Transparent Service Tiers
-        </h2>
-        <div className="mt-12 grid gap-8 sm:grid-cols-3">
-          {pricingTiers.map((tier) => (
-            <div key={tier.name} className="flex flex-col justify-between rounded-lg border bg-white p-6 shadow-sm">
-              <div>
-                <h3 className="text-lg font-bold text-slate-800">{tier.name}</h3>
-                <p className="mt-4 text-2xl font-extrabold text-primary">{tier.price}</p>
-                <p className="mt-2 text-sm text-neutral">{tier.description}</p>
+      {/* Vision & Mission Section */}
+      <section id="vision" className="px-6 py-16 mx-auto max-w-7xl">
+        <div className="text-center max-w-2xl mx-auto space-y-2 mb-12">
+          <h2 className="text-3xl font-extrabold tracking-tight text-slate-900">
+            Driven by Purpose & Technology
+          </h2>
+          <p className="text-sm text-slate-500">
+            Building the infrastructure for India's doorstep service economy.
+          </p>
+        </div>
+
+        <div className="grid gap-8 md:grid-cols-2">
+          <div className="rounded-2xl border bg-gradient-to-br from-indigo-900 to-slate-900 p-8 text-white shadow-xl space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-indigo-500/20 border border-indigo-400/30 flex items-center justify-center text-2xl">
+              👁️
+            </div>
+            <h3 className="text-xl font-bold tracking-tight text-white">Our Vision</h3>
+            <p className="text-sm leading-relaxed text-indigo-100/90 font-normal">
+              "To become India's most trusted service-commerce platform for repair, maintenance, and asset care by delivering fast, transparent, and technology-driven doorstep services."
+            </p>
+          </div>
+
+          <div className="rounded-2xl border bg-white p-8 text-slate-800 shadow-sm space-y-4">
+            <div className="w-12 h-12 rounded-xl bg-emerald-100 border border-emerald-200 flex items-center justify-center text-2xl">
+              🎯
+            </div>
+            <h3 className="text-xl font-bold tracking-tight text-slate-900">Our Mission</h3>
+            <p className="text-sm leading-relaxed text-slate-600 font-normal">
+              "Making repair and maintenance as easy as ordering food or groceries online."
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Platform Features / Services */}
+      <section className="bg-white px-6 py-16 border-y">
+        <div className="mx-auto max-w-7xl">
+          <div className="text-center max-w-2xl mx-auto mb-12">
+            <h2 className="text-3xl font-extrabold tracking-tight text-slate-900">
+              Why Customers Choose PCWyse
+            </h2>
+            <p className="text-sm text-slate-500 mt-2">
+              End-to-end device protection, transparent workflow, and verified professionals.
+            </p>
+          </div>
+
+          <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-4">
+            {serviceFeatures.map((feat) => (
+              <div key={feat.title} className="rounded-xl border bg-slate-50/50 p-6 space-y-3 hover:bg-white hover:shadow-md transition">
+                <div className="text-3xl">{feat.icon}</div>
+                <h3 className="text-base font-bold text-slate-800">{feat.title}</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">{feat.desc}</p>
               </div>
-              <div className="mt-6 border-t pt-4 text-xs font-semibold text-primary">
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* Pricing Tiers */}
+      <section className="px-6 py-16 mx-auto max-w-7xl">
+        <div className="text-center max-w-2xl mx-auto mb-12">
+          <h2 className="text-3xl font-extrabold tracking-tight text-slate-900">
+            Transparent Service Tiers
+          </h2>
+          <p className="text-sm text-slate-500 mt-2">
+            Choose standard, express, or emergency service response times.
+          </p>
+        </div>
+
+        <div className="grid gap-6 md:grid-cols-3">
+          {pricingTiers.map((tier) => (
+            <div key={tier.name} className="flex flex-col justify-between rounded-2xl border bg-white p-6 shadow-sm hover:border-indigo-300 transition space-y-6">
+              <div className="space-y-3">
+                <h3 className="text-lg font-bold text-slate-800">{tier.name}</h3>
+                <p className="text-2xl font-black text-indigo-600">{tier.price}</p>
+                <p className="text-xs text-slate-600 leading-relaxed">{tier.description}</p>
+              </div>
+              <div className="border-t pt-4 text-xs font-bold text-indigo-700 bg-indigo-50/50 p-3 rounded-xl border border-indigo-100">
                 {tier.sla}
               </div>
             </div>
@@ -166,15 +240,15 @@ export const Landing: React.FC = () => {
 
       {/* FAQs */}
       <section className="bg-white px-6 py-16 border-t">
-        <div className="mx-auto max-w-3xl">
-          <h2 className="text-3xl font-bold text-center tracking-tight text-slate-900 mb-12">
+        <div className="mx-auto max-w-3xl space-y-8">
+          <h2 className="text-3xl font-extrabold text-center tracking-tight text-slate-900">
             Frequently Asked Questions
           </h2>
-          <div className="space-y-8">
+          <div className="divide-y divide-slate-200">
             {faqs.map((faq) => (
-              <div key={faq.question} className="space-y-2">
-                <h3 className="text-lg font-bold text-slate-800">{faq.question}</h3>
-                <p className="text-sm text-neutral">{faq.answer}</p>
+              <div key={faq.question} className="py-5 space-y-2">
+                <h3 className="text-base font-bold text-slate-800">{faq.question}</h3>
+                <p className="text-xs text-slate-600 leading-relaxed">{faq.answer}</p>
               </div>
             ))}
           </div>
@@ -183,10 +257,13 @@ export const Landing: React.FC = () => {
 
       {/* Footer */}
       <footer className="bg-slate-950 text-slate-400 px-6 py-12 border-t mt-auto">
-        <div className="mx-auto max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-6">
-          <span className="text-lg font-bold text-white">PCWyse</span>
-          <p className="text-xs text-neutral-light/60">
-            &copy; {new Date().getFullYear()} PCWyse Technology. All rights reserved. Internal Use Only.
+        <div className="mx-auto max-w-7xl flex flex-col md:flex-row items-center justify-between gap-6">
+          <div className="space-y-1 text-center md:text-left">
+            <span className="text-xl font-black text-white">PCWyse</span>
+            <p className="text-xs text-slate-400">Smart Service. Simplified.</p>
+          </div>
+          <p className="text-xs text-slate-500 text-center">
+            &copy; {new Date().getFullYear()} PCWyse Technology. All rights reserved. India's Smart Service Marketplace.
           </p>
         </div>
       </footer>

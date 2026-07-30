@@ -511,8 +511,9 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
 
   const sidebarContent = (
     <div className="flex flex-col h-full bg-slate-900 text-slate-300">
-      <div className="flex h-16 items-center px-6 border-b border-slate-800">
-        <span className="text-xl font-bold tracking-tight text-white">PCWyse</span>
+      <div className="flex flex-col h-16 justify-center px-6 border-b border-slate-800">
+        <span className="text-xl font-black tracking-tight text-white">PCWyse</span>
+        <span className="text-[9px] font-bold uppercase tracking-widest text-indigo-400">Smart Service. Simplified.</span>
       </div>
       <nav className="flex-1 px-4 py-6 space-y-1">
         {navItems.map((item) => {

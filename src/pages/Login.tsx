@@ -91,8 +91,11 @@ export const Login: React.FC = () => {
           <CardTitle className="text-center text-3xl font-bold tracking-tight text-primary">
             PCWyse
           </CardTitle>
-          <CardDescription className="text-center">
-            Sign in to your dashboard
+          <p className="text-center text-xs font-bold text-indigo-600 uppercase tracking-widest">
+            Smart Service. Simplified.
+          </p>
+          <CardDescription className="text-center pt-1">
+            Sign in to your account
           </CardDescription>
         </CardHeader>
         <CardContent>

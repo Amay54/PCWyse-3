@@ -95,7 +95,10 @@ export const Signup: React.FC = () => {
           <CardTitle className="text-center text-3xl font-bold tracking-tight text-primary">
             PCWyse
           </CardTitle>
-          <CardDescription className="text-center">
+          <p className="text-center text-xs font-bold text-indigo-600 uppercase tracking-widest">
+            Smart Service. Simplified.
+          </p>
+          <CardDescription className="text-center pt-1">
             Create your new account
           </CardDescription>
         </CardHeader>
