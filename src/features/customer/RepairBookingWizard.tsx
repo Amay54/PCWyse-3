@@ -331,7 +331,133 @@ export const RepairBookingWizard: React.FC = () => {
     }
   }, [user?.id]);
 
-  // Fetch device types dynamically from DB
+  const CATALOG_DICTIONARY: Record<string, { brands: { id: string; name: string; models: string[] }[] }> = {
+    laptop: {
+      brands: [
+        { id: 'b_dell', name: 'Dell', models: ['Inspiron', 'Latitude', 'Vostro', 'XPS', 'Alienware', 'Precision', 'G15 / G16'] },
+        { id: 'b_hp', name: 'HP', models: ['Pavilion', 'Envy', 'Spectre', 'Omen', 'ProBook', 'EliteBook', 'Victus', 'ZBook'] },
+        { id: 'b_lenovo', name: 'Lenovo', models: ['ThinkPad', 'IdeaPad', 'Yoga', 'Legion', 'Slim', 'LOQ'] },
+        { id: 'b_apple', name: 'Apple', models: ['MacBook Air M1', 'MacBook Air M2', 'MacBook Air M3', 'MacBook Pro 13"', 'MacBook Pro 14"', 'MacBook Pro 16"'] },
+        { id: 'b_asus', name: 'Asus', models: ['ROG Strix', 'ROG Zephyrus', 'TUF Gaming', 'ZenBook', 'VivoBook', 'ProArt'] },
+        { id: 'b_acer', name: 'Acer', models: ['Nitro 5', 'Nitro 16', 'Predator Helios', 'Aspire', 'Swift', 'Spin'] },
+        { id: 'b_msi', name: 'MSI', models: ['Stealth', 'Raider', 'Katana', 'Modern', 'GF63', 'Cyborg'] },
+        { id: 'b_samsung', name: 'Samsung', models: ['Galaxy Book 3 Pro', 'Galaxy Book 4 Ultra', 'Galaxy Book Flex', 'Notebook 9'] },
+        { id: 'b_sony', name: 'Sony', models: ['VAIO Fit', 'VAIO E Series', 'VAIO SX14'] },
+      ],
+    },
+    desktop: {
+      brands: [
+        { id: 'b_dt_dell', name: 'Dell', models: ['OptiPlex 7090', 'Inspiron Desktop', 'XPS Desktop 8960', 'Alienware Aurora R16'] },
+        { id: 'b_dt_hp', name: 'HP', models: ['ProDesk 400', 'EliteDesk 800', 'Pavilion Desktop', 'Omen 45L'] },
+        { id: 'b_dt_lenovo', name: 'Lenovo', models: ['ThinkCentre M90', 'IdeaCentre 5', 'Legion Tower 7i'] },
+        { id: 'b_dt_apple', name: 'Apple', models: ['Mac Studio M2 Ultra', 'Mac Mini M2', 'iMac 24" M3', 'Mac Pro'] },
+        { id: 'b_dt_custom', name: 'Custom Build', models: ['Custom Gaming Rig', 'Workstation Desktop', 'Mini ITX PC'] },
+      ],
+    },
+    gaming_pc: {
+      brands: [
+        { id: 'b_gpc_custom', name: 'Custom Rig', models: ['Intel Core i9 + RTX 4090', 'Intel Core i7 + RTX 4080', 'AMD Ryzen 9 + RTX 4090', 'AMD Ryzen 7 + RTX 4070 Ti'] },
+        { id: 'b_gpc_alienware', name: 'Alienware', models: ['Aurora R16', 'Aurora R15 AMD', 'Aurora R14 Ryzen'] },
+        { id: 'b_gpc_asus', name: 'ASUS ROG', models: ['ROG Strix G16CH', 'ROG Hyperion GR701', 'ROG G22CH'] },
+        { id: 'b_gpc_hp', name: 'HP Omen', models: ['Omen 45L GT22', 'Omen 40L GT21', 'Omen 25L'] },
+        { id: 'b_gpc_msi', name: 'MSI Gaming', models: ['Aegis RS 14th', 'Infinite RS 13th', 'Codex R2'] },
+      ],
+    },
+    mobile: {
+      brands: [
+        { id: 'b_mob_apple', name: 'Apple iPhone', models: ['iPhone 15 Pro Max', 'iPhone 15 Pro', 'iPhone 15', 'iPhone 14 Pro Max', 'iPhone 14', 'iPhone 13', 'iPhone 12'] },
+        { id: 'b_mob_samsung', name: 'Samsung Galaxy', models: ['Galaxy S24 Ultra', 'Galaxy S24+', 'Galaxy S23 Ultra', 'Galaxy Z Fold 5', 'Galaxy Z Flip 5', 'Galaxy A54'] },
+        { id: 'b_mob_oneplus', name: 'OnePlus', models: ['OnePlus 12', 'OnePlus 12R', 'OnePlus 11', 'OnePlus Nord 3'] },
+        { id: 'b_mob_pixel', name: 'Google Pixel', models: ['Pixel 8 Pro', 'Pixel 8', 'Pixel 7a', 'Pixel 6 Pro'] },
+        { id: 'b_mob_xiaomi', name: 'Xiaomi / Redmi', models: ['Xiaomi 14 Pro', 'Redmi Note 13 Pro+', 'Poco F5 Pro'] },
+        { id: 'b_mob_vivo', name: 'Vivo', models: ['Vivo X100 Pro', 'Vivo V30 Pro', 'Vivo Y200'] },
+        { id: 'b_mob_oppo', name: 'Oppo', models: ['Oppo Reno 11 Pro', 'Oppo Find N3 Flip'] },
+      ],
+    },
+    tablet: {
+      brands: [
+        { id: 'b_tab_apple', name: 'Apple iPad', models: ['iPad Pro 12.9" M2', 'iPad Pro 11" M2', 'iPad Air 5th Gen', 'iPad 10th Gen', 'iPad Mini 6'] },
+        { id: 'b_tab_samsung', name: 'Samsung Galaxy Tab', models: ['Galaxy Tab S9 Ultra', 'Galaxy Tab S9+', 'Galaxy Tab S8', 'Galaxy Tab A9+'] },
+        { id: 'b_tab_lenovo', name: 'Lenovo Tab', models: ['Tab P12 Pro', 'Tab M10 Plus Gen 3'] },
+        { id: 'b_tab_oneplus', name: 'OnePlus Pad', models: ['OnePlus Pad 11.6"', 'OnePlus Pad Go'] },
+      ],
+    },
+    printer: {
+      brands: [
+        { id: 'b_prn_hp', name: 'HP Printer', models: ['LaserJet Pro MFP M428fdw', 'DeskJet Ink Advantage 2776', 'Smart Tank 580'] },
+        { id: 'b_prn_canon', name: 'Canon Printer', models: ['PIXMA G3010 Ink Tank', 'imageCLASS MF244dw', 'MAXIFY GX6070'] },
+        { id: 'b_prn_epson', name: 'Epson Printer', models: ['EcoTank L3250 WiFi', 'EcoTank L3150', 'WorkForce Pro WF-C5790'] },
+        { id: 'b_prn_brother', name: 'Brother Printer', models: ['DCP-L2541DW Auto Duplex', 'HL-L2321D Laser', 'MFC-T920DW'] },
+      ],
+    },
+    router: {
+      brands: [
+        { id: 'b_rtr_tplink', name: 'TP-Link', models: ['Archer AX73 WiFi 6', 'Archer C6 AC1200', 'Deco X50 Mesh (3-Pack)'] },
+        { id: 'b_rtr_netgear', name: 'Netgear', models: ['Nighthawk AX5400 (RAX50)', 'Orbi WiFi 6 Mesh (RBK752)'] },
+        { id: 'b_rtr_asus', name: 'ASUS Router', models: ['RT-AX88U Pro AX6000', 'ROG Rapture GT-AXE16000'] },
+        { id: 'b_rtr_dlink', name: 'D-Link', models: ['DIR-825 AC1200', 'EXO AX1500 Mesh'] },
+      ],
+    },
+    camera: {
+      brands: [
+        { id: 'b_cam_canon', name: 'Canon EOS', models: ['EOS R6 Mark II Mirrorless', 'EOS 1500D DSLR', 'EOS 90D', 'PowerShot G7 X Mark III'] },
+        { id: 'b_cam_nikon', name: 'Nikon Z / D', models: ['Nikon Z6 II Mirrorless', 'Nikon Z50', 'Nikon D5600 DSLR', 'Nikon D7500'] },
+        { id: 'b_cam_sony', name: 'Sony Alpha', models: ['Alpha 7 IV Full-Frame', 'Alpha 6700 APS-C', 'ZV-E10 Vlog Camera', 'Cyber-shot RX100 VII'] },
+        { id: 'b_cam_fuji', name: 'Fujifilm', models: ['Fujifilm X-T5', 'Fujifilm X-S20', 'Fujifilm X100V'] },
+      ],
+    },
+    gaming_console: {
+      brands: [
+        { id: 'b_con_sony', name: 'Sony PlayStation', models: ['PlayStation 5 Disc Edition', 'PlayStation 5 Digital Edition', 'PlayStation 4 Pro 1TB', 'PlayStation 4 Slim'] },
+        { id: 'b_con_ms', name: 'Microsoft Xbox', models: ['Xbox Series X 1TB', 'Xbox Series S 512GB', 'Xbox One X 1TB'] },
+        { id: 'b_con_nintendo', name: 'Nintendo', models: ['Nintendo Switch OLED', 'Nintendo Switch Lite', 'Nintendo Switch V2'] },
+      ],
+    },
+    television: {
+      brands: [
+        { id: 'b_tv_samsung', name: 'Samsung TV', models: ['Neo QLED 4K 65"', 'Crystal 4K UHD 55"', 'OLED 4K 55"', 'The Frame QLED'] },
+        { id: 'b_tv_sony', name: 'Sony Bravia', models: ['Bravia XR OLED 55" A80L', 'Bravia Google TV 43" X74L', 'Bravia 4K 65" X80L'] },
+        { id: 'b_tv_lg', name: 'LG TV', models: ['OLED C3 4K 55"', 'QNED 4K 65"', 'Nanocell 4K 50"'] },
+        { id: 'b_tv_mi', name: 'Xiaomi / Mi TV', models: ['Xiaomi Smart TV X 55"', 'Mi TV 4X 50"', 'Xiaomi OLED Vision'] },
+      ],
+    },
+    air_conditioner: {
+      brands: [
+        { id: 'b_ac_daikin', name: 'Daikin AC', models: ['Inverter Split AC 1.5 Ton 5 Star', 'Inverter Split AC 1 Ton 3 Star', 'Fixed Speed Window AC 1.5 Ton'] },
+        { id: 'b_ac_voltas', name: 'Voltas AC', models: ['Adjustable Inverter Split AC 1.5 Ton 5 Star', 'Window AC 1.5 Ton 3 Star'] },
+        { id: 'b_ac_bluestar', name: 'Blue Star AC', models: ['Heavy Duty Inverter Split AC 1.5 Ton', 'Window AC 1 Ton'] },
+        { id: 'b_ac_lg', name: 'LG AC', models: ['Dual Inverter Split AC 1.5 Ton 5 Star AI', 'Dual Inverter Window AC 1.5 Ton'] },
+      ],
+    },
+    refrigerator: {
+      brands: [
+        { id: 'b_frg_lg', name: 'LG Refrigerator', models: ['Smart Inverter Double Door 260L', 'Side-by-Side InstaView 674L', 'Single Door 190L'] },
+        { id: 'b_frg_samsung', name: 'Samsung Refrigerator', models: ['Convertible 5-in-1 Double Door 301L', 'Family Hub Side-by-Side 650L', 'Single Door Digital Inverter 198L'] },
+        { id: 'b_frg_whirlpool', name: 'Whirlpool', models: ['Intellifresh Convertible 265L', 'Royal Triple Door 300L'] },
+      ],
+    },
+  };
+
+  const DEFAULT_FALLBACK_DEVICE_TYPES = [
+    { id: 'dt_laptop', name: 'Laptop', code: 'laptop', icon: '💻', is_enabled: true, is_archived: false, display_order: 1 },
+    { id: 'dt_desktop', name: 'Desktop', code: 'desktop', icon: '🖥️', is_enabled: true, is_archived: false, display_order: 2 },
+    { id: 'dt_gaming_pc', name: 'Gaming PC', code: 'gaming_pc', icon: '🎮', is_enabled: true, is_archived: false, display_order: 3 },
+    { id: 'dt_mobile', name: 'Mobile', code: 'mobile', icon: '📱', is_enabled: true, is_archived: false, display_order: 4 },
+    { id: 'dt_tablet', name: 'Tablet', code: 'tablet', icon: '📱', is_enabled: true, is_archived: false, display_order: 5 },
+    { id: 'dt_printer', name: 'Printer', code: 'printer', icon: '🖨️', is_enabled: true, is_archived: false, display_order: 6 },
+    { id: 'dt_router', name: 'Router', code: 'router', icon: '🌐', is_enabled: true, is_archived: false, display_order: 7 },
+    { id: 'dt_camera', name: 'Camera', code: 'camera', icon: '📷', is_enabled: true, is_archived: false, display_order: 8 },
+    { id: 'dt_gaming_console', name: 'Gaming Console', code: 'gaming_console', icon: '🕹️', is_enabled: true, is_archived: false, display_order: 9 },
+    { id: 'dt_television', name: 'Television', code: 'television', icon: '📺', is_enabled: false, is_archived: false, display_order: 10 },
+    { id: 'dt_refrigerator', name: 'Refrigerator', code: 'refrigerator', icon: '🧊', is_enabled: false, is_archived: false, display_order: 11 },
+    { id: 'dt_air_conditioner', name: 'Air Conditioner', code: 'air_conditioner', icon: '❄️', is_enabled: false, is_archived: false, display_order: 12 },
+    { id: 'dt_washing_machine', name: 'Washing Machine', code: 'washing_machine', icon: '🧺', is_enabled: false, is_archived: false, display_order: 13 },
+    { id: 'dt_microwave', name: 'Microwave', code: 'microwave', icon: '🍿', is_enabled: false, is_archived: false, display_order: 14 },
+    { id: 'dt_water_purifier', name: 'Water Purifier', code: 'water_purifier', icon: '💧', is_enabled: false, is_archived: false, display_order: 15 },
+    { id: 'dt_smart_watch', name: 'Smart Watch', code: 'smart_watch', icon: '⌚', is_enabled: false, is_archived: false, display_order: 16 },
+  ];
+
+  // Fetch device types dynamically from DB with fallback
   useEffect(() => {
     async function loadDeviceTypes() {
       try {
@@ -340,17 +466,15 @@ export const RepairBookingWizard: React.FC = () => {
           .select('*')
           .eq('is_archived', false)
           .order('display_order', { ascending: true });
-        
-        if (data && data.length > 0) {
-          setDeviceTypes(data);
-          const activeItem = data.find((d: any) => d.is_enabled && d.code === 'laptop') || data.find((d: any) => d.is_enabled) || data[0];
-          setSelectedDeviceType(activeItem);
-        } else {
-          setDeviceTypes([]);
-          setSelectedDeviceType(null);
-        }
+
+        const finalTypes = data && data.length > 0 ? data : DEFAULT_FALLBACK_DEVICE_TYPES;
+        setDeviceTypes(finalTypes);
+        const activeItem = finalTypes.find((d: any) => d.is_enabled && d.code === 'laptop') || finalTypes.find((d: any) => d.is_enabled) || finalTypes[0];
+        setSelectedDeviceType(activeItem);
       } catch (err) {
-        console.error('Failed to load device_types:', err);
+        console.error('Failed to load device_types, using fallback:', err);
+        setDeviceTypes(DEFAULT_FALLBACK_DEVICE_TYPES);
+        setSelectedDeviceType(DEFAULT_FALLBACK_DEVICE_TYPES[0]);
       }
     }
     loadDeviceTypes();
@@ -359,32 +483,41 @@ export const RepairBookingWizard: React.FC = () => {
   // Fetch device brands dynamically when selectedDeviceType changes
   useEffect(() => {
     async function loadBrands() {
-      if (!selectedDeviceType || !selectedDeviceType.id) {
+      if (!selectedDeviceType) {
         setDeviceBrands([]);
         setSelectedBrandObj(null);
         setBrand('');
         return;
       }
-      try {
-        const { data } = await (supabase
-          .from('device_brands') as any)
-          .select('*')
-          .eq('device_type_id', selectedDeviceType.id)
-          .eq('is_enabled', true)
-          .eq('is_archived', false)
-          .order('display_order', { ascending: true });
 
-        if (data && data.length > 0) {
-          setDeviceBrands(data);
-          setSelectedBrandObj((data as any[])[0]);
-          setBrand((data as any[])[0].name);
-        } else {
-          setDeviceBrands([]);
-          setSelectedBrandObj(null);
-          setBrand('');
+      const deviceCode = (selectedDeviceType.code || selectedDeviceType.name || 'laptop').toLowerCase().replace(/\s+/g, '_');
+      const fallbackEntry = CATALOG_DICTIONARY[deviceCode] || CATALOG_DICTIONARY['laptop'];
+
+      try {
+        let fetchedData: any[] = [];
+        if (selectedDeviceType.id) {
+          const { data } = await (supabase
+            .from('device_brands') as any)
+            .select('*')
+            .eq('device_type_id', selectedDeviceType.id)
+            .eq('is_enabled', true)
+            .eq('is_archived', false)
+            .order('display_order', { ascending: true });
+
+          if (data && data.length > 0) {
+            fetchedData = data;
+          }
         }
+
+        const finalBrands = fetchedData.length > 0 ? fetchedData : fallbackEntry.brands;
+        setDeviceBrands(finalBrands);
+        setSelectedBrandObj(finalBrands[0]);
+        setBrand(finalBrands[0].name);
       } catch (err) {
-        console.error('Failed to load brands:', err);
+        console.error('Failed to load brands, using catalog dictionary:', err);
+        setDeviceBrands(fallbackEntry.brands);
+        setSelectedBrandObj(fallbackEntry.brands[0]);
+        setBrand(fallbackEntry.brands[0].name);
       }
     }
     loadBrands();
@@ -393,33 +526,62 @@ export const RepairBookingWizard: React.FC = () => {
   // Fetch models dynamically when selectedBrandObj changes
   useEffect(() => {
     async function loadModels() {
-      if (!selectedBrandObj || !selectedBrandObj.id) {
+      if (!selectedBrandObj) {
         setDeviceModels([]);
         setModel('');
         return;
       }
-      try {
-        const { data } = await (supabase
-          .from('device_models') as any)
-          .select('*')
-          .eq('brand_id', selectedBrandObj.id)
-          .eq('is_enabled', true)
-          .eq('is_archived', false)
-          .order('display_order', { ascending: true });
 
-        if (data && data.length > 0) {
-          setDeviceModels(data);
-          setModel((data as any[])[0].name);
+      try {
+        let fetchedModels: any[] = [];
+
+        if (selectedBrandObj.models && Array.isArray(selectedBrandObj.models)) {
+          fetchedModels = selectedBrandObj.models.map((mName: string, idx: number) => ({
+            id: `m_${selectedBrandObj.id || 'b'}_${idx}`,
+            name: mName,
+          }));
+        } else if (selectedBrandObj.id) {
+          const { data } = await (supabase
+            .from('device_models') as any)
+            .select('*')
+            .eq('brand_id', selectedBrandObj.id)
+            .eq('is_enabled', true)
+            .eq('is_archived', false)
+            .order('display_order', { ascending: true });
+
+          if (data && data.length > 0) {
+            fetchedModels = data;
+          }
+        }
+
+        if (fetchedModels.length === 0) {
+          const deviceCode = (selectedDeviceType?.code || 'laptop').toLowerCase().replace(/\s+/g, '_');
+          const fallbackEntry = CATALOG_DICTIONARY[deviceCode] || CATALOG_DICTIONARY['laptop'];
+          const matchedBrand = fallbackEntry.brands.find(
+            (b) => b.name.toLowerCase() === selectedBrandObj.name?.toLowerCase()
+          );
+          if (matchedBrand && matchedBrand.models) {
+            fetchedModels = matchedBrand.models.map((mName: string, idx: number) => ({
+              id: `m_fb_${idx}`,
+              name: mName,
+            }));
+          }
+        }
+
+        setDeviceModels(fetchedModels);
+        if (fetchedModels.length > 0) {
+          setModel(fetchedModels[0].name);
         } else {
-          setDeviceModels([]);
           setModel('');
         }
       } catch (err) {
         console.error('Failed to load models:', err);
+        setDeviceModels([]);
+        setModel('');
       }
     }
     loadModels();
-  }, [selectedBrandObj]);
+  }, [selectedBrandObj, selectedDeviceType]);
 
   // Load coordinates and parse address label when a saved address is selected
   useEffect(() => {
@@ -1188,7 +1350,7 @@ export const RepairBookingWizard: React.FC = () => {
                 }}
               >
                 {deviceBrands.map((b) => (
-                  <option key={b.id || b.code} value={b.id}>
+                  <option key={b.id || b.code || b.name} value={b.id || b.name}>
                     {b.name}
                   </option>
                 ))}
