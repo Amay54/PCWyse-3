@@ -302,6 +302,9 @@ export const CustomerDashboard: React.FC = () => {
   const getPickupOtpForRepair = (repair: any) => {
     if (!repair || !profile) return null;
 
+    if (repair.pickup_otp) {
+      return repair.pickup_otp;
+    }
     if (repair.customer_pickup_otp) {
       return repair.customer_pickup_otp;
     }
@@ -310,7 +313,7 @@ export const CustomerDashboard: React.FC = () => {
     const matchingNotif = customerNotifications.find((n: any) =>
       n.user_id === profile.id &&
       (n.repair_id === repair.id || (n.message && n.message.includes(repair.id.slice(0, 8)))) &&
-      (n.message?.includes('Pickup Verification OTP') || n.metadata?.pickup_otp)
+      (n.message?.includes('Pickup Verification OTP') || n.metadata?.pickup_otp || n.title?.includes('Pickup'))
     );
 
     if (matchingNotif?.metadata?.pickup_otp) {
@@ -328,6 +331,9 @@ export const CustomerDashboard: React.FC = () => {
   const getDeliveryOtpForRepair = (repair: any) => {
     if (!repair || !profile) return null;
 
+    if (repair.delivery_otp) {
+      return repair.delivery_otp;
+    }
     if (repair.customer_delivery_otp) {
       return repair.customer_delivery_otp;
     }

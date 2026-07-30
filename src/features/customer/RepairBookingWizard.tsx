@@ -16,6 +16,7 @@ import { fileEngine } from '@/services/engines/fileEngine';
 import { auditEngine } from '@/utils/auditEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
 import { paymentEngine } from '@/services/engines/paymentEngine';
+import { otpEngine } from '@/services/engines/otpEngine';
 const Map = React.lazy(() => import('@/components/ui/Map'));
 const TOMORROW_DATE_STRING = new Date(Date.now() + 86400000).toISOString().split('T')[0];
 
@@ -1089,6 +1090,13 @@ export const RepairBookingWizard: React.FC = () => {
         }
       } catch (notifErr) {
         console.error('[DIAGNOSTIC] notifications trigger failed:', notifErr);
+      }
+
+      // 8. Idempotently generate Customer Pickup OTP for doorstep verification
+      try {
+        await otpEngine.getOrGenerateOtp(repairId, 'pickup');
+      } catch (otpErr) {
+        console.warn('Pickup OTP auto-generation warning:', otpErr);
       }
 
       // Note: Dispatch is handled entirely on the backend via PostgreSQL AFTER INSERT trigger (SECURITY DEFINER)

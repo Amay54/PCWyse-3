@@ -109,9 +109,9 @@ const CustomerImagesGallery: React.FC<CustomerImagesGalleryProps> = ({ imageUrl,
 
   if (!imageUrl && !videoUrl) {
     return (
-      <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 text-xs">
+      <div className="bg-slate-50 p-3 rounded-lg border border-slate-200 text-xs">
         <p className="text-[10px] font-bold uppercase text-slate-400">Customer Attachments</p>
-        <p className="text-slate-400 italic mt-1">No images or video uploaded by customer during booking.</p>
+        <p className="text-slate-500 font-medium mt-1">No customer images uploaded.</p>
       </div>
     );
   }
@@ -136,7 +136,7 @@ const CustomerImagesGallery: React.FC<CustomerImagesGalleryProps> = ({ imageUrl,
                   setZoomLevel(1);
                   setRotation(0);
                 }}
-                className="h-24 bg-slate-200 rounded-lg overflow-hidden border border-slate-300 shadow-sm cursor-pointer relative group hover:ring-2 hover:ring-indigo-500 transition-all"
+                className="h-24 bg-slate-200 rounded-lg overflow-hidden border border-slate-300 shadow-sm cursor-pointer relative group hover:ring-2 hover:ring-indigo-500 transition-all flex items-center justify-center"
               >
                 <img
                   src={img.resolvedUrl}
@@ -158,10 +158,17 @@ const CustomerImagesGallery: React.FC<CustomerImagesGalleryProps> = ({ imageUrl,
                       } catch {
                         // ignore
                       }
-                      target.src = 'https://images.unsplash.com/photo-1588702547919-26089e690ecc?auto=format&fit=crop&w=400&q=80';
+                    }
+                    target.style.display = 'none';
+                    if (target.nextSibling) {
+                      (target.nextSibling as HTMLElement).style.display = 'flex';
                     }
                   }}
                 />
+                <div className="hidden absolute inset-0 bg-slate-100 flex flex-col items-center justify-center p-2 text-center text-[10px] text-slate-500 font-bold border border-slate-200 rounded-lg">
+                  <span className="text-slate-400">📷</span>
+                  <span className="mt-1">Image unavailable</span>
+                </div>
                 <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs">
                   🔍 Zoom / View
                 </div>
