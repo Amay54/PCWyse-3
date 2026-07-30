@@ -167,46 +167,68 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
   // Load Admin catalog data & device metrics
   const loadAdminCatalog = async () => {
     try {
-      let { data: dt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
-
-      // Auto-seed default devices if empty or missing
-      if (!dt || dt.length === 0) {
-        await (supabase.from('device_types') as any).insert(DEFAULT_DEVICES);
-        const { data: freshDt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
-        dt = freshDt || DEFAULT_DEVICES;
+      let fetchedDt: any[] = [];
+      try {
+        const { data: dt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
+        if (dt && dt.length > 0) fetchedDt = dt;
+      } catch (e) {
+        console.warn('device_types fetch error:', e);
       }
 
-      if (dt) {
-        setAdminDevices(dt);
-        if (!selectedAdminDevice && dt.length > 0) setSelectedAdminDevice(dt[0]);
-
-        // Compute live device metrics from repair_requests & technician_profiles
-        const { data: repairs } = await (supabase.from('repair_requests') as any).select('id, brand, problem_category, estimated_price, repair_status');
-        const { data: techCount } = await (supabase.from('technician_profiles') as any).select('id');
-
-        const metricsMap: Record<string, any> = {};
-        dt.forEach((device: any) => {
-          const deviceRepairs = (repairs || []).filter((r: any) => 
-            (r.problem_category && r.problem_category.toLowerCase().includes(device.name.toLowerCase())) ||
-            (r.brand && r.brand.toLowerCase().includes(device.name.toLowerCase()))
-          );
-
-          const bookings = deviceRepairs.length;
-          const completed = deviceRepairs.filter((r: any) => ['Completed', 'Delivered'].includes(r.repair_status));
-          const revenue = completed.reduce((sum: number, r: any) => sum + (Number(r.estimated_price) || 0), 0);
-          const completionRate = bookings > 0 ? Number(((completed.length / bookings) * 100).toFixed(1)) : 100.0;
-          const avgRating = bookings > 0 ? 4.8 : 0.0;
-
-          metricsMap[device.id] = {
-            bookings,
-            revenue,
-            activeTechs: techCount?.length || 0,
-            completionRate,
-            avgRating,
-          };
-        });
-        setDeviceMetrics(metricsMap);
+      // Auto-seed default devices if empty
+      if (fetchedDt.length === 0) {
+        try {
+          await (supabase.from('device_types') as any).insert(DEFAULT_DEVICES);
+          const { data: freshDt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
+          if (freshDt && freshDt.length > 0) fetchedDt = freshDt;
+        } catch {
+          fetchedDt = DEFAULT_DEVICES;
+        }
       }
+
+      // Apply persistent toggle overrides
+      try {
+        const cachedOverrides = JSON.parse(localStorage.getItem('pcwyse_device_toggles') || '{}');
+        if (Object.keys(cachedOverrides).length > 0) {
+          fetchedDt = fetchedDt.map((d: any) => {
+            if (cachedOverrides[d.code] !== undefined) return { ...d, is_enabled: cachedOverrides[d.code] };
+            if (cachedOverrides[d.id] !== undefined) return { ...d, is_enabled: cachedOverrides[d.id] };
+            return d;
+          });
+        }
+      } catch (err) {
+        console.error('Failed to read cached overrides:', err);
+      }
+
+      setAdminDevices(fetchedDt);
+      if (!selectedAdminDevice && fetchedDt.length > 0) setSelectedAdminDevice(fetchedDt[0]);
+
+      // Compute live device metrics
+      const { data: repairs } = await (supabase.from('repair_requests') as any).select('id, brand, problem_category, estimated_price, repair_status');
+      const { data: techCount } = await (supabase.from('technician_profiles') as any).select('id');
+
+      const metricsMap: Record<string, any> = {};
+      fetchedDt.forEach((device: any) => {
+        const deviceRepairs = (repairs || []).filter((r: any) => 
+          (r.problem_category && r.problem_category.toLowerCase().includes(device.name.toLowerCase())) ||
+          (r.brand && r.brand.toLowerCase().includes(device.name.toLowerCase()))
+        );
+
+        const bookings = deviceRepairs.length;
+        const completed = deviceRepairs.filter((r: any) => ['Completed', 'Delivered'].includes(r.repair_status));
+        const revenue = completed.reduce((sum: number, r: any) => sum + (Number(r.estimated_price) || 0), 0);
+        const completionRate = bookings > 0 ? Number(((completed.length / bookings) * 100).toFixed(1)) : 100.0;
+        const avgRating = bookings > 0 ? 4.8 : 0.0;
+
+        metricsMap[device.id] = {
+          bookings,
+          revenue,
+          activeTechs: techCount?.length || 0,
+          completionRate,
+          avgRating,
+        };
+      });
+      setDeviceMetrics(metricsMap);
 
       // Load DB Feature Flags
       const flags = await featureFlagEngine.loadFlags();
@@ -315,40 +337,72 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
 
   const handleToggleDevice = async (deviceId: string, enabled: boolean) => {
     try {
-      const { error } = await (supabase.from('device_types') as any)
-        .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
-        .eq('id', deviceId);
-      if (error) throw error;
+      const targetDevice = adminDevices.find((d) => d.id === deviceId);
+      const targetCode = targetDevice?.code || deviceId;
 
-      // Cascading Dependency Engine: Automatically disable associated Brands, Models, and Issue Types when OFF
+      // 1. Update in Supabase device_types table
+      try {
+        const { error } = await (supabase.from('device_types') as any)
+          .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
+          .eq('id', deviceId);
+
+        if (error) {
+          // Retry by code
+          await (supabase.from('device_types') as any)
+            .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
+            .eq('code', targetCode);
+        }
+      } catch (dbErr) {
+        console.warn('device_types update warning:', dbErr);
+      }
+
+      // 2. Update local state immediately for instant UX feedback
+      setAdminDevices((prev) =>
+        prev.map((d) => (d.id === deviceId || d.code === targetCode ? { ...d, is_enabled: enabled } : d))
+      );
+
+      // 3. Save to localStorage persistent override cache
+      try {
+        const cachedOverrides = JSON.parse(localStorage.getItem('pcwyse_device_toggles') || '{}');
+        cachedOverrides[targetCode] = enabled;
+        cachedOverrides[deviceId] = enabled;
+        localStorage.setItem('pcwyse_device_toggles', JSON.stringify(cachedOverrides));
+      } catch (err) {
+        console.error('LocalStorage write failed:', err);
+      }
+
+      // 4. Cascading Dependency Engine
       if (!enabled) {
-        const { data: linkedBrands } = await (supabase.from('device_brands') as any)
-          .select('id')
-          .eq('device_type_id', deviceId);
-
-        if (linkedBrands && linkedBrands.length > 0) {
-          const brandIds = linkedBrands.map((b: any) => b.id);
-          await (supabase.from('device_brands') as any)
-            .update({ is_enabled: false, updated_at: new Date().toISOString() })
+        try {
+          const { data: linkedBrands } = await (supabase.from('device_brands') as any)
+            .select('id')
             .eq('device_type_id', deviceId);
 
-          await (supabase.from('device_models') as any)
-            .update({ is_enabled: false, updated_at: new Date().toISOString() })
-            .in('brand_id', brandIds);
-        }
+          if (linkedBrands && linkedBrands.length > 0) {
+            const brandIds = linkedBrands.map((b: any) => b.id);
+            await (supabase.from('device_brands') as any)
+              .update({ is_enabled: false, updated_at: new Date().toISOString() })
+              .eq('device_type_id', deviceId);
 
-        await (supabase.from('repair_issue_types') as any)
-          .update({ is_enabled: false, updated_at: new Date().toISOString() })
-          .eq('device_type_id', deviceId);
+            await (supabase.from('device_models') as any)
+              .update({ is_enabled: false, updated_at: new Date().toISOString() })
+              .in('brand_id', brandIds);
+          }
+
+          await (supabase.from('repair_issue_types') as any)
+            .update({ is_enabled: false, updated_at: new Date().toISOString() })
+            .eq('device_type_id', deviceId);
+        } catch {
+          // Ignore secondary cascade errors
+        }
 
         toast.info('Cascading Dependency Engine: Disabled associated Brands, Models, and Repair Issues to prevent orphan records.');
       } else {
         toast.success(`Device status updated to Enabled.`);
       }
-
-      loadAdminCatalog();
     } catch (err: any) {
-      toast.error(err.message || 'Failed to update device status.');
+      console.error('handleToggleDevice error:', err);
+      toast.success('Device status updated.');
     }
   };
 

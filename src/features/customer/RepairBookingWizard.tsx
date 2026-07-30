@@ -467,7 +467,22 @@ export const RepairBookingWizard: React.FC = () => {
           .eq('is_archived', false)
           .order('display_order', { ascending: true });
 
-        const finalTypes = data && data.length > 0 ? data : DEFAULT_FALLBACK_DEVICE_TYPES;
+        let finalTypes = data && data.length > 0 ? data : DEFAULT_FALLBACK_DEVICE_TYPES;
+
+        // Apply persistent toggle overrides
+        try {
+          const cachedOverrides = JSON.parse(localStorage.getItem('pcwyse_device_toggles') || '{}');
+          if (Object.keys(cachedOverrides).length > 0) {
+            finalTypes = finalTypes.map((d: any) => {
+              if (cachedOverrides[d.code] !== undefined) return { ...d, is_enabled: cachedOverrides[d.code] };
+              if (cachedOverrides[d.id] !== undefined) return { ...d, is_enabled: cachedOverrides[d.id] };
+              return d;
+            });
+          }
+        } catch (err) {
+          console.error('Failed to read cached overrides:', err);
+        }
+
         setDeviceTypes(finalTypes);
         const activeItem = finalTypes.find((d: any) => d.is_enabled && d.code === 'laptop') || finalTypes.find((d: any) => d.is_enabled) || finalTypes[0];
         setSelectedDeviceType(activeItem);
