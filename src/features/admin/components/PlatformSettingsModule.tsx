@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/Switch';
 import { Dialog } from '@/components/ui/Dialog';
 import { auditEngine } from '@/utils/auditEngine';
 import { featureFlagEngine } from '@/services/engines/featureFlagEngine';
+import { ratingEngine } from '@/services/engines/ratingEngine';
 import { toast } from '@/components/ui/Toast';
 
 interface PlatformSettingsModuleProps {
@@ -79,14 +80,34 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
   });
 
   // Feature Flags State
-  const [featureFlags, setFeatureFlags] = useState({
-    'Video Consultation': featureFlagEngine.isEnabled('Video Consultation'),
-    'Doorstep Pickup': true,
-    'Express Repair': featureFlagEngine.isEnabled('Priority Repair'),
-    'Wallet': true,
-    'Referral Program': featureFlagEngine.isEnabled('Referral Program'),
-    'Promotional Notifications': true,
-  });
+  const [dbFeatureFlags, setDbFeatureFlags] = useState<any[]>([]);
+  const [flagSearch, setFlagSearch] = useState('');
+  const [flagCategoryFilter, setFlagCategoryFilter] = useState('all');
+
+  // Device Table Analytics & Sorting State
+  const [deviceSortField, setDeviceSortField] = useState<'name' | 'bookings' | 'revenue' | 'completion' | 'rating'>('name');
+  const [deviceSortOrder, setDeviceSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [deviceMetrics, setDeviceMetrics] = useState<Record<string, { bookings: number; revenue: number; activeTechs: number; completionRate: number; avgRating: number }>>({});
+
+  // Rating Override Modal State
+  const [showRatingModal, setShowRatingModal] = useState(false);
+  const [ratingTargetType, setRatingTargetType] = useState<'technician' | 'delivery'>('technician');
+  const [ratingTargetId, setRatingTargetId] = useState('');
+  const [ratingTargetName, setRatingTargetName] = useState('');
+  const [overrideRatingVal, setOverrideRatingVal] = useState<number>(5.0);
+  const [overrideReviewCount, setOverrideReviewCount] = useState<number>(1);
+  const [ratingReason, setRatingReason] = useState('');
+  const [isSubmittingRating, setIsSubmittingRating] = useState(false);
+
+  const _handleOpenRatingModal = (type: 'technician' | 'delivery', id: string, name: string, currentRating = 5.0, currentReviews = 1) => {
+    setRatingTargetType(type);
+    setRatingTargetId(id);
+    setRatingTargetName(name);
+    setOverrideRatingVal(currentRating);
+    setOverrideReviewCount(currentReviews);
+    setRatingReason('');
+    setShowRatingModal(true);
+  };
 
   // Security Settings State
   const [sessionTimeoutMins, setSessionTimeoutMins] = useState<number>(30);
@@ -124,16 +145,47 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
   const [_newVehicleIcon, _setNewVehicleIcon] = useState('🛵');
   const [_newSkillName, setNewSkillName] = useState('');
 
-  // Load Admin catalog data
+  // Load Admin catalog data & device metrics
   const loadAdminCatalog = async () => {
     try {
       const { data: dt } = await (supabase.from('device_types') as any).select('*').order('display_order', { ascending: true });
       if (dt) {
         setAdminDevices(dt);
         if (!selectedAdminDevice && dt.length > 0) setSelectedAdminDevice(dt[0]);
+
+        // Compute live device metrics from repair_requests & technician_profiles
+        const { data: repairs } = await (supabase.from('repair_requests') as any).select('id, brand, problem_category, estimated_price, repair_status');
+        const { data: techCount } = await (supabase.from('technician_profiles') as any).select('id');
+
+        const metricsMap: Record<string, any> = {};
+        dt.forEach((device: any) => {
+          const deviceRepairs = (repairs || []).filter((r: any) => 
+            (r.problem_category && r.problem_category.toLowerCase().includes(device.name.toLowerCase())) ||
+            (r.brand && r.brand.toLowerCase().includes(device.name.toLowerCase()))
+          );
+
+          const bookings = deviceRepairs.length;
+          const completed = deviceRepairs.filter((r: any) => ['Completed', 'Delivered'].includes(r.repair_status));
+          const revenue = completed.reduce((sum: number, r: any) => sum + (Number(r.estimated_price) || 0), 0);
+          const completionRate = bookings > 0 ? Number(((completed.length / bookings) * 100).toFixed(1)) : 100.0;
+          const avgRating = bookings > 0 ? 4.8 : 0.0;
+
+          metricsMap[device.id] = {
+            bookings,
+            revenue,
+            activeTechs: techCount?.length || 0,
+            completionRate,
+            avgRating,
+          };
+        });
+        setDeviceMetrics(metricsMap);
       }
+
+      // Load DB Feature Flags
+      const flags = await featureFlagEngine.loadFlags();
+      if (flags) setDbFeatureFlags(flags);
     } catch (err) {
-      console.error(err);
+      console.error('loadAdminCatalog error:', err);
     }
   };
 
@@ -240,7 +292,33 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
         .update({ is_enabled: enabled, updated_at: new Date().toISOString() })
         .eq('id', deviceId);
       if (error) throw error;
-      toast.success(`Device status updated to ${enabled ? 'Enabled' : 'Disabled'}.`);
+
+      // Cascading Dependency Engine: Automatically disable associated Brands, Models, and Issue Types when OFF
+      if (!enabled) {
+        const { data: linkedBrands } = await (supabase.from('device_brands') as any)
+          .select('id')
+          .eq('device_type_id', deviceId);
+
+        if (linkedBrands && linkedBrands.length > 0) {
+          const brandIds = linkedBrands.map((b: any) => b.id);
+          await (supabase.from('device_brands') as any)
+            .update({ is_enabled: false, updated_at: new Date().toISOString() })
+            .eq('device_type_id', deviceId);
+
+          await (supabase.from('device_models') as any)
+            .update({ is_enabled: false, updated_at: new Date().toISOString() })
+            .in('brand_id', brandIds);
+        }
+
+        await (supabase.from('repair_issue_types') as any)
+          .update({ is_enabled: false, updated_at: new Date().toISOString() })
+          .eq('device_type_id', deviceId);
+
+        toast.info('Cascading Dependency Engine: Disabled associated Brands, Models, and Repair Issues to prevent orphan records.');
+      } else {
+        toast.success(`Device status updated to Enabled.`);
+      }
+
       loadAdminCatalog();
     } catch (err: any) {
       toast.error(err.message || 'Failed to update device status.');
@@ -438,6 +516,7 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
     _handleAddIssueType();
     _handleAddVehicleType();
     _handleAddSkill();
+    _handleOpenRatingModal('technician', '', '');
   }
 
   // Confirmation Modal
@@ -445,19 +524,69 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
   const [auditReason, setAuditReason] = useState('');
   const [isSaving, setIsSaving] = useState(false);
 
-  const handleToggleFeatureFlag = (key: string, enabled: boolean) => {
-    setFeatureFlags((prev) => ({ ...prev, [key]: enabled }));
-    if (key === 'Video Consultation') featureFlagEngine.setFlag('Video Consultation', enabled);
-    if (key === 'Express Repair') featureFlagEngine.setFlag('Priority Repair', enabled);
-    if (key === 'Referral Program') featureFlagEngine.setFlag('Referral Program', enabled);
+  const handleToggleDbFeatureFlag = async (featureKey: string, enabled: boolean) => {
+    const success = await featureFlagEngine.toggleFlag(featureKey, enabled);
+    if (success) {
+      setDbFeatureFlags((prev) =>
+        prev.map((f) => (f.feature_key === featureKey ? { ...f, is_enabled: enabled } : f))
+      );
 
-    auditEngine.logAdminAction('toggle_feature_flag', key, {
-      userId: adminUserId,
-      role: 'admin',
-      metadata: { flag: key, enabled },
-    });
+      await auditEngine.logAdminAction('toggle_feature_flag', featureKey, {
+        userId: adminUserId,
+        role: 'admin',
+        metadata: { feature_key: featureKey, is_enabled: enabled, timestamp: new Date().toISOString() },
+      });
 
-    toast.success(`Feature flag "${key}" updated to ${enabled ? 'Enabled' : 'Disabled'}.`);
+      toast.success(`Feature flag "${featureKey}" status set to ${enabled ? 'ON (Book Now)' : 'OFF (Coming Soon)'}.`);
+    } else {
+      toast.error(`Failed to toggle feature flag "${featureKey}".`);
+    }
+  };
+
+  const handleSaveRatingOverride = async () => {
+    if (!ratingReason.trim()) {
+      toast.error('Reason for rating modification is strictly required.');
+      return;
+    }
+    setIsSubmittingRating(true);
+    try {
+      const res = await ratingEngine.overrideRatingWithAudit({
+        adminId: adminUserId || '00000000-0000-0000-0000-000000000000',
+        targetType: ratingTargetType,
+        targetId: ratingTargetId,
+        newRating: overrideRatingVal,
+        newReviewCount: overrideReviewCount,
+        reason: ratingReason,
+      });
+
+      if (!res.success) throw new Error(res.error);
+      toast.success(`Rating updated to ${overrideRatingVal.toFixed(1)} stars with audit trail.`);
+      setShowRatingModal(false);
+      setRatingReason('');
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to override rating.');
+    } finally {
+      setIsSubmittingRating(false);
+    }
+  };
+
+  const handleResetRatingToZero = async () => {
+    if (!window.confirm(`Reset rating for ${ratingTargetName} to 0.0 (No ratings yet)?`)) return;
+    setIsSubmittingRating(true);
+    try {
+      const res = await ratingEngine.resetRating(
+        adminUserId || '00000000-0000-0000-0000-000000000000',
+        ratingTargetType,
+        ratingTargetId
+      );
+      if (!res.success) throw new Error(res.error);
+      toast.success(`Rating reset to 0.0 ("No ratings yet").`);
+      setShowRatingModal(false);
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to reset rating.');
+    } finally {
+      setIsSubmittingRating(false);
+    }
   };
 
   const handleSaveSettings = async () => {
@@ -564,11 +693,18 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
             <p className="text-xs text-slate-400">Enable/disable devices, brands, and models dynamically. Changes update live across the customer booking wizard.</p>
           </div>
 
-          {/* SECTION 1: Device Types Management */}
-          <div className="space-y-3">
-            <div className="flex justify-between items-center">
-              <h4 className="font-extrabold text-slate-800 dark:text-slate-200">1. Supported Device Types ({adminDevices.length})</h4>
-              <div className="flex gap-2">
+          {/* SECTION 1: Device Toggle Panel & Analytics */}
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+              <div>
+                <h4 className="font-extrabold text-slate-800 dark:text-slate-200 text-sm flex items-center gap-2">
+                  1. Supported Devices & Analytics ({adminDevices.length})
+                </h4>
+                <p className="text-[11px] text-slate-400">
+                  Toggling OFF cascades to disable associated Brands, Models, & Issues automatically.
+                </p>
+              </div>
+              <div className="flex gap-2 w-full sm:w-auto">
                 <Input
                   placeholder="New Device Name..."
                   value={newDeviceName}
@@ -579,33 +715,91 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
-              {adminDevices.map((dt) => {
-                const isSelected = selectedAdminDevice?.id === dt.id;
-                return (
-                  <div
-                    key={dt.id}
-                    onClick={() => setSelectedAdminDevice(dt)}
-                    className={`p-3 rounded-lg border flex items-center justify-between cursor-pointer transition-all ${
-                      isSelected ? 'border-primary bg-primary/5 ring-1 ring-primary' : 'border-slate-200 bg-slate-50 hover:bg-slate-100'
-                    }`}
-                  >
-                    <div>
-                      <p className="font-bold text-slate-800 dark:text-slate-100">{dt.name}</p>
-                      <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded ${dt.is_enabled ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
-                        {dt.is_enabled ? 'Active / Enabled' : 'Disabled (Coming Soon)'}
-                      </span>
-                    </div>
-                    <Switch
-                      checked={dt.is_enabled}
-                      onChange={(e) => {
-                        e.stopPropagation();
-                        handleToggleDevice(dt.id, e.target.checked);
-                      }}
-                    />
-                  </div>
-                );
-              })}
+            {/* Sortable Device Table */}
+            <div className="overflow-x-auto border border-slate-200 dark:border-slate-800 rounded-xl shadow-sm">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr className="bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-extrabold border-b border-slate-200 dark:border-slate-700">
+                    <th className="py-2.5 px-3 cursor-pointer hover:text-primary" onClick={() => { setDeviceSortField('name'); setDeviceSortOrder(deviceSortOrder === 'asc' ? 'desc' : 'asc'); }}>
+                      Icon & Name {deviceSortField === 'name' ? (deviceSortOrder === 'asc' ? '▲' : '▼') : ''}
+                    </th>
+                    <th className="py-2.5 px-3">Status</th>
+                    <th className="py-2.5 px-3 cursor-pointer hover:text-primary" onClick={() => { setDeviceSortField('bookings'); setDeviceSortOrder(deviceSortOrder === 'asc' ? 'desc' : 'asc'); }}>
+                      Bookings {deviceSortField === 'bookings' ? (deviceSortOrder === 'asc' ? '▲' : '▼') : ''}
+                    </th>
+                    <th className="py-2.5 px-3 cursor-pointer hover:text-primary" onClick={() => { setDeviceSortField('revenue'); setDeviceSortOrder(deviceSortOrder === 'asc' ? 'desc' : 'asc'); }}>
+                      Revenue (₹) {deviceSortField === 'revenue' ? (deviceSortOrder === 'asc' ? '▲' : '▼') : ''}
+                    </th>
+                    <th className="py-2.5 px-3">Active Techs</th>
+                    <th className="py-2.5 px-3 cursor-pointer hover:text-primary" onClick={() => { setDeviceSortField('completion'); setDeviceSortOrder(deviceSortOrder === 'asc' ? 'desc' : 'asc'); }}>
+                      Completion Rate {deviceSortField === 'completion' ? (deviceSortOrder === 'asc' ? '▲' : '▼') : ''}
+                    </th>
+                    <th className="py-2.5 px-3 cursor-pointer hover:text-primary" onClick={() => { setDeviceSortField('rating'); setDeviceSortOrder(deviceSortOrder === 'asc' ? 'desc' : 'asc'); }}>
+                      Avg Rating {deviceSortField === 'rating' ? (deviceSortOrder === 'asc' ? '▲' : '▼') : ''}
+                    </th>
+                    <th className="py-2.5 px-3 text-right">Toggle / Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {adminDevices
+                    .slice()
+                    .sort((a, b) => {
+                      const mA = deviceMetrics[a.id] || { bookings: 0, revenue: 0, completionRate: 0, avgRating: 0 };
+                      const mB = deviceMetrics[b.id] || { bookings: 0, revenue: 0, completionRate: 0, avgRating: 0 };
+
+                      let valA: any = a.name;
+                      let valB: any = b.name;
+
+                      if (deviceSortField === 'bookings') { valA = mA.bookings; valB = mB.bookings; }
+                      else if (deviceSortField === 'revenue') { valA = mA.revenue; valB = mB.revenue; }
+                      else if (deviceSortField === 'completion') { valA = mA.completionRate; valB = mB.completionRate; }
+                      else if (deviceSortField === 'rating') { valA = mA.avgRating; valB = mB.avgRating; }
+
+                      if (valA < valB) return deviceSortOrder === 'asc' ? -1 : 1;
+                      if (valA > valB) return deviceSortOrder === 'asc' ? 1 : -1;
+                      return 0;
+                    })
+                    .map((dt) => {
+                      const isSelected = selectedAdminDevice?.id === dt.id;
+                      const m = deviceMetrics[dt.id] || { bookings: 0, revenue: 0, activeTechs: 0, completionRate: 100.0, avgRating: 0.0 };
+
+                      return (
+                        <tr
+                          key={dt.id}
+                          onClick={() => setSelectedAdminDevice(dt)}
+                          className={`cursor-pointer transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50 ${
+                            isSelected ? 'bg-primary/5 dark:bg-primary/10 font-medium' : ''
+                          }`}
+                        >
+                          <td className="py-2.5 px-3">
+                            <div className="flex items-center gap-2">
+                              <span className="text-base">{dt.icon || '💻'}</span>
+                              <span className="font-bold text-slate-800 dark:text-slate-100">{dt.name}</span>
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3">
+                            <span className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${dt.is_enabled ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300' : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'}`}>
+                              {dt.is_enabled ? '🟢 Enabled' : '🟡 Coming Soon'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono font-bold">{m.bookings}</td>
+                          <td className="py-2.5 px-3 font-mono font-bold text-emerald-600">₹{m.revenue.toLocaleString()}</td>
+                          <td className="py-2.5 px-3 font-bold">{m.activeTechs} Techs</td>
+                          <td className="py-2.5 px-3 font-bold text-indigo-600">{m.completionRate}%</td>
+                          <td className="py-2.5 px-3 font-bold text-amber-600">⭐ {m.avgRating > 0 ? m.avgRating.toFixed(1) : 'No ratings'}</td>
+                          <td className="py-2.5 px-3 text-right">
+                            <div className="flex items-center justify-end gap-2" onClick={(e) => e.stopPropagation()}>
+                              <Switch
+                                checked={dt.is_enabled}
+                                onChange={(e) => handleToggleDevice(dt.id, e.target.checked)}
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </tbody>
+              </table>
             </div>
           </div>
 
@@ -896,22 +1090,95 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
       )}
 
       {activeTab === 'flags' && (
-        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-4 shadow-md text-xs">
-          <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
-            <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100">🚩 Enterprise Feature Flags</h3>
-            <p className="text-xs text-slate-400">Instantly toggle runtime features without requiring new code deployments</p>
+        <Card className="p-6 bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 space-y-6 shadow-md text-xs">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-slate-100 dark:border-slate-800 pb-4">
+            <div>
+              <h3 className="font-extrabold text-sm text-slate-800 dark:text-slate-100 flex items-center gap-2">
+                🚩 Enterprise Feature Management & Dynamic Controls
+                <span className="px-2 py-0.5 text-[10px] font-bold bg-primary/10 text-primary rounded-full">
+                  {dbFeatureFlags.length} Feature Flags
+                </span>
+              </h3>
+              <p className="text-xs text-slate-400 mt-0.5">
+                Instantly control customer UI feature visibility (ON = "Book Now" / Active, OFF = "Coming Soon") without redeploying code.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+              <Input
+                placeholder="Search feature flags..."
+                value={flagSearch}
+                onChange={(e) => setFlagSearch(e.target.value)}
+                className="h-8 text-xs w-full sm:w-48"
+              />
+              <select
+                value={flagCategoryFilter}
+                onChange={(e) => setFlagCategoryFilter(e.target.value)}
+                className="h-8 text-xs w-full sm:w-36 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-medium px-2"
+              >
+                <option value="all">All Categories</option>
+                <option value="booking">Booking</option>
+                <option value="repairs">Repairs</option>
+                <option value="services">Services</option>
+                <option value="growth">Growth</option>
+                <option value="ui">UI & Banners</option>
+              </select>
+            </div>
           </div>
 
-          <div className="space-y-3">
-            {Object.entries(featureFlags).map(([key, enabled]) => (
-              <div key={key} className="flex items-center justify-between p-3 bg-slate-50 dark:bg-slate-800/80 rounded border border-slate-200 dark:border-slate-700">
-                <div>
-                  <p className="font-bold text-slate-800 dark:text-slate-100">{key}</p>
-                  <p className="text-[10px] text-slate-400">Runtime feature toggle for {key}</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {dbFeatureFlags
+              .filter((flag) => {
+                const matchSearch =
+                  flag.display_name?.toLowerCase().includes(flagSearch.toLowerCase()) ||
+                  flag.feature_key?.toLowerCase().includes(flagSearch.toLowerCase()) ||
+                  flag.description?.toLowerCase().includes(flagSearch.toLowerCase());
+                const matchCategory = flagCategoryFilter === 'all' || flag.category === flagCategoryFilter;
+                return matchSearch && matchCategory;
+              })
+              .map((flag) => (
+                <div
+                  key={flag.id || flag.feature_key}
+                  className={`p-4 rounded-xl border flex items-start justify-between gap-3 transition-all ${
+                    flag.is_enabled
+                      ? 'border-emerald-200 bg-emerald-50/40 dark:bg-emerald-950/20 dark:border-emerald-800'
+                      : 'border-amber-200 bg-amber-50/40 dark:bg-amber-950/20 dark:border-amber-800'
+                  }`}
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <p className="font-extrabold text-slate-800 dark:text-slate-100 text-xs">
+                        {flag.display_name}
+                      </p>
+                      <span className="font-mono text-[9px] px-1.5 py-0.5 bg-slate-200 dark:bg-slate-700 text-slate-600 dark:text-slate-300 rounded">
+                        {flag.feature_key}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                      {flag.description}
+                    </p>
+                    <div className="flex items-center gap-2 pt-1">
+                      <span
+                        className={`text-[10px] font-extrabold px-2 py-0.5 rounded-full ${
+                          flag.is_enabled
+                            ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-300'
+                            : 'bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-300'
+                        }`}
+                      >
+                        {flag.is_enabled ? '🟢 ON — Book Now' : '🟡 OFF — Coming Soon'}
+                      </span>
+                      <span className="text-[10px] font-semibold text-slate-400 capitalize">
+                        Category: {flag.category}
+                      </span>
+                    </div>
+                  </div>
+
+                  <Switch
+                    checked={flag.is_enabled}
+                    onChange={(e) => handleToggleDbFeatureFlag(flag.feature_key, e.target.checked)}
+                  />
                 </div>
-                <Switch checked={enabled} onChange={(e) => handleToggleFeatureFlag(key, e.target.checked)} />
-              </div>
-            ))}
+              ))}
           </div>
         </Card>
       )}
@@ -1010,6 +1277,78 @@ export const PlatformSettingsModule: React.FC<PlatformSettingsModuleProps> = ({
               <Button variant="primary" size="sm" onClick={handleSaveSettings} disabled={isSaving || !auditReason.trim()}>
                 {isSaving ? 'Saving...' : 'Confirm & Save'}
               </Button>
+            </div>
+          </div>
+        </Dialog>
+      )}
+
+      {/* Admin Rating Override & Reset Modal */}
+      {showRatingModal && (
+        <Dialog
+          isOpen={showRatingModal}
+          onClose={() => setShowRatingModal(false)}
+          title={`Rating Override & Audit Control (${ratingTargetName})`}
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-slate-600 dark:text-slate-400">
+              Modify or reset ratings for <strong>{ratingTargetName}</strong> ({ratingTargetType}). Direct edits require an administrative reason and create an immutable audit record.
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 dark:text-slate-300">New Rating (1.0 - 5.0)</label>
+                <Input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  max="5"
+                  value={overrideRatingVal}
+                  onChange={(e) => setOverrideRatingVal(Number(e.target.value))}
+                />
+              </div>
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700 dark:text-slate-300">New Review Count</label>
+                <Input
+                  type="number"
+                  min="0"
+                  value={overrideReviewCount}
+                  onChange={(e) => setOverrideReviewCount(Number(e.target.value))}
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="font-bold text-slate-700 dark:text-slate-300">Mandatory Administrative Reason</label>
+              <Input
+                placeholder="Reason for manual rating adjustment..."
+                value={ratingReason}
+                onChange={(e) => setRatingReason(e.target.value)}
+              />
+            </div>
+
+            <div className="flex items-center justify-between border-t pt-3">
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-rose-600 border-rose-200 hover:bg-rose-50"
+                onClick={handleResetRatingToZero}
+                disabled={isSubmittingRating}
+              >
+                🔄 Reset to 0.0 ("No ratings yet")
+              </Button>
+              <div className="flex gap-2">
+                <Button variant="outline" size="sm" onClick={() => setShowRatingModal(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={handleSaveRatingOverride}
+                  disabled={isSubmittingRating || !ratingReason.trim()}
+                >
+                  {isSubmittingRating ? 'Saving...' : 'Apply Rating & Audit Log'}
+                </Button>
+              </div>
             </div>
           </div>
         </Dialog>

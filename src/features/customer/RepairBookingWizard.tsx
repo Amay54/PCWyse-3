@@ -338,13 +338,12 @@ export const RepairBookingWizard: React.FC = () => {
         const { data } = await (supabase
           .from('device_types') as any)
           .select('*')
-          .eq('is_enabled', true)
           .eq('is_archived', false)
           .order('display_order', { ascending: true });
         
         if (data && data.length > 0) {
           setDeviceTypes(data);
-          const activeItem = data.find((d: any) => d.code === 'laptop') || data[0];
+          const activeItem = data.find((d: any) => d.is_enabled && d.code === 'laptop') || data.find((d: any) => d.is_enabled) || data[0];
           setSelectedDeviceType(activeItem);
         } else {
           setDeviceTypes([]);
@@ -1135,6 +1134,8 @@ export const RepairBookingWizard: React.FC = () => {
                         setSelectedDeviceType(dt);
                         setCustomBrandInput('');
                         setCustomModelInput('');
+                      } else {
+                        toast.info(`The ${dt.name} repair service is Coming Soon! Switch ON in Admin Portal to activate.`);
                       }
                     }}
                     className={`relative p-3 rounded-xl border text-left flex flex-col items-center justify-center transition-all ${
@@ -1142,13 +1143,17 @@ export const RepairBookingWizard: React.FC = () => {
                         ? 'border-primary bg-primary/10 shadow-md ring-2 ring-primary/30 scale-[1.02]'
                         : dt.is_enabled
                         ? 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50 cursor-pointer'
-                        : 'border-slate-200 bg-slate-100 opacity-60 cursor-not-allowed'
+                        : 'border-amber-200 bg-amber-50/50 hover:bg-amber-100/60 cursor-pointer'
                     }`}
                   >
                     <span className="text-2xl mb-1">{emoji}</span>
                     <span className="text-xs font-bold text-slate-800 text-center">{dt.name}</span>
-                    {!dt.is_enabled && (
-                      <span className="mt-1 bg-amber-500 text-white text-[9px] font-extrabold px-1.5 py-0.5 rounded-full uppercase">
+                    {dt.is_enabled ? (
+                      <span className="mt-1 bg-emerald-100 text-emerald-800 text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase">
+                        Book Now
+                      </span>
+                    ) : (
+                      <span className="mt-1 bg-amber-500 text-white text-[9px] font-extrabold px-2 py-0.5 rounded-full uppercase shadow-sm">
                         Coming Soon
                       </span>
                     )}

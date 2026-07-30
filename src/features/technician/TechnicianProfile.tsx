@@ -25,6 +25,8 @@ export const TechnicianProfile: React.FC = () => {
 
   // Profile settings state (from technician_profiles table)
   const [techProfileId, setTechProfileId] = useState<string | null>(null);
+  const [averageRating, setAverageRating] = useState<number>(0.0);
+  const [totalReviews, setTotalReviews] = useState<number>(0);
   const [freelancer, setFreelancer] = useState(true);
   const [shopName, setShopName] = useState('');
   const [shopAddress, setShopAddress] = useState('');
@@ -160,6 +162,8 @@ export const TechnicianProfile: React.FC = () => {
 
       if (data) {
         setTechProfileId(data.id);
+        setAverageRating(data.average_rating ? Number(data.average_rating) : 0.0);
+        setTotalReviews(data.total_reviews ? Number(data.total_reviews) : 0);
         applyProfileData(profileData);
         setSavedSnapshot(profileData);
         setIsExistingProfile(true);
@@ -707,7 +711,16 @@ export const TechnicianProfile: React.FC = () => {
               {/* Account Identity & Avatar */}
               <div className="border-b pb-6 space-y-4">
                 <div className="flex items-center justify-between">
-                  <h3 className="text-lg font-bold text-slate-800">1. Account Identity & Avatar</h3>
+                  <div className="flex items-center gap-3">
+                    <h3 className="text-lg font-bold text-slate-800">1. Account Identity & Avatar</h3>
+                    <div className="flex items-center gap-1.5 px-3 py-1 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 rounded-full border border-amber-200 text-xs font-extrabold">
+                      {totalReviews === 0 || averageRating === 0 ? (
+                        <span>⭐ No ratings yet</span>
+                      ) : (
+                        <span>⭐ {Number(averageRating).toFixed(1)} ({totalReviews} {totalReviews === 1 ? 'review' : 'reviews'})</span>
+                      )}
+                    </div>
+                  </div>
                   <span className={cn(
                     "px-2.5 py-0.5 text-xs font-extrabold rounded-full border",
                     isEditing ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-slate-100 text-slate-600 border-slate-200"

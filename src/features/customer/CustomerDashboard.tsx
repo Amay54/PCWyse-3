@@ -26,6 +26,7 @@ import { pricingEngine } from '@/services/engines/pricingEngine';
 import { paymentEngine } from '@/services/engines/paymentEngine';
 import { videoEngine } from '@/services/engines/videoEngine';
 import { auditEngine } from '@/utils/auditEngine';
+import { ratingEngine } from '@/services/engines/ratingEngine';
 import { DashboardLayout } from '@/layouts/DashboardLayout';
 import { getCurrentLifecycleState } from '@/services/lifecycle/lifecycleHelper';
 
@@ -852,26 +853,36 @@ export const CustomerDashboard: React.FC = () => {
     setIsSubmittingReview(true);
     try {
       if (reviewTarget === 'technician') {
-        const techId = selectedRepair.technician_id || selectedRepair.technician?.id || '00000000-0000-0000-0000-000000000000';
-        const { error } = await (supabase.from('technician_reviews') as any).insert({
-          repair_id: selectedRepair.id,
-          customer_id: profile?.id || user?.id,
-          technician_id: techId,
-          rating: rating,
+        const techId = selectedRepair.technician_id || selectedRepair.technician?.id;
+        if (!techId) {
+          toast.error('Assigned technician details missing for this repair.');
+          setIsSubmittingReview(false);
+          return;
+        }
+        const res = await ratingEngine.submitTechnicianReview({
+          repairId: selectedRepair.id,
+          customerId: profile?.id || user!.id,
+          targetId: techId,
+          rating,
           review: comment,
         });
-        if (error) throw error;
+        if (!res.success) throw new Error(res.error);
         toast.success('⭐ Technician review submitted successfully!');
       } else {
-        const courierId = selectedRepair.delivery_partner_id || selectedRepair.delivery?.id || selectedRepair.delivery_assignment?.delivery_partner_id || '00000000-0000-0000-0000-000000000000';
-        const { error } = await (supabase.from('delivery_partner_reviews') as any).insert({
-          repair_id: selectedRepair.id,
-          customer_id: profile?.id || user?.id,
-          delivery_partner_id: courierId,
-          rating: rating,
+        const courierId = selectedRepair.delivery_partner_id || selectedRepair.delivery?.id || selectedRepair.delivery_assignment?.delivery_partner_id;
+        if (!courierId) {
+          toast.error('Assigned delivery partner details missing for this repair.');
+          setIsSubmittingReview(false);
+          return;
+        }
+        const res = await ratingEngine.submitDeliveryReview({
+          repairId: selectedRepair.id,
+          customerId: profile?.id || user!.id,
+          targetId: courierId,
+          rating,
           review: comment,
         });
-        if (error) throw error;
+        if (!res.success) throw new Error(res.error);
         toast.success('🚚 Courier delivery partner review submitted successfully!');
       }
 
