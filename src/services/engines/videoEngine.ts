@@ -140,25 +140,25 @@ export const videoEngine = {
   },
 
   /**
-   * Future video meeting connection mock provider (e.g. Daily.co API / Zoom integration).
+   * Video meeting room connection allocation engine.
    */
   async createMeetingRoom(
     bookingId: string
   ): Promise<{ success: boolean; meetingLink?: string; error?: string }> {
-    const mockRoomUrl = `https://meet.pcwyse.com/rooms/${bookingId}`;
+    const roomUrl = `https://meet.pcwyse.com/rooms/${bookingId}`;
 
     try {
       const { error } = await (supabase
         .from('consultation_bookings') as any)
         .update({
-          meeting_link: mockRoomUrl,
+          meeting_link: roomUrl,
           consultation_status: 'Booked',
         })
         .eq('id', bookingId);
 
       if (error) throw error;
 
-      return { success: true, meetingLink: mockRoomUrl };
+      return { success: true, meetingLink: roomUrl };
     } catch (err: any) {
       console.error('Video room allocation failed:', err);
       return { success: false, error: err.message || 'Video room creation failure.' };

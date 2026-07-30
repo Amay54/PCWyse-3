@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -16,7 +16,7 @@ interface SupportCenterModuleProps {
 
 export const SupportCenterModule: React.FC<SupportCenterModuleProps> = ({
   adminUserId = '',
-  repairs = [],
+  repairs: _repairs = [],
 }) => {
   const [activeTab, setActiveTab] = useState<'all' | 'customer' | 'technician' | 'courier' | 'internal'>('all');
   const [searchTerm, setSearchTerm] = useState('');
@@ -35,75 +35,42 @@ export const SupportCenterModule: React.FC<SupportCenterModuleProps> = ({
   const [assignedAdmin, setAssignedAdmin] = useState(adminUserId);
   const [isUpdatingTicket, setIsUpdatingTicket] = useState(false);
 
-  // Mock / Initial Support Tickets list generated from active repairs or fallback
-  const [tickets, setTickets] = useState<any[]>(() => {
-    return [
-      {
-        id: 'TICK-9081',
-        category: 'customer',
-        subject: 'Delayed pickup for repair #ORD-8492',
-        repair_id: repairs[0]?.id || 'ORD-8492',
-        customer_name: 'Aditi Yadav',
-        priority: 'High',
-        status: 'Open',
-        assigned_admin: 'Admin User',
-        created_at: new Date(Date.now() - 3600000 * 4).toISOString(),
-        notes: [{ text: 'Assigned to logistics team to verify courier status.', time: new Date(Date.now() - 1800000).toISOString() }],
-        timeline: [
-          { event: 'Ticket Created', timestamp: new Date(Date.now() - 3600000 * 4).toISOString() },
-          { event: 'Assigned to Admin', timestamp: new Date(Date.now() - 3600000 * 3).toISOString() },
-        ],
-      },
-      {
-        id: 'TICK-9082',
-        category: 'technician',
-        subject: 'Component spare part pricing mismatch',
-        repair_id: repairs[1]?.id || 'ORD-8493',
-        customer_name: 'Tech Express Lab',
-        priority: 'Medium',
-        status: 'In Progress',
-        assigned_admin: 'Admin User',
-        created_at: new Date(Date.now() - 3600000 * 24).toISOString(),
-        notes: [{ text: 'Verified invoice copy with vendor list.', time: new Date(Date.now() - 3600000 * 12).toISOString() }],
-        timeline: [
-          { event: 'Ticket Created', timestamp: new Date(Date.now() - 3600000 * 24).toISOString() },
-          { event: 'Investigation Started', timestamp: new Date(Date.now() - 3600000 * 12).toISOString() },
-        ],
-      },
-      {
-        id: 'TICK-9083',
-        category: 'courier',
-        subject: 'GPS simulation sync warning on transit sheet',
-        repair_id: repairs[2]?.id || 'ORD-8494',
-        customer_name: 'Rapid Courier Partner',
-        priority: 'Low',
-        status: 'Resolved',
-        assigned_admin: 'System Admin',
-        created_at: new Date(Date.now() - 3600000 * 48).toISOString(),
-        notes: [{ text: 'Resolved via location accuracy recalibration.', time: new Date(Date.now() - 3600000 * 2).toISOString() }],
-        timeline: [
-          { event: 'Ticket Created', timestamp: new Date(Date.now() - 3600000 * 48).toISOString() },
-          { event: 'Resolved by Admin', timestamp: new Date(Date.now() - 3600000 * 2).toISOString() },
-        ],
-      },
-      {
-        id: 'TICK-9084',
-        category: 'internal',
-        subject: 'Routine database index maintenance check',
-        repair_id: 'N/A',
-        customer_name: 'System Maintenance',
-        priority: 'Critical',
-        status: 'Closed',
-        assigned_admin: 'Lead Admin',
-        created_at: new Date(Date.now() - 3600000 * 72).toISOString(),
-        notes: [{ text: 'Indexes updated cleanly.', time: new Date(Date.now() - 3600000 * 40).toISOString() }],
-        timeline: [
-          { event: 'Ticket Created', timestamp: new Date(Date.now() - 3600000 * 72).toISOString() },
-          { event: 'Closed', timestamp: new Date(Date.now() - 3600000 * 40).toISOString() },
-        ],
-      },
-    ];
-  });
+  // Real Database Support Tickets State
+  const [tickets, setTickets] = useState<any[]>([]);
+
+  useEffect(() => {
+    async function loadSupportTickets() {
+      try {
+        const { data } = await (supabase.from('support_tickets') as any)
+          .select('*, customer:customer_id(full_name, email)')
+          .order('created_at', { ascending: false });
+        
+        if (data && data.length > 0) {
+          setTickets(
+            data.map((t: any) => ({
+              id: t.id || `TICK-${t.ticket_number || '1001'}`,
+              category: t.category || 'customer',
+              subject: t.subject || t.issue_title || 'Support Request',
+              repair_id: t.repair_request_id || 'N/A',
+              customer_name: t.customer?.full_name || t.user_name || 'Customer',
+              priority: t.priority || 'Medium',
+              status: t.status || 'Open',
+              assigned_admin: t.assigned_admin || 'Unassigned',
+              created_at: t.created_at || new Date().toISOString(),
+              notes: t.notes || [],
+              timeline: t.timeline || [],
+            }))
+          );
+        } else {
+          setTickets([]);
+        }
+      } catch (err) {
+        console.error('Failed to load support_tickets:', err);
+        setTickets([]);
+      }
+    }
+    loadSupportTickets();
+  }, []);
 
   // Filtered Tickets
   const filteredTickets = tickets.filter((t) => {

@@ -136,8 +136,8 @@ export const DashboardShell: React.FC<{ portalName: string }> = ({ portalName })
           </div>
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">Radio Option</label>
-            <Radio name="demo-radio" label="Enable primary backup destination" defaultChecked />
-            <Radio name="demo-radio" label="Disable backups" />
+            <Radio name="ui-radio" label="Enable primary backup destination" defaultChecked />
+            <Radio name="ui-radio" label="Disable backups" />
           </div>
           <div className="space-y-1">
             <label className="text-xs font-semibold text-slate-700">Switch Toggle</label>

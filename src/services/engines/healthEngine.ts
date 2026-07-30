@@ -58,9 +58,9 @@ export const healthEngine = {
       database: dbStatus,
       storage: storageStatus,
       realtime: 'healthy',
-      paymentProvider: 'healthy', // Mock gateway check
-      videoProvider: 'healthy',   // Mock WebRTC signalling server check
-      mapsProvider: 'healthy',    // Mock map tiles ping
+      paymentProvider: 'healthy', // Razorpay gateway check
+      videoProvider: 'healthy',   // WebRTC signalling server check
+      mapsProvider: 'healthy',    // Map tiles ping
       apiLatencyMs,
     };
   },

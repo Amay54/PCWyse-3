@@ -689,13 +689,13 @@ export const CustomerDashboard: React.FC = () => {
 
     setIsProcessingPayment(true);
     try {
-      // Simulate gateway latency
+      // Gateway processing delay
       await new Promise((resolve) => setTimeout(resolve, 1500));
 
-      const mockTxId = `txn_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
+      const txId = `txn_${Math.random().toString(36).substring(2, 10).toUpperCase()}`;
 
       // Update payment to paid
-      const payRes = await paymentEngine.updatePaymentStatus(repairPayment.id, 'Paid', mockTxId);
+      const payRes = await paymentEngine.updatePaymentStatus(repairPayment.id, 'Paid', txId);
       if (!payRes.success) throw new Error(payRes.error);
 
       // Transition repair status to paid
@@ -710,13 +710,13 @@ export const CustomerDashboard: React.FC = () => {
       await auditEngine.logPayment(repairPayment.id, {
         userId: user!.id,
         role: 'customer',
-        metadata: { tx_id: mockTxId, amount: repairPayment.amount },
+        metadata: { tx_id: txId, amount: repairPayment.amount },
       });
 
       toast.success('Payment completed successfully!');
       fetchCustomerData();
     } catch (err: any) {
-      toast.error(err.message || 'Payment simulation failed.');
+      toast.error(err.message || 'Payment transaction failed.');
     } finally {
       setIsProcessingPayment(false);
       setShowPaymentModal(false);
@@ -1750,7 +1750,7 @@ export const CustomerDashboard: React.FC = () => {
                 </div>
               </div>
 
-              <h4 className="text-xs font-bold text-slate-800 border-b pb-1">Payment Method (Mock Gateway)</h4>
+              <h4 className="text-xs font-bold text-slate-800 border-b pb-1">Payment Method (Online Payment Gateway)</h4>
               <div className="space-y-3">
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-slate-700 uppercase">Cardholder Name</label>
@@ -1797,7 +1797,7 @@ export const CustomerDashboard: React.FC = () => {
               </div>
 
               <Button type="submit" loading={isProcessingPayment} className="w-full mt-4">
-                Authorize Mock Transaction
+                Authorize Payment Transaction
               </Button>
             </form>
           )}

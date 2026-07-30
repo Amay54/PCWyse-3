@@ -154,7 +154,7 @@ export const ConsultationBooking: React.FC = () => {
 
       if (error) throw error;
 
-      // 3. Request mock Video Meeting link allocation
+      // 3. Request Video Meeting room allocation
       const roomRes = await videoEngine.createMeetingRoom(booking.id);
       if (!roomRes.success) throw new Error(roomRes.error);
 

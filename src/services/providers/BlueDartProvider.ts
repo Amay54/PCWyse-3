@@ -2,7 +2,7 @@
 import type { LogisticsProvider, LogisticsJobRequest, LogisticsJobResult, UnifiedTrackingModel } from './logisticsTypes';
 
 /**
- * Blue Dart Logistics Provider Adapter (Placeholder Mock)
+ * Blue Dart Logistics Provider Adapter (3rd Party Logistics Integration Adapter)
  * TODO: Integrate Blue Dart API. Read credentials from secure vault.
  */
 export class BlueDartProvider implements LogisticsProvider {

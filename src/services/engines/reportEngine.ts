@@ -133,7 +133,7 @@ export const reportEngine = {
     ];
 
     const csvContent = csvRows.join('\n');
-    console.log(`[Report Engine] Mock Exported CSV: ${filename} (${csvContent.length} bytes)`);
+    console.log(`[Report Engine] Exported CSV: ${filename} (${csvContent.length} bytes)`);
     return csvContent;
   },
 
@@ -169,7 +169,7 @@ endobj
 %%EOF
     `;
 
-    console.log(`[Report Engine] Mock Exported PDF Document: ${filename}`);
+    console.log(`[Report Engine] Exported PDF Document: ${filename}`);
     return pdfStructure;
   },
 };

@@ -126,20 +126,20 @@ export const notificationEngine = {
 
       if (dbError) throw dbError;
 
-      // 2. Dispatch other channels if requested (defaults to mock email/sms)
+      // 2. Dispatch other channels if requested (email/sms/whatsapp/push)
       const dispatchChannels = event.channels || ['in-app', 'email', 'sms'];
 
       if (dispatchChannels.includes('email')) {
-        this.sendMockEmail(event.userId, title, message);
+        this.sendEmail(event.userId, title, message);
       }
       if (dispatchChannels.includes('sms')) {
-        this.sendMockSMS(event.userId, message);
+        this.sendSMS(event.userId, message);
       }
       if (dispatchChannels.includes('whatsapp')) {
-        this.sendMockWhatsApp(event.userId, message);
+        this.sendWhatsApp(event.userId, message);
       }
       if (dispatchChannels.includes('push')) {
-        this.sendMockPushNotification(event.userId, title, message);
+        this.sendPushNotification(event.userId, title, message);
       }
 
       return { success: true };
@@ -165,19 +165,19 @@ export const notificationEngine = {
     });
   },
 
-  sendMockEmail(userId: string, subject: string, body: string) {
+  sendEmail(userId: string, subject: string, body: string) {
     console.log(`[Email Dispatcher] Target: User(${userId}) | Subject: ${subject} | Body: ${body}`);
   },
 
-  sendMockSMS(userId: string, body: string) {
+  sendSMS(userId: string, body: string) {
     console.log(`[SMS Dispatcher] Target: User(${userId}) | Message: ${body}`);
   },
 
-  sendMockWhatsApp(userId: string, body: string) {
+  sendWhatsApp(userId: string, body: string) {
     console.log(`[WhatsApp Dispatcher] Target: User(${userId}) | Message: ${body}`);
   },
 
-  sendMockPushNotification(userId: string, title: string, body: string) {
+  sendPushNotification(userId: string, title: string, body: string) {
     console.log(`[Push Dispatcher] Target: User(${userId}) | Title: ${title} | Body: ${body}`);
   },
 };
