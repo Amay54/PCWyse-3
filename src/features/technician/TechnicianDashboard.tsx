@@ -1028,6 +1028,18 @@ export const TechnicianDashboard: React.FC = () => {
           updatedRepair.lab_return_otp = otpRes.plainOtp;
           updatedRepair.lab_return_expires_at = otpRes.expiresAt;
         }
+
+        // Update delivery assignment status to Ready For Return / CollectFromTechnician
+        try {
+          await (supabase
+            .from('delivery_assignments') as any)
+            .update({ status: 'CollectFromTechnician', updated_at: new Date().toISOString() })
+            .eq('repair_request_id', repair.id)
+            .neq('status', 'Cancelled')
+            .neq('status', 'Completed');
+        } catch (delAssignErr) {
+          console.warn('Failed to update delivery assignment to CollectFromTechnician:', delAssignErr);
+        }
       }
 
       if (nextSubStatus === 'Delivered') {

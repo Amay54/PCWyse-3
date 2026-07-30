@@ -33,8 +33,8 @@ const ALLOWED_TRANSITIONS: Record<string, string[]> = {
   'DeviceCollected': ['TravellingToTechnician'],
   'TravellingToTechnician': ['DeliveredToTechnician'],
   'DeliveredToTechnician': ['WaitingForRepair'],
-  'WaitingForRepair': ['CollectFromTechnician'],
-  'CollectFromTechnician': ['TravellingToCustomerForDelivery'], // BUG FIX: was TravellingToCustomer (caused wrong OTP)
+  'WaitingForRepair': ['CollectFromTechnician', 'TravellingToCustomerForDelivery'],
+  'CollectFromTechnician': ['TravellingToCustomerForDelivery'],
   'TravellingToCustomerForDelivery': ['ReachedCustomerForDelivery'],
   'ReachedCustomerForDelivery': ['DeliveryOTPVerified'],
   'DeliveryOTPVerified': ['Delivered'],
@@ -1271,22 +1271,23 @@ export const DeliveryDashboard: React.FC = () => {
                                 Technician is running Quality checks...
                               </span>
                             )}
+                            
+                            {['WaitingForRepair', 'CollectFromTechnician'].includes(job.status) &&
+                              (job.repair?.lab_return_otp || ['Testing', 'Completed', 'AwaitingCollection', 'Awaiting Collection', 'Ready for Delivery', 'Returning'].includes(rState)) && (
+                               <Button size="sm" onClick={() => {
+                                 setSelectedJob(job);
+                                 setLabReturnOtpInput('');
+                                 setShowLabReturnOtpDialog(true);
+                               }} className="bg-amber-600 hover:bg-amber-700 text-white font-bold animate-bounce">
+                                 🔐 Enter Technician Return OTP
+                               </Button>
+                             )}
 
-                            {job.status === 'WaitingForRepair' && ['Testing', 'Completed', 'AwaitingCollection', 'Returning'].includes(rState) && (
-                              <Button size="sm" onClick={() => handleTransitionState(job, 'CollectFromTechnician')}>
-                                Arrived at Workshop for Collection
-                              </Button>
-                            )}
-
-                            {job.status === 'CollectFromTechnician' && (
-                              <Button size="sm" onClick={() => {
-                                setSelectedJob(job);
-                                setLabReturnOtpInput('');
-                                setShowLabReturnOtpDialog(true);
-                              }} className="bg-amber-600 hover:bg-amber-700 text-white font-bold">
-                                🔐 Enter Lab Return OTP
-                              </Button>
-                            )}
+                             {job.status === 'WaitingForRepair' && ['Testing', 'Completed', 'AwaitingCollection', 'Awaiting Collection', 'Ready for Delivery', 'Returning'].includes(rState) && (
+                               <Button size="sm" variant="outline" onClick={() => handleTransitionState(job, 'CollectFromTechnician')}>
+                                 Arrived at Workshop for Collection
+                               </Button>
+                             )}
 
                             {/* Return leg: TravellingToCustomerForDelivery → ReachedCustomerForDelivery */}
                             {job.status === 'TravellingToCustomerForDelivery' && (
@@ -1926,8 +1927,12 @@ export const DeliveryDashboard: React.FC = () => {
             setShowLabReturnOtpDialog(false);
             setLabReturnOtpInput('');
 
-            const updatedJob = { ...selectedJob, repair: { ...selectedJob.repair, lab_return_otp_verified: true } };
-            await handleTransitionState(updatedJob, 'TravellingToCustomerForDelivery', 'Lab Return Custody OTP verified at workshop.');
+            const updatedJob = {
+              ...selectedJob,
+              status: 'CollectFromTechnician',
+              repair: { ...selectedJob.repair, lab_return_otp_verified: true }
+            };
+            await handleTransitionState(updatedJob, 'TravellingToCustomerForDelivery', 'Technician Return Custody OTP verified at workshop.');
           } catch (err: any) {
             toast.error(err.message || 'OTP Verification failed.');
           } finally {
