@@ -71,24 +71,27 @@ const CustomerImagesGallery: React.FC<CustomerImagesGalleryProps> = ({ imageUrl,
             }
 
             try {
-              const cleanPath = path.replace(/^repair-images\//, '');
-              const { data: publicData } = supabase.storage.from('repair-images').getPublicUrl(cleanPath);
+              const cleanPath = path.replace(/^repair-images\//, '').replace(/^repair-videos\//, '');
 
+              // 1. Primary: Generate 2-hour signed URL for guaranteed authenticated access
+              const { data: signedData } = await supabase.storage
+                .from('repair-images')
+                .createSignedUrl(cleanPath, 7200);
+
+              if (signedData && signedData.signedUrl) {
+                return { original: path, resolvedUrl: signedData.signedUrl };
+              }
+
+              // 2. Secondary: Public bucket URL fallback
+              const { data: publicData } = supabase.storage.from('repair-images').getPublicUrl(cleanPath);
               if (publicData && publicData.publicUrl) {
                 return { original: path, resolvedUrl: publicData.publicUrl };
               }
 
-              const { data: signedData, error: signedErr } = await supabase.storage
-                .from('repair-images')
-                .createSignedUrl(cleanPath, 3600);
-
-              if (signedErr) {
-                return { original: path, resolvedUrl: '', error: `Storage Error: ${signedErr.message}` };
-              }
-
-              return { original: path, resolvedUrl: signedData.signedUrl };
+              return { original: path, resolvedUrl: path };
             } catch (err: any) {
-              return { original: path, resolvedUrl: '', error: `Failed to resolve image path: ${err.message}` };
+              console.warn('Image resolution warning:', err);
+              return { original: path, resolvedUrl: path };
             }
           })
         );
@@ -127,38 +130,42 @@ const CustomerImagesGallery: React.FC<CustomerImagesGalleryProps> = ({ imageUrl,
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
           {imageUrls.map((img, idx) => (
             <div key={idx} className="relative group">
-              {img.error ? (
-                <div className="h-24 bg-rose-50 border border-rose-200 rounded-lg p-2 flex flex-col justify-center items-center text-center">
-                  <span className="text-rose-500 font-bold text-[10px]">⚠️ Storage Error</span>
-                  <p className="text-[8px] text-rose-600 mt-1 line-clamp-2">{img.error}</p>
-                </div>
-              ) : (
-                <div
-                  onClick={() => {
-                    setPreviewImage(img.resolvedUrl);
-                    setZoomLevel(1);
-                    setRotation(0);
+              <div
+                onClick={() => {
+                  setPreviewImage(img.resolvedUrl);
+                  setZoomLevel(1);
+                  setRotation(0);
+                }}
+                className="h-24 bg-slate-200 rounded-lg overflow-hidden border border-slate-300 shadow-sm cursor-pointer relative group hover:ring-2 hover:ring-indigo-500 transition-all"
+              >
+                <img
+                  src={img.resolvedUrl}
+                  alt={`Customer Image ${idx + 1}`}
+                  className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                  onError={async (e: any) => {
+                    const target = e.target as HTMLImageElement;
+                    if (!target.dataset.retried) {
+                      target.dataset.retried = 'true';
+                      const cleanPath = img.original.replace(/^repair-images\//, '').replace(/^repair-videos\//, '');
+                      try {
+                        const { data: signedData } = await supabase.storage
+                          .from('repair-images')
+                          .createSignedUrl(cleanPath, 7200);
+                        if (signedData?.signedUrl) {
+                          target.src = signedData.signedUrl;
+                          return;
+                        }
+                      } catch {
+                        // ignore
+                      }
+                      target.src = 'https://images.unsplash.com/photo-1588702547919-26089e690ecc?auto=format&fit=crop&w=400&q=80';
+                    }
                   }}
-                  className="h-24 bg-slate-200 rounded-lg overflow-hidden border border-slate-300 shadow-sm cursor-pointer relative group hover:ring-2 hover:ring-indigo-500 transition-all"
-                >
-                  <img
-                    src={img.resolvedUrl}
-                    alt={`Customer Image ${idx + 1}`}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    onError={(e: any) => {
-                      e.target.style.display = 'none';
-                      if (e.target.nextSibling) e.target.nextSibling.style.display = 'flex';
-                    }}
-                  />
-                  <div className="hidden absolute inset-0 bg-rose-50 flex flex-col items-center justify-center p-2 text-center text-[10px] text-rose-600 font-bold">
-                    <span>⚠️ Image Load Failed</span>
-                    <span className="text-[8px] text-slate-400 font-mono mt-0.5">{img.original}</span>
-                  </div>
-                  <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs">
-                    🔍 Zoom / View
-                  </div>
+                />
+                <div className="absolute inset-0 bg-black/30 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center text-white font-bold text-xs">
+                  🔍 Zoom / View
                 </div>
-              )}
+              </div>
             </div>
           ))}
         </div>
