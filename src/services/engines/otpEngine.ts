@@ -52,7 +52,7 @@ export const otpEngine = {
    */
   async getOrGenerateOtp(
     repairId: string,
-    type: 'lab_receive' | 'lab_return' | 'pickup' | 'delivery' = 'lab_receive',
+    type: 'lab_receive' | 'lab_return' | 'pickup' | 'delivery' | 'freelance_arrival' | 'freelance_completion' = 'lab_receive',
     forceRegenerate: boolean = false
   ): Promise<{ success: boolean; plainOtp?: string; expiresAt?: string; error?: string; isNew?: boolean }> {
     try {
@@ -61,6 +61,9 @@ export const otpEngine = {
       const isLabReceive = type === 'lab_receive';
       const isLabReturn = type === 'lab_return';
       const isPickup = type === 'pickup';
+      const isDelivery = type === 'delivery';
+      const isFreelanceArrival = type === 'freelance_arrival';
+      const isFreelanceCompletion = type === 'freelance_completion';
 
       // 1. Query current repair request record for this specific repairId
       const { data: repair, error: fetchErr } = await (supabase.from('repair_requests') as any)
@@ -89,10 +92,18 @@ export const otpEngine = {
         existingOtp = repair.pickup_otp;
         existingExpiresAt = repair.pickup_expires_at;
         isVerified = !!repair.pickup_otp_verified;
-      } else {
+      } else if (isDelivery) {
         existingOtp = repair.delivery_otp;
         existingExpiresAt = repair.delivery_expires_at;
         isVerified = !!repair.delivery_otp_verified;
+      } else if (isFreelanceArrival) {
+        existingOtp = repair.freelance_arrival_otp;
+        existingExpiresAt = repair.freelance_arrival_expires_at;
+        isVerified = !!repair.freelance_arrival_otp_verified;
+      } else if (isFreelanceCompletion) {
+        existingOtp = repair.freelance_completion_otp;
+        existingExpiresAt = repair.freelance_completion_expires_at;
+        isVerified = !!repair.freelance_completion_otp_verified;
       }
 
       const nowTime = Date.now();
@@ -143,13 +154,27 @@ export const otpEngine = {
         updateData.pickup_generated_at = now.toISOString();
         updateData.pickup_expires_at = expiresAt;
         updateData.pickup_attempt_count = 0;
-      } else {
+      } else if (isDelivery) {
         updateData.delivery_otp = plainOtp;
         updateData.delivery_otp_hash = otpHash;
         updateData.delivery_otp_verified = false;
         updateData.delivery_generated_at = now.toISOString();
         updateData.delivery_expires_at = expiresAt;
         updateData.delivery_attempt_count = 0;
+      } else if (isFreelanceArrival) {
+        updateData.freelance_arrival_otp = plainOtp;
+        updateData.freelance_arrival_otp_hash = otpHash;
+        updateData.freelance_arrival_otp_verified = false;
+        updateData.freelance_arrival_generated_at = now.toISOString();
+        updateData.freelance_arrival_expires_at = expiresAt;
+        updateData.freelance_arrival_attempt_count = 0;
+      } else if (isFreelanceCompletion) {
+        updateData.freelance_completion_otp = plainOtp;
+        updateData.freelance_completion_otp_hash = otpHash;
+        updateData.freelance_completion_otp_verified = false;
+        updateData.freelance_completion_generated_at = now.toISOString();
+        updateData.freelance_completion_expires_at = expiresAt;
+        updateData.freelance_completion_attempt_count = 0;
       }
 
       // Update repair_requests
@@ -198,7 +223,7 @@ export const otpEngine = {
    */
   async verifyOtp(
     repairId: string,
-    type: 'lab_receive' | 'lab_return' | 'pickup' | 'delivery',
+    type: 'lab_receive' | 'lab_return' | 'pickup' | 'delivery' | 'freelance_arrival' | 'freelance_completion',
     enteredOtp: string
   ): Promise<OTPVerificationResult> {
     try {
@@ -223,6 +248,9 @@ export const otpEngine = {
       const isLabReceive = type === 'lab_receive';
       const isLabReturn = type === 'lab_return';
       const isPickup = type === 'pickup';
+      const isDelivery = type === 'delivery';
+      const isFreelanceArrival = type === 'freelance_arrival';
+      const isFreelanceCompletion = type === 'freelance_completion';
 
       const storedOtp = isLabReceive
         ? repair.lab_receive_otp
@@ -230,7 +258,11 @@ export const otpEngine = {
         ? repair.lab_return_otp
         : isPickup
         ? repair.pickup_otp
-        : repair.delivery_otp;
+        : isDelivery
+        ? repair.delivery_otp
+        : isFreelanceArrival
+        ? repair.freelance_arrival_otp
+        : repair.freelance_completion_otp;
 
       const storedHash = isLabReceive
         ? repair.lab_receive_otp_hash
@@ -238,7 +270,11 @@ export const otpEngine = {
         ? repair.lab_return_otp_hash
         : isPickup
         ? repair.pickup_otp_hash
-        : repair.delivery_otp_hash;
+        : isDelivery
+        ? repair.delivery_otp_hash
+        : isFreelanceArrival
+        ? repair.freelance_arrival_otp_hash
+        : repair.freelance_completion_otp_hash;
 
       const isVerified = isLabReceive
         ? repair.lab_receive_otp_verified
@@ -246,7 +282,11 @@ export const otpEngine = {
         ? repair.lab_return_otp_verified
         : isPickup
         ? repair.pickup_otp_verified
-        : repair.delivery_otp_verified;
+        : isDelivery
+        ? repair.delivery_otp_verified
+        : isFreelanceArrival
+        ? repair.freelance_arrival_otp_verified
+        : repair.freelance_completion_otp_verified;
 
       const expiresAtStr = isLabReceive
         ? repair.lab_receive_expires_at
@@ -254,7 +294,11 @@ export const otpEngine = {
         ? repair.lab_return_expires_at
         : isPickup
         ? repair.pickup_expires_at
-        : repair.delivery_expires_at;
+        : isDelivery
+        ? repair.delivery_expires_at
+        : isFreelanceArrival
+        ? repair.freelance_arrival_expires_at
+        : repair.freelance_completion_expires_at;
 
       const generatedAtStr = isLabReceive
         ? repair.lab_receive_generated_at
@@ -262,7 +306,11 @@ export const otpEngine = {
         ? repair.lab_return_generated_at
         : isPickup
         ? repair.pickup_generated_at
-        : repair.delivery_generated_at;
+        : isDelivery
+        ? repair.delivery_generated_at
+        : isFreelanceArrival
+        ? repair.freelance_arrival_generated_at
+        : repair.freelance_completion_generated_at;
 
       const attempts = (
         isLabReceive
@@ -271,7 +319,11 @@ export const otpEngine = {
           ? repair.lab_return_attempt_count
           : isPickup
           ? repair.pickup_attempt_count
-          : repair.delivery_attempt_count
+          : isDelivery
+          ? repair.delivery_attempt_count
+          : isFreelanceArrival
+          ? repair.freelance_arrival_attempt_count
+          : repair.freelance_completion_attempt_count
       ) || 0;
 
       console.log(`[otpEngine] [VERIFY-DB] repair_id: ${repairId}, generated_at: ${generatedAtStr}, expires_at: ${expiresAtStr}, attempts: ${attempts}, is_verified: ${isVerified}`);
@@ -309,7 +361,11 @@ export const otpEngine = {
         ? 'lab_return_attempt_count'
         : isPickup
         ? 'pickup_attempt_count'
-        : 'delivery_attempt_count';
+        : isDelivery
+        ? 'delivery_attempt_count'
+        : isFreelanceArrival
+        ? 'freelance_arrival_attempt_count'
+        : 'freelance_completion_attempt_count';
 
       await (supabase.from('repair_requests') as any)
         .update({ [incrementCol]: attempts + 1 })
@@ -342,9 +398,15 @@ export const otpEngine = {
       } else if (isPickup) {
         verifyUpdate.pickup_otp_verified = true;
         verifyUpdate.pickup_verified_at = nowStr;
-      } else {
+      } else if (isDelivery) {
         verifyUpdate.delivery_otp_verified = true;
         verifyUpdate.delivery_verified_at = nowStr;
+      } else if (isFreelanceArrival) {
+        verifyUpdate.freelance_arrival_otp_verified = true;
+        verifyUpdate.freelance_arrival_verified_at = nowStr;
+      } else if (isFreelanceCompletion) {
+        verifyUpdate.freelance_completion_otp_verified = true;
+        verifyUpdate.freelance_completion_verified_at = nowStr;
       }
 
       await (supabase.from('repair_requests') as any)
@@ -359,7 +421,11 @@ export const otpEngine = {
 
       return {
         success: true,
-        message: `${isLabReceive ? 'Workshop Intake' : isLabReturn ? 'Lab Return' : 'Custody'} OTP successfully verified! Custody transferred.`,
+        message: isFreelanceArrival
+          ? 'Customer Arrival OTP successfully verified! Technician reached location.'
+          : isFreelanceCompletion
+          ? 'Service Completion OTP successfully verified! Service completed.'
+          : `${isLabReceive ? 'Workshop Intake' : isLabReturn ? 'Lab Return' : 'Custody'} OTP successfully verified! Custody transferred.`,
       };
     } catch (err: any) {
       console.error('[otpEngine] verifyOtp exception:', err);

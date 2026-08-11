@@ -264,6 +264,15 @@ export const TechnicianDashboard: React.FC = () => {
   const [cancelCustomText, setCancelCustomText] = useState('');
   const [submittingCancellation, setSubmittingCancellation] = useState(false);
   const [customerCancelledJob, setCustomerCancelledJob] = useState<any>(null);
+
+  // Freelance OTP modal states
+  const [showArrivalOtpModal, setShowArrivalOtpModal] = useState(false);
+  const [arrivalOtpInput, setArrivalOtpInput] = useState('');
+  const [isVerifyingArrivalOtp, setIsVerifyingArrivalOtp] = useState(false);
+
+  const [showCompletionOtpModal, setShowCompletionOtpModal] = useState(false);
+  const [completionOtpInput, setCompletionOtpInput] = useState('');
+  const [isVerifyingCompletionOtp, setIsVerifyingCompletionOtp] = useState(false);
   const activeSelectedRef = useRef<any>(null);
   useEffect(() => {
     activeSelectedRef.current = selectedRepair;
@@ -974,9 +983,22 @@ export const TechnicianDashboard: React.FC = () => {
     if (nextSubStatus === 'Travelling') {
       parentStatus = 'Accepted';
       remarks = 'Technician is en route to the customer location.';
+      if (repair.service_flow === 'OnsiteRepair') {
+        try {
+          await otpEngine.getOrGenerateOtp(repair.id, 'freelance_arrival');
+        } catch (otpErr) {
+          console.warn('Freelance Arrival OTP generation warning:', otpErr);
+        }
+      }
     } else if (nextSubStatus === 'Reached') {
+      if (repair.service_flow === 'OnsiteRepair' && !repair.freelance_arrival_otp_verified) {
+        setSelectedRepair(repair);
+        setArrivalOtpInput('');
+        setShowArrivalOtpModal(true);
+        return;
+      }
       parentStatus = 'Accepted';
-      remarks = 'Technician has arrived at the customer location.';
+      remarks = 'Technician verified Customer Arrival OTP and arrived at location.';
     } else if (nextSubStatus === 'Diagnosis Started') {
       parentStatus = 'Diagnosis';
       remarks = 'Technician has started diagnosing the device.';
@@ -988,7 +1010,14 @@ export const TechnicianDashboard: React.FC = () => {
       remarks = 'Repair on hold awaiting component part procurement.';
     } else if (nextSubStatus === 'Repair Completed') {
       parentStatus = 'Testing';
-      remarks = 'Repair finished. Device is undergoing quality control tests.';
+      remarks = 'Repair finished. Device is undergoing final service verification.';
+      if (repair.service_flow === 'OnsiteRepair') {
+        try {
+          await otpEngine.getOrGenerateOtp(repair.id, 'freelance_completion');
+        } catch (otpErr) {
+          console.warn('Freelance Completion OTP generation warning:', otpErr);
+        }
+      }
     } else if (nextSubStatus === 'Ready for Delivery') {
       parentStatus = (repair.service_flow === 'PickupRequired' || repair.delivery_required) ? 'Returning' : 'Delivered';
       remarks = 'Device is fully serviced and prepared for final delivery.';
@@ -997,8 +1026,17 @@ export const TechnicianDashboard: React.FC = () => {
         toast.error('Delivered status can only be completed via Courier Delivery OTP verification.');
         return;
       }
+      if (repair.service_flow === 'OnsiteRepair' && !repair.freelance_completion_otp_verified) {
+        setSelectedRepair(repair);
+        try {
+          await otpEngine.getOrGenerateOtp(repair.id, 'freelance_completion');
+        } catch {}
+        setCompletionOtpInput('');
+        setShowCompletionOtpModal(true);
+        return;
+      }
       parentStatus = 'Delivered';
-      remarks = 'Device has been successfully delivered and returned to the client.';
+      remarks = 'Service completed and verified via Customer Completion OTP. Technician departed.';
     }
 
     try {
@@ -1893,83 +1931,119 @@ export const TechnicianDashboard: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Onsite Travelling / Reached controls */}
-                      {rState === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
-                        <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Travelling')}>
-                          Begin Journey (Travelling)
-                        </Button>
+                      {/* Onsite Travelling / Reached / Freelance controls */}
+                      {activeSelected.service_flow === 'OnsiteRepair' && (
+                        <div className="flex flex-wrap gap-2 items-center">
+                          {/* 1. Accepted -> Travelling / Arrival OTP */}
+                          {rState === 'Accepted' && (
+                            !activeSelected.freelance_arrival_otp_verified ? (
+                              <>
+                                <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Travelling')}>
+                                  🚗 Begin Journey (Navigate to Customer)
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  className="bg-sky-600 hover:bg-sky-700 text-white font-bold"
+                                  onClick={() => {
+                                    setArrivalOtpInput('');
+                                    setShowArrivalOtpModal(true);
+                                  }}
+                                >
+                                  🔐 Enter Customer Arrival OTP
+                                </Button>
+                              </>
+                            ) : (
+                              <div className="flex flex-col gap-2">
+                                <span className="text-xs font-bold text-sky-700 bg-sky-50 px-3 py-1.5 rounded-lg border border-sky-200">
+                                  ✓ Customer Arrival OTP Verified (Technician Reached Customer)
+                                </span>
+                                <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
+                                  🔍 Start Diagnostics
+                                </Button>
+                              </div>
+                            )
+                          )}
+
+                          {/* 2. Diagnosis -> Start Servicing */}
+                          {rState === 'Diagnosis' && activeSelected.diagnostic_notes && (
+                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
+                              🛠️ Start Servicing (Repair In Progress)
+                            </Button>
+                          )}
+
+                          {/* 3. Repairing -> Waiting Parts / Repair Finished */}
+                          {rState === 'Repairing' && (
+                            <>
+                              <Button size="sm" variant="outline" onClick={() => handleProgressRepair(activeSelected, 'Waiting Parts')}>
+                                Hold (Waiting Parts)
+                              </Button>
+                              <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair Completed')}>
+                                ✅ Repair Finished (Begin Service QC)
+                              </Button>
+                            </>
+                          )}
+
+                          {/* 4. Testing / Ready / Returning / Delivered -> Completion OTP */}
+                          {['Testing', 'Returning', 'Delivered'].includes(rState) && (
+                            !activeSelected.freelance_completion_otp_verified ? (
+                              <Button
+                                size="sm"
+                                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+                                onClick={() => handleProgressRepair(activeSelected, 'Delivered')}
+                              >
+                                🎉 Complete Service & Enter Completion OTP
+                              </Button>
+                            ) : (
+                              <div className="flex flex-col gap-2">
+                                <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-3 py-1.5 rounded-lg border border-indigo-200">
+                                  ✓ Service Completion OTP Verified (Service Completed & Technician Departed)
+                                </span>
+                                <Button
+                                  size="sm"
+                                  variant={activeSelected.payment_status === 'Paid' ? 'success' : 'outline'}
+                                  disabled={activeSelected.payment_status !== 'Paid'}
+                                  onClick={() => handleProgressRepair(activeSelected, 'Completed')}
+                                >
+                                  {activeSelected.payment_status === 'Paid' ? 'Close Repair Order' : 'Awaiting Payment Settlement'}
+                                </Button>
+                              </div>
+                            )
+                          )}
+                        </div>
                       )}
 
-                      {/* Travelling -> Reached */}
-                      {activeRepairs.some(r => r.id === activeSelected.id) && (
+                      {/* Workshop Service Flow Controls (PickupRequired) */}
+                      {activeSelected.service_flow === 'PickupRequired' && (
                         <>
-                          {rState === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
-                            <Button size="sm" variant="success" onClick={() => handleProgressRepair(activeSelected, 'Reached')}>
-                              Arrived at Location (Reached)
-                            </Button>
-                          )}
-
-                          {/* Reached -> Diagnosis Started */}
-                          {rState === 'Accepted' && activeSelected.service_flow === 'OnsiteRepair' && (
-                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
-                              Begin Diagnostics
-                            </Button>
-                          )}
-
-                          {/* Diagnosis Approved -> Repairing */}
                           {rState === 'Diagnosis' && activeSelected.diagnostic_notes && (
                             <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
                               Start Servicing (Repair In Progress)
                             </Button>
                           )}
 
-                          {/* Repairing -> Waiting Parts */}
                           {rState === 'Repairing' && (
-                            <Button size="sm" variant="outline" onClick={() => handleProgressRepair(activeSelected, 'Waiting Parts')}>
-                              Hold (Waiting Parts)
-                            </Button>
-                          )}
-
-                          {/* Waiting Parts -> Repairing */}
-                          {rState === 'Diagnosis' && (
-                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
-                              Resume Repairing
-                            </Button>
-                          )}
-
-                          {/* Repairing -> Repair Completed */}
-                          {rState === 'Repairing' && (
-                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair Completed')}>
-                              Repair Finished (Begin QC Test)
-                            </Button>
-                          )}
-
-                          {/* QC Testing -> Ready for Delivery */}
-                          {rState === 'Testing' && (
-                            <Button
-                              size="sm"
-                              onClick={() => handleProgressRepair(activeSelected, 'Ready for Delivery')}
-                            >
-                              {activeSelected.service_flow === 'OnsiteRepair' 
-                                ? 'QC Passed: Hand Over To Customer' 
-                                : 'QC Passed: Dispatch Return Courier'}
-                            </Button>
-                          )}
-
-                          {/* Ready for Delivery / Returning -> Courier Delivery In Transit */}
-                          {rState === 'Returning' && (
-                            activeSelected.service_flow === 'OnsiteRepair' ? (
-                              <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Delivered')}>
-                                Mark Handed to Client
+                            <>
+                              <Button size="sm" variant="outline" onClick={() => handleProgressRepair(activeSelected, 'Waiting Parts')}>
+                                Hold (Waiting Parts)
                               </Button>
-                            ) : (
-                              <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-2">
-                                🚚 Courier Return Delivery In Progress (Awaiting Customer OTP Verification)
-                              </div>
-                            )
+                              <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair Completed')}>
+                                Repair Finished (Begin QC Test)
+                              </Button>
+                            </>
                           )}
 
-                          {/* Delivered -> Completed */}
+                          {rState === 'Testing' && (
+                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Ready for Delivery')}>
+                              QC Passed: Dispatch Return Courier
+                            </Button>
+                          )}
+
+                          {rState === 'Returning' && (
+                            <div className="bg-amber-50 border border-amber-200 text-amber-800 px-3 py-2 rounded-lg text-xs font-bold flex items-center gap-2">
+                              🚚 Courier Return Delivery In Progress (Awaiting Customer OTP Verification)
+                            </div>
+                          )}
+
                           {rState === 'Delivered' && (
                             <Button
                               size="sm"
@@ -2278,6 +2352,144 @@ export const TechnicianDashboard: React.FC = () => {
             Acknowledge & Return to Jobs Board
           </Button>
         </div>
+      </Dialog>
+
+      {/* FREELANCE CUSTOMER ARRIVAL OTP DIALOG */}
+      <Dialog
+        isOpen={showArrivalOtpModal}
+        onClose={() => {
+          setShowArrivalOtpModal(false);
+          setArrivalOtpInput('');
+        }}
+        title="🔐 Customer Arrival OTP Verification"
+      >
+        <form onSubmit={async (e) => {
+          e.preventDefault();
+          if (!selectedRepair) return;
+          setIsVerifyingArrivalOtp(true);
+          try {
+            const res = await otpEngine.verifyOtp(selectedRepair.id, 'freelance_arrival', arrivalOtpInput);
+            if (!res.success) {
+              toast.error(res.error || 'Invalid Customer Arrival OTP.');
+              setIsVerifyingArrivalOtp(false);
+              return;
+            }
+            toast.success('🎉 Customer Arrival OTP Verified! Reached customer location.');
+            setShowArrivalOtpModal(false);
+            setArrivalOtpInput('');
+            const updated = { ...selectedRepair, freelance_arrival_otp_verified: true };
+            setSelectedRepair(updated);
+            await handleProgressRepair(updated, 'Reached');
+          } catch (err: any) {
+            toast.error(err.message || 'OTP Verification failed.');
+          } finally {
+            setIsVerifyingArrivalOtp(false);
+          }
+        }} className="space-y-4">
+          <div className="bg-sky-50 border border-sky-200 p-3 rounded-lg text-xs space-y-1 text-sky-900">
+            <p className="font-extrabold uppercase text-[10px]">Doorstep Arrival Verification Protocol</p>
+            <p>Please request the 6-digit <strong>Arrival OTP</strong> from the customer to verify you have reached their location before starting diagnosis.</p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700">Enter 6-Digit Arrival OTP</label>
+            <Input
+              required
+              maxLength={6}
+              placeholder="e.g. 123456"
+              value={arrivalOtpInput}
+              onChange={(e) => setArrivalOtpInput(e.target.value)}
+              className="text-center text-lg font-mono tracking-widest"
+            />
+          </div>
+
+          <div className="flex gap-2 border-t pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowArrivalOtpModal(false)}
+              className="w-1/2 text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              loading={isVerifyingArrivalOtp}
+              className="w-1/2 text-xs bg-sky-600 hover:bg-sky-700 text-white font-bold"
+            >
+              Verify Arrival OTP
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+
+      {/* FREELANCE SERVICE COMPLETION OTP DIALOG */}
+      <Dialog
+        isOpen={showCompletionOtpModal}
+        onClose={() => {
+          setShowCompletionOtpModal(false);
+          setCompletionOtpInput('');
+        }}
+        title="🎉 Service Completion OTP Verification"
+      >
+        <form onSubmit={async (e) => {
+          e.preventDefault();
+          if (!selectedRepair) return;
+          setIsVerifyingCompletionOtp(true);
+          try {
+            const res = await otpEngine.verifyOtp(selectedRepair.id, 'freelance_completion', completionOtpInput);
+            if (!res.success) {
+              toast.error(res.error || 'Invalid Service Completion OTP.');
+              setIsVerifyingCompletionOtp(false);
+              return;
+            }
+            toast.success('🎉 Service Completion OTP Verified! Repair completed & technician departed.');
+            setShowCompletionOtpModal(false);
+            setCompletionOtpInput('');
+            const updated = { ...selectedRepair, freelance_completion_otp_verified: true };
+            setSelectedRepair(updated);
+            await handleProgressRepair(updated, 'Delivered');
+          } catch (err: any) {
+            toast.error(err.message || 'OTP Verification failed.');
+          } finally {
+            setIsVerifyingCompletionOtp(false);
+          }
+        }} className="space-y-4">
+          <div className="bg-indigo-50 border border-indigo-200 p-3 rounded-lg text-xs space-y-1 text-indigo-900">
+            <p className="font-extrabold uppercase text-[10px]">Service Handover & Departure Protocol</p>
+            <p>Please request the 6-digit <strong>Completion OTP</strong> from the customer to confirm the service is completed before leaving the premises.</p>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-bold text-slate-700">Enter 6-Digit Completion OTP</label>
+            <Input
+              required
+              maxLength={6}
+              placeholder="e.g. 654321"
+              value={completionOtpInput}
+              onChange={(e) => setCompletionOtpInput(e.target.value)}
+              className="text-center text-lg font-mono tracking-widest"
+            />
+          </div>
+
+          <div className="flex gap-2 border-t pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowCompletionOtpModal(false)}
+              className="w-1/2 text-xs"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="submit"
+              loading={isVerifyingCompletionOtp}
+              className="w-1/2 text-xs bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+            >
+              Verify Completion OTP
+            </Button>
+          </div>
+        </form>
       </Dialog>
     </DashboardLayout>
   );

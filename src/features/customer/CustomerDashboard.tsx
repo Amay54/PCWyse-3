@@ -135,12 +135,13 @@ export const CustomerDashboard: React.FC = () => {
     const steps = repair.service_flow === 'OnsiteRepair'
       ? [
           { key: 'Booked', label: 'Booked' },
-          { key: 'Technician Assigned', label: 'Tech' },
-          { key: 'Travelling', label: 'En Route' },
-          { key: 'Arrived', label: 'Arrived' },
-          { key: 'Diagnosis', label: 'Diagnose' },
-          { key: 'Repairing', label: 'Repair' },
-          { key: 'Completed', label: 'Done' }
+          { key: 'Technician Assigned', label: 'Tech Assigned' },
+          { key: 'Travelling', label: 'On The Way' },
+          { key: 'Reached', label: 'Tech Reached' },
+          { key: 'Diagnosis', label: 'Diagnosis' },
+          { key: 'Repairing', label: 'Repair Started' },
+          { key: 'Testing', label: 'Repair Completed' },
+          { key: 'Completed', label: 'Service Completed' }
         ]
       : [
           { key: 'Booked', label: 'Booked' },
@@ -158,7 +159,7 @@ export const CustomerDashboard: React.FC = () => {
     let currentIdx = 0;
     const historyList = repair.history || [];
     const hasTravelling = historyList.some((h: any) => h.status === 'Travelling');
-    const hasReached = historyList.some((h: any) => h.status === 'Reached');
+    const hasReached = historyList.some((h: any) => h.status === 'Reached') || repair.freelance_arrival_otp_verified;
 
     const lifecycle = getCurrentLifecycleState(repair);
     const rState = lifecycle.state;
@@ -179,9 +180,9 @@ export const CustomerDashboard: React.FC = () => {
       } else if (rState === 'Repairing') {
         currentIdx = 5;
       } else if (rState === 'Testing') {
-        currentIdx = 5;
-      } else if (rState === 'Completed' || rState === 'Delivered') {
         currentIdx = 6;
+      } else if (rState === 'Completed' || rState === 'Delivered') {
+        currentIdx = 7;
       }
     } else {
       if (rState === 'Submitted') {
@@ -361,6 +362,16 @@ export const CustomerDashboard: React.FC = () => {
     }
 
     return null;
+  };
+
+  const getFreelanceArrivalOtp = (repair: any) => {
+    if (!repair || !profile) return null;
+    return repair.freelance_arrival_otp || null;
+  };
+
+  const getFreelanceCompletionOtp = (repair: any) => {
+    if (!repair || !profile) return null;
+    return repair.freelance_completion_otp || null;
   };
 
   // Form states
@@ -1238,7 +1249,7 @@ export const CustomerDashboard: React.FC = () => {
                               ['Assigned', 'TravellingToCustomer', 'ReachedCustomer'].includes(assignmentStatus)
                             );
 
-                            if (otpCode && isPickupActive) {
+                            if (otpCode && isPickupActive && repair.service_flow !== 'OnsiteRepair') {
                               return (
                                 <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 my-4 shadow-md space-y-2 animate-fadeIn">
                                   <div className="flex items-center justify-between">
@@ -1267,6 +1278,86 @@ export const CustomerDashboard: React.FC = () => {
                                   </div>
                                   <p className="text-[10px] text-amber-700 font-semibold">
                                     Provide this 6-digit code to courier <strong>{repair.delivery?.full_name || 'Partner'}</strong> upon device handoff for physical verification.
+                                  </p>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
+
+                          {/* Prominent Freelance Customer Arrival OTP Card */}
+                          {(() => {
+                            if (repair.service_flow !== 'OnsiteRepair') return null;
+                            const arrivalOtp = getFreelanceArrivalOtp(repair);
+                            if (arrivalOtp && !repair.freelance_arrival_otp_verified && ['Accepted', 'Travelling', 'Reached'].includes(repair.repair_status)) {
+                              return (
+                                <div className="bg-sky-50 border-2 border-sky-300 rounded-xl p-4 my-4 shadow-md space-y-2 animate-fadeIn">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-xs font-black uppercase text-sky-800 tracking-wider flex items-center gap-1.5">
+                                      🔐 Technician Arrival Verification OTP Code
+                                    </span>
+                                    <span className="text-[10px] font-bold text-sky-700 bg-sky-200/60 px-2.5 py-0.5 rounded-full">
+                                      Share with Freelance Tech
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-sky-200 shadow-inner">
+                                    <div>
+                                      <p className="text-[10px] font-bold text-slate-400 uppercase">Verification Code</p>
+                                      <p className="text-2xl font-black text-sky-900 tracking-widest font-mono">{arrivalOtp}</p>
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(arrivalOtp);
+                                        toast.success('Arrival OTP code copied to clipboard!');
+                                      }}
+                                    >
+                                      📋 Copy Code
+                                    </Button>
+                                  </div>
+                                  <p className="text-[10px] text-sky-700 font-semibold">
+                                    Provide this 6-digit code to technician <strong>{repair.technician?.shop_name || repair.technician?.profile?.full_name || 'Freelancer'}</strong> upon doorstep arrival.
+                                  </p>
+                                </div>
+                              );
+                            }
+                            return null;
+                          })()}
+
+                          {/* Prominent Freelance Service Completion OTP Card */}
+                          {(() => {
+                            if (repair.service_flow !== 'OnsiteRepair') return null;
+                            const completionOtp = getFreelanceCompletionOtp(repair);
+                            if (completionOtp && !repair.freelance_completion_otp_verified && ['Testing', 'Completed', 'Delivered'].includes(repair.repair_status)) {
+                              return (
+                                <div className="bg-indigo-50 border-2 border-indigo-300 rounded-xl p-4 my-4 shadow-md space-y-2 animate-fadeIn">
+                                  <div className="flex items-center justify-between">
+                                    <span className="text-xs font-black uppercase text-indigo-800 tracking-wider flex items-center gap-1.5">
+                                      🎉 Service Completion Verification OTP Code
+                                    </span>
+                                    <span className="text-[10px] font-bold text-indigo-700 bg-indigo-200/60 px-2.5 py-0.5 rounded-full">
+                                      Share with Freelance Tech
+                                    </span>
+                                  </div>
+                                  <div className="flex items-center justify-between bg-white p-3 rounded-lg border border-indigo-200 shadow-inner">
+                                    <div>
+                                      <p className="text-[10px] font-bold text-slate-400 uppercase">Verification Code</p>
+                                      <p className="text-2xl font-black text-indigo-900 tracking-widest font-mono">{completionOtp}</p>
+                                    </div>
+                                    <Button
+                                      size="sm"
+                                      variant="outline"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(completionOtp);
+                                        toast.success('Completion OTP code copied to clipboard!');
+                                      }}
+                                    >
+                                      📋 Copy Code
+                                    </Button>
+                                  </div>
+                                  <p className="text-[10px] text-indigo-700 font-semibold">
+                                    Provide this 6-digit code to technician <strong>{repair.technician?.shop_name || repair.technician?.profile?.full_name || 'Freelancer'}</strong> upon service completion before departure.
                                   </p>
                                 </div>
                               );
