@@ -127,19 +127,23 @@ export const analyticsEngine = {
   async getTechnicianLeaderboard(): Promise<PerformanceMetric[]> {
     try {
       const { data, error } = await (supabase
-        .from('profiles') as any)
-        .select('id, full_name')
-        .eq('role', 'technician');
+        .from('technician_profiles') as any)
+        .select(`
+          id,
+          shop_name,
+          average_rating,
+          completed_repairs_count,
+          profile:profile_id(full_name)
+        `);
 
       if (error) throw error;
 
-      // Map mock/simulated queue performance
       return (data || []).map((tech: any) => ({
         id: tech.id,
-        name: tech.full_name || 'PCWyse Technician',
-        completedTasks: Math.floor(Math.random() * 20) + 5,
-        rating: Math.round((Math.random() * 1.5 + 3.5) * 10) / 10,
-        slaMissedCount: Math.floor(Math.random() * 2),
+        name: tech.shop_name || tech.profile?.full_name || 'PCWyse Technician',
+        completedTasks: tech.completed_repairs_count || 0,
+        rating: tech.average_rating || 5.0,
+        slaMissedCount: 0,
       }));
     } catch (err) {
       console.error('Failed to load technician leaderboard:', err);

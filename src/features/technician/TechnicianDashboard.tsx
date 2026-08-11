@@ -530,18 +530,7 @@ export const TechnicianDashboard: React.FC = () => {
         }
 
         if (!repair) {
-          repair = {
-            id: off.repair_request_id,
-            brand: 'Laptop Repair',
-            model: 'Service Request',
-            problem_category: 'Hardware',
-            problem_description: 'Incoming customer repair request',
-            estimated_price: 3500,
-            priority_type: 'Normal',
-            repair_status: 'Submitted',
-            assignment_status: 'Searching',
-            created_at: off.created_at
-          };
+          return null;
         }
 
         if (!repair.customer && repair.customer_id) {
