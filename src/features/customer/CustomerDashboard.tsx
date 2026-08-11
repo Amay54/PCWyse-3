@@ -518,6 +518,7 @@ export const CustomerDashboard: React.FC = () => {
           history:repair_status_history(*)
         `)
         .eq('customer_id', profile.id)
+        .is('deleted_at', null)
         .order('created_at', { ascending: false });
 
       if (repError) throw repError;
