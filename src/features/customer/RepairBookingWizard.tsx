@@ -17,6 +17,7 @@ import { auditEngine } from '@/utils/auditEngine';
 import { notificationEngine } from '@/services/engines/notificationEngine';
 import { paymentEngine } from '@/services/engines/paymentEngine';
 import { otpEngine } from '@/services/engines/otpEngine';
+import { assignmentEngine } from '@/services/engines/assignmentEngine';
 const Map = React.lazy(() => import('@/components/ui/Map'));
 const TOMORROW_DATE_STRING = new Date(Date.now() + 86400000).toISOString().split('T')[0];
 
@@ -1006,6 +1007,11 @@ export const RepairBookingWizard: React.FC = () => {
           estimated_price: pricingBreakdown.totalPrice,
           priority_type: dbPriorityType,
           pickup_address_id: finalAddressId,
+          // Store resolved coordinates directly so process_dispatch_queue can read
+          // them without a secondary join on customer_addresses (which is RLS-blocked
+          // when the trigger fires without an authenticated session context).
+          pickup_lat: finalLat,
+          pickup_lng: finalLng,
           preferred_date: preferredDate,
           preferred_time: preferredTime,
           repair_status: 'Submitted',
@@ -1099,7 +1105,13 @@ export const RepairBookingWizard: React.FC = () => {
         console.warn('Pickup OTP auto-generation warning:', otpErr);
       }
 
-      // Note: Dispatch is handled entirely on the backend via PostgreSQL AFTER INSERT trigger (SECURITY DEFINER)
+      // Trigger dynamic auto-dispatch loop for technician offer generation
+      try {
+        await assignmentEngine.autoDispatchTechnicians(repairId);
+      } catch (dispatchErr) {
+        console.warn('Auto-dispatch loop warning:', dispatchErr);
+      }
+
       localStorage.removeItem('booking_draft_v1');
 
       // ─── RAZORPAY SECURE FLOW ───────────────────────────────────────────────

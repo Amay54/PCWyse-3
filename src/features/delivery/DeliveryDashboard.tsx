@@ -1064,7 +1064,10 @@ export const DeliveryDashboard: React.FC = () => {
     const completedCount = completedJobs.length;
 
     completedJobs.forEach((job) => {
-      const distance = job.distance_travelled || 5.2; // fallback average distance
+      const pickupLoc = { lat: job.repair?.pickup_address?.latitude || 28.6139, lng: job.repair?.pickup_address?.longitude || 77.2090 };
+      const dropoffLoc = { lat: job.repair?.technician?.latitude || 28.5706, lng: job.repair?.technician?.longitude || 77.3272 };
+      const calculatedDist = deliveryRouteEngine.calculateDistance(pickupLoc, dropoffLoc);
+      const distance = job.distance_travelled || (calculatedDist > 0 ? calculatedDist : 0);
       const bonus = distance * 1.5;
       distanceBonus += bonus;
       totalEarnings += 15.00 + bonus;
