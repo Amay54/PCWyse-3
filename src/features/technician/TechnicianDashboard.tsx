@@ -818,9 +818,9 @@ export const TechnicianDashboard: React.FC = () => {
 
       if (activeErr) throw activeErr;
 
-      // Auto-ensure active OTPs for relevant custody legs
+      // Auto-ensure active OTPs for relevant custody legs (Workshop / PickupRequired ONLY)
       const processedActive = await Promise.all((activeData || []).map(async (repairItem: any) => {
-        if (repairItem.service_flow === 'PickupRequired' || repairItem.delivery_required) {
+        if (repairItem.service_flow === 'PickupRequired') {
           if (['DeviceCollected', 'TravellingToTechnician', 'Laptop Picked', 'In Transit'].includes(repairItem.repair_status)) {
             if (!repairItem.lab_receive_otp || repairItem.lab_receive_otp_verified) {
               const res = await otpEngine.getOrGenerateOtp(repairItem.id, 'lab_receive');
@@ -1250,10 +1250,10 @@ export const TechnicianDashboard: React.FC = () => {
         }
       }
     } else if (nextSubStatus === 'Ready for Delivery') {
-      parentStatus = (repair.service_flow === 'PickupRequired' || repair.delivery_required) ? 'Returning' : 'Delivered';
+      parentStatus = repair.service_flow === 'PickupRequired' ? 'Returning' : 'Delivered';
       remarks = 'Device is fully serviced and prepared for final delivery.';
     } else if (nextSubStatus === 'Delivered') {
-      if (repair.service_flow === 'PickupRequired' || repair.delivery_required) {
+      if (repair.service_flow === 'PickupRequired') {
         toast.error('Delivered status can only be completed via Courier Delivery OTP verification.');
         return;
       }
@@ -1293,7 +1293,7 @@ export const TechnicianDashboard: React.FC = () => {
       const updatedRepair = updatedData;
 
       if (['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery', 'Returning'].includes(parentStatus) &&
-          (repair.service_flow === 'PickupRequired' || repair.delivery_required)) {
+          repair.service_flow === 'PickupRequired') {
         const otpRes = await otpEngine.getOrGenerateOtp(repair.id, 'lab_return');
         if (otpRes.success && otpRes.plainOtp) {
           updatedRepair.lab_return_otp = otpRes.plainOtp;
@@ -2283,7 +2283,7 @@ export const TechnicianDashboard: React.FC = () => {
               )}
 
               {/* Phase 2: Lab Return Custody OTP Card for Technician (Handover) */}
-              {['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery', 'Returning'].includes(activeSelected.repair_status) && (activeSelected.service_flow === 'PickupRequired' || activeSelected.delivery_required) && (
+              {activeSelected.service_flow === 'PickupRequired' && ['Testing', 'Completed', 'AwaitingCollection', 'Ready for Delivery', 'Returning'].includes(activeSelected.repair_status) && (
                 <div className="bg-amber-50 border-2 border-amber-300 rounded-xl p-4 space-y-2 shadow-sm animate-fadeIn">
                   <div className="flex items-center justify-between">
                     <h4 className="font-extrabold text-amber-900 text-xs flex items-center gap-1.5 uppercase tracking-wider">
