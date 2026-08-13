@@ -1072,6 +1072,18 @@ export const TechnicianDashboard: React.FC = () => {
     setShowDiagnosisModal(true);
   };
 
+  const handleOpenCompletionOtp = async (repair: any) => {
+    if (!repair) return;
+    setSelectedRepair(repair);
+    setCompletionOtpInput('');
+    setShowCompletionOtpModal(true);
+    try {
+      await otpEngine.getOrGenerateOtp(repair.id, 'freelance_completion');
+    } catch (err) {
+      console.error('Error generating freelance completion OTP:', err);
+    }
+  };
+
   const handleSubmitRevisedQuote = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedRepair || !techProfile) return;
@@ -2598,7 +2610,7 @@ export const TechnicianDashboard: React.FC = () => {
                               <Button
                                 size="sm"
                                 className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
-                                onClick={() => handleProgressRepair(activeSelected, 'Delivered')}
+                                onClick={() => handleOpenCompletionOtp(activeSelected)}
                               >
                                 🎉 Complete Service & Enter Completion OTP
                               </Button>
