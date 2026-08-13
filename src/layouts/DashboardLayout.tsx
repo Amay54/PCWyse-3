@@ -359,13 +359,13 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
         const repairId = activeOffer.repair_request_id;
         setActiveOffer(null);
 
-        // Fetch technician profile to check service_mode / technician_type
+        // Fetch technician profile to check service_mode / technician_type / freelancer
         const { data: techProf } = await (supabase.from('technician_profiles') as any)
-          .select('service_mode, technician_type')
-          .eq('profile_id', roleProfileId)
+          .select('id, service_mode, technician_type, freelancer')
+          .or(`id.eq.${roleProfileId},profile_id.eq.${roleProfileId}`)
           .maybeSingle();
 
-        const isOnsiteTech = techProf?.service_mode === 'OnsiteRepair' || techProf?.technician_type === 'freelancer';
+        const isOnsiteTech = techProf?.service_mode === 'OnsiteRepair' || techProf?.technician_type === 'freelancer' || techProf?.freelancer === true;
 
         // Check repair's service flow
         const { data: rep } = await (supabase.from('repair_requests') as any)
