@@ -175,6 +175,8 @@ export const CustomerDashboard: React.FC = () => {
         } else {
           currentIdx = 1;
         }
+      } else if (rState === 'Travelling') {
+        currentIdx = hasReached ? 3 : 2;
       } else if (rState === 'Diagnosis') {
         currentIdx = 4;
       } else if (rState === 'Repairing') {

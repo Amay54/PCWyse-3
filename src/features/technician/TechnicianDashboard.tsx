@@ -1380,8 +1380,9 @@ export const TechnicianDashboard: React.FC = () => {
    * 2. Persist Travelling state transition in Supabase DB
    * 3. Insert repair_status_history record
    * 4. Generate freelance arrival OTP
-   * 5. Re-fetch and update local state
-   * 6. DO NOT open Google Maps navigation (Navigation is handled separately)
+   * 5. Explicitly re-fetch fresh repair request from Supabase to verify persisted status
+   * 6. Verify returned row status === 'Travelling'
+   * 7. ONLY THEN update React state and show success toast
    */
   const handleBeginJourney = async (repair: any) => {
     if (!repair || !techProfile) return;
@@ -1396,6 +1397,9 @@ export const TechnicianDashboard: React.FC = () => {
     }
 
     try {
+      console.log('[ONSITE SYNC DEBUG] Initiating Begin Journey for repair ID:', repair.id);
+
+      // 2. Perform DB update to 'Travelling'
       const { data: updatedData, error: updateErr } = await (supabase
         .from('repair_requests') as any)
         .update({
@@ -1414,7 +1418,12 @@ export const TechnicianDashboard: React.FC = () => {
 
       if (updateErr) throw updateErr;
 
-      // Insert repair_status_history
+      console.log('[ONSITE SYNC DEBUG] Supabase update returned row:', {
+        repairId: updatedData?.id,
+        returnedStatus: updatedData?.repair_status,
+      });
+
+      // 3. Insert repair_status_history
       await (supabase.from('repair_status_history') as any).insert({
         repair_request_id: repair.id,
         status: 'Travelling',
@@ -1422,7 +1431,7 @@ export const TechnicianDashboard: React.FC = () => {
         changed_by: user!.id,
       });
 
-      // Generate Arrival OTP
+      // 4. Generate Arrival OTP
       try {
         await otpEngine.getOrGenerateOtp(repair.id, 'freelance_arrival');
       } catch (otpErr) {
@@ -1438,9 +1447,35 @@ export const TechnicianDashboard: React.FC = () => {
         is_read: false,
       });
 
-      // Update local state from DB response
-      setSelectedRepair(updatedData);
-      setActiveRepairs(prev => prev.map(r => r.id === repair.id ? updatedData : r));
+      // 5. Explicitly re-fetch the fresh repair request from Supabase to verify persisted status
+      const { data: freshRepair, error: fetchErr } = await (supabase
+        .from('repair_requests') as any)
+        .select(`
+          *,
+          customer:customer_id(full_name, email, phone_number),
+          pickup_address:pickup_address_id(*),
+          delivery:delivery_partner_id(id, full_name, phone_number),
+          delivery_assignment:delivery_assignments(*),
+          history:repair_status_history(*)
+        `)
+        .eq('id', repair.id)
+        .single();
+
+      if (fetchErr) throw fetchErr;
+
+      console.log('[ONSITE SYNC DEBUG] Re-fetched fresh repair row from DB:', {
+        repairId: freshRepair?.id,
+        persistedStatus: freshRepair?.repair_status,
+      });
+
+      // 6. Verify that returned row actually contains Travelling status
+      if (freshRepair.repair_status !== 'Travelling') {
+        throw new Error(`Database state mismatch: Expected "Travelling", but persisted status is "${freshRepair.repair_status}".`);
+      }
+
+      // 7. Update React state ONLY after verification succeeds
+      setSelectedRepair(freshRepair);
+      setActiveRepairs(prev => prev.map(r => r.id === repair.id ? freshRepair : r));
       toast.success('Job progressed to: Travelling');
       fetchDashboardJobs(techProfile.id);
     } catch (err: any) {

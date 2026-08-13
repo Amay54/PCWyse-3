@@ -2,6 +2,7 @@
 export type LifecycleState =
   | 'Submitted'
   | 'Accepted'
+  | 'Travelling'
   | 'PickupAssigned'
   | 'LaptopPicked'
   | 'Diagnosis'
@@ -77,6 +78,9 @@ export function getCurrentLifecycleState(repair: any): LifecycleDetails {
     label = 'Rejected';
   } else if (status === 'Submitted') {
     label = 'Searching Technician';
+  } else if (status === 'Travelling') {
+    label = 'Technician En Route';
+    nextActionLabel = 'Enter Arrival OTP';
   } else if (status === 'Accepted') {
     if (repair.service_flow === 'PendingSelection') {
       label = 'Technician Assigned (Awaiting Selection)';
