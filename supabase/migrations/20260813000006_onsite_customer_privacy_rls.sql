@@ -19,7 +19,7 @@ CREATE POLICY "Allow select profiles"
       JOIN public.technician_profiles tp ON tp.id = rr.technician_id
       WHERE rr.customer_id = public.profiles.id
         AND tp.profile_id = auth.uid()
-        AND (rr.service_flow = 'OnsiteRepair' OR rr.service_type = 'OnsiteRepair')
+        AND rr.service_flow = 'OnsiteRepair'
     ) OR
     -- Assigned delivery partner for a pickup/return job can read customer's profile
     EXISTS (
@@ -46,7 +46,7 @@ CREATE POLICY "Allow select customer_addresses"
       JOIN public.technician_profiles tp ON tp.id = rr.technician_id
       WHERE rr.pickup_address_id = public.customer_addresses.id
         AND tp.profile_id = auth.uid()
-        AND (rr.service_flow = 'OnsiteRepair' OR rr.service_type = 'OnsiteRepair')
+        AND rr.service_flow = 'OnsiteRepair'
     ) OR
     -- Candidate technician with Pending offer
     EXISTS (
