@@ -349,19 +349,29 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
       if (activeOffer.type === 'technician') {
         // Step 1: Claim the offer atomically
         const res = await assignmentEngine.claimTechnicianOffer(activeOffer.id);
-        if (!res.success) throw new Error(res.error);
+        if (!res.success) throw new Error(res.error || 'Failed to accept offer');
 
-        // Step 2: Record accepted_at timestamp for 2-minute change window
+        // Step 2: Record accepted_at timestamp
         await (supabase.from('repair_requests') as any)
-          .update({ accepted_at: new Date().toISOString(), service_flow: 'PendingSelection' })
+          .update({ accepted_at: new Date().toISOString() })
           .eq('id', activeOffer.repair_request_id);
 
         const repairId = activeOffer.repair_request_id;
         setActiveOffer(null);
 
-        // Step 3: Show mandatory service flow selection popup
-        setPendingServiceFlowRepairId(repairId);
-        setShowServiceFlowModal(true);
+        // Check repair's service flow
+        const { data: rep } = await (supabase.from('repair_requests') as any)
+          .select('service_flow')
+          .eq('id', repairId)
+          .maybeSingle();
+
+        if (rep && rep.service_flow && rep.service_flow !== 'PendingSelection') {
+          toast.success('Repair request accepted! Opening your workbench.');
+          navigate('/technician/dashboard/workbench');
+        } else {
+          setPendingServiceFlowRepairId(repairId);
+          setShowServiceFlowModal(true);
+        }
       } else {
         const res = await assignmentEngine.claimDeliveryOffer(activeOffer.id);
         if (!res.success) throw new Error(res.error);

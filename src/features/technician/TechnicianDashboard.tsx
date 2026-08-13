@@ -1377,12 +1377,11 @@ export const TechnicianDashboard: React.FC = () => {
    * Helper to initiate Onsite Technician Journey to Customer.
    * Execution Order:
    * 1. Validate repair state = Accepted
-   * 2. Resolve customer coordinates
-   * 3. Persist Travelling state transition in Supabase DB
-   * 4. Insert repair_status_history record
-   * 5. Generate freelance arrival OTP
-   * 6. Re-fetch and update local state
-   * 7. ONLY THEN open Google Maps navigation
+   * 2. Persist Travelling state transition in Supabase DB
+   * 3. Insert repair_status_history record
+   * 4. Generate freelance arrival OTP
+   * 5. Re-fetch and update local state
+   * 6. DO NOT open Google Maps navigation (Navigation is handled separately)
    */
   const handleBeginJourney = async (repair: any) => {
     if (!repair || !techProfile) return;
@@ -1396,25 +1395,6 @@ export const TechnicianDashboard: React.FC = () => {
       return;
     }
 
-    // 2. Resolve customer coordinates
-    const custCoords = await resolveCustomerCoordinates(repair);
-    if (!custCoords) {
-      toast.error('Live location required to start onsite navigation. Customer service location coordinates unavailable.');
-      return;
-    }
-
-    console.log('[NAVIGATION DEBUG]', {
-      repairId: repair.id,
-      customerLat: custCoords.lat,
-      customerLng: custCoords.lng,
-      techLat: techProfile.latitude,
-      techLng: techProfile.longitude,
-      location_updated_at: techProfile.location_updated_at,
-      service_flow: repair.service_flow,
-      pickup_address_id: repair.pickup_address_id,
-    });
-
-    // 3. Persist Travelling state transition in Supabase DB first
     try {
       const { data: updatedData, error: updateErr } = await (supabase
         .from('repair_requests') as any)
@@ -1434,7 +1414,7 @@ export const TechnicianDashboard: React.FC = () => {
 
       if (updateErr) throw updateErr;
 
-      // 4. Insert repair_status_history
+      // Insert repair_status_history
       await (supabase.from('repair_status_history') as any).insert({
         repair_request_id: repair.id,
         status: 'Travelling',
@@ -1442,7 +1422,7 @@ export const TechnicianDashboard: React.FC = () => {
         changed_by: user!.id,
       });
 
-      // 5. Generate Arrival OTP
+      // Generate Arrival OTP
       try {
         await otpEngine.getOrGenerateOtp(repair.id, 'freelance_arrival');
       } catch (otpErr) {
@@ -1458,27 +1438,40 @@ export const TechnicianDashboard: React.FC = () => {
         is_read: false,
       });
 
-      // 6. Update local state from DB response
+      // Update local state from DB response
       setSelectedRepair(updatedData);
       setActiveRepairs(prev => prev.map(r => r.id === repair.id ? updatedData : r));
       toast.success('Job progressed to: Travelling');
       fetchDashboardJobs(techProfile.id);
-
-      // 7. ONLY THEN open Google Maps navigation
-      const origin = (techProfile.latitude && techProfile.longitude)
-        ? `&origin=${techProfile.latitude},${techProfile.longitude}`
-        : '';
-      const mapsUrl = `https://www.google.com/maps/dir/?api=1${origin}&destination=${custCoords.lat},${custCoords.lng}`;
-
-      try {
-        window.open(mapsUrl, '_blank');
-      } catch (winErr) {
-        console.warn('Pop-up window open error:', winErr);
-        toast.info('Navigation link created. Click "Google Maps" to view map.');
-      }
     } catch (err: any) {
       console.error('Begin Journey transition failed:', err);
       toast.error(err.message || 'Failed to update job status to Travelling.');
+    }
+  };
+
+  /**
+   * Dedicated Navigation Handler: ONLY opens Google Maps navigation.
+   * DOES NOT MUTATE ANY DATABASE STATE OR REPAIR LIFECYCLE.
+   */
+  const handleNavigateToCustomer = async (repair: any) => {
+    if (!repair || !techProfile) return;
+
+    const custCoords = await resolveCustomerCoordinates(repair);
+    if (!custCoords) {
+      toast.error('Live location required to start onsite navigation. Customer service location coordinates unavailable.');
+      return;
+    }
+
+    const origin = (techProfile.latitude && techProfile.longitude)
+      ? `&origin=${techProfile.latitude},${techProfile.longitude}`
+      : '';
+    const mapsUrl = `https://www.google.com/maps/dir/?api=1${origin}&destination=${custCoords.lat},${custCoords.lng}`;
+
+    try {
+      window.open(mapsUrl, '_blank');
+    } catch (winErr) {
+      console.warn('Pop-up window open error:', winErr);
+      toast.info('Unable to open browser popup. Please allow popups for PCWyse.');
     }
   };
 
@@ -2435,55 +2428,57 @@ export const TechnicianDashboard: React.FC = () => {
                         </div>
                       )}
 
-                      {/* Onsite Travelling / Reached / Freelance controls */}
+                      {/* Onsite Service Flow Controls */}
                       {activeSelected.service_flow === 'OnsiteRepair' && (
-                        <div className="flex flex-wrap gap-2 items-center">
-                          {/* 1. Accepted / Travelling -> Arrival OTP */}
-                          {(rState === 'Accepted' || rState === 'Travelling') && (
-                            !activeSelected.freelance_arrival_otp_verified ? (
-                              <>
-                                {rState === 'Accepted' && (
-                                  <Button size="sm" onClick={() => handleBeginJourney(activeSelected)}>
-                                    🚗 Begin Journey (Navigate to Customer)
-                                  </Button>
-                                )}
-                                {rState === 'Travelling' && (
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-xs font-bold text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 flex items-center gap-1.5">
-                                      <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping"></span>
-                                      🚗 On The Way / Travelling to Customer
-                                    </span>
-                                    <a
-                                      href={`https://www.google.com/maps/dir/?api=1&destination=${activeSelected.pickup_address?.latitude || 28.6139},${activeSelected.pickup_address?.longitude || 77.2090}`}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition shadow-sm"
-                                    >
-                                      🗺️ Google Maps
-                                    </a>
-                                  </div>
-                                )}
-                                <Button
-                                  size="sm"
-                                  className="bg-sky-600 hover:bg-sky-700 text-white font-bold"
-                                  onClick={() => {
-                                    setArrivalOtpInput('');
-                                    setShowArrivalOtpModal(true);
-                                  }}
-                                >
-                                  🔐 Enter Customer Arrival OTP
-                                </Button>
-                              </>
-                            ) : (
-                              <div className="flex flex-col gap-2">
-                                <span className="text-xs font-bold text-sky-700 bg-sky-50 px-3 py-1.5 rounded-lg border border-sky-200">
-                                  ✓ Customer Arrival OTP Verified (Technician Reached Customer)
-                                </span>
-                                <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
-                                  🔍 Start Diagnostics
-                                </Button>
-                              </div>
-                            )
+                        <div className="flex flex-wrap gap-3 items-center">
+                          {/* State 1: Accepted -> Show "Begin Journey" ONLY */}
+                          {rState === 'Accepted' && !activeSelected.freelance_arrival_otp_verified && (
+                            <Button
+                              size="sm"
+                              className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+                              onClick={() => handleBeginJourney(activeSelected)}
+                            >
+                              🚗 Begin Journey
+                            </Button>
+                          )}
+
+                          {/* State 2: Travelling -> Show "Navigate to Customer" and "Enter Customer Arrival OTP" */}
+                          {rState === 'Travelling' && !activeSelected.freelance_arrival_otp_verified && (
+                            <>
+                              <span className="text-xs font-bold text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 flex items-center gap-1.5">
+                                <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping"></span>
+                                🚗 On The Way / Travelling to Customer
+                              </span>
+                              <Button
+                                size="sm"
+                                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+                                onClick={() => handleNavigateToCustomer(activeSelected)}
+                              >
+                                🗺️ Navigate to Customer
+                              </Button>
+                              <Button
+                                size="sm"
+                                className="bg-sky-600 hover:bg-sky-700 text-white font-bold"
+                                onClick={() => {
+                                  setArrivalOtpInput('');
+                                  setShowArrivalOtpModal(true);
+                                }}
+                              >
+                                🔐 Enter Customer Arrival OTP
+                              </Button>
+                            </>
+                          )}
+
+                          {/* State 3: Arrival Verified -> Show "Start Diagnostics" */}
+                          {activeSelected.freelance_arrival_otp_verified && rState === 'Accepted' && (
+                            <div className="flex flex-col gap-2">
+                              <span className="text-xs font-bold text-sky-700 bg-sky-50 px-3 py-1.5 rounded-lg border border-sky-200">
+                                ✓ Customer Arrival OTP Verified (Technician Reached Customer)
+                              </span>
+                              <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
+                                🔍 Start Diagnostics
+                              </Button>
+                            </div>
                           )}
 
                           {/* 2. Diagnosis -> Start Servicing */}

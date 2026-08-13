@@ -125,7 +125,7 @@ export const assignmentEngine = {
   /**
    * Claim and atomically bind a technician offer to a repair request.
    */
-  async claimTechnicianOffer(offerId: string, _techProfileId?: string): Promise<any> {
+  async claimTechnicianOffer(offerId: string, _techProfileId?: string): Promise<{ success: boolean; data?: any; error?: string }> {
     try {
       console.log('[Assignment Engine] Claiming technician offer atomically:', offerId);
 
@@ -154,15 +154,25 @@ export const assignmentEngine = {
           .eq('id', rpcRes.repair_id)
           .single();
 
-        return repair;
+        return { success: true, data: repair };
       }
 
       console.warn('[Assignment Engine] RPC claim fallback executing:', rpcErr?.message || rpcRes?.message);
 
       // Fallback: Perform manual atomic transaction
       if (offer?.status !== 'Pending') {
-        throw new Error('Offer is no longer active or already claimed.');
+        return { success: false, error: 'Offer is no longer active or already claimed.' };
       }
+
+      // Read current repair request to preserve service_flow
+      const { data: currentRepair } = await (supabase.from('repair_requests') as any)
+        .select('service_flow')
+        .eq('id', offer.repair_request_id)
+        .maybeSingle();
+
+      const preservedFlow = (currentRepair?.service_flow && currentRepair.service_flow !== 'PendingSelection')
+        ? currentRepair.service_flow
+        : 'OnsiteRepair';
 
       const { data: repair, error: updateError } = await (supabase
         .from('repair_requests') as any)
@@ -171,7 +181,7 @@ export const assignmentEngine = {
           repair_status: 'Accepted',
           assignment_status: 'Accepted',
           accepted_at: new Date().toISOString(),
-          service_flow: 'PendingSelection',
+          service_flow: preservedFlow,
           updated_at: new Date().toISOString(),
         })
         .eq('id', offer.repair_request_id)
@@ -181,16 +191,18 @@ export const assignmentEngine = {
 
       if (updateError) throw updateError;
       if (!repair) {
-        throw new Error('This repair request has already been assigned.');
+        return { success: false, error: 'This repair request has already been assigned.' };
       }
 
       // Mark winning offer Accepted
       await (supabase.from('technician_offers') as any)
         .update({ status: 'Accepted', updated_at: new Date().toISOString() })
-      return repair;
+        .eq('id', offerId);
+
+      return { success: true, data: repair };
     } catch (err: any) {
       console.error('[Assignment Engine] Claim offer failed:', err);
-      throw err;
+      return { success: false, error: err.message || 'Failed to claim offer.' };
     }
   },
 
