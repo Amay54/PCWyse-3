@@ -359,13 +359,33 @@ export const DashboardLayout: React.FC<{ children: React.ReactNode }> = ({ child
         const repairId = activeOffer.repair_request_id;
         setActiveOffer(null);
 
+        // Fetch technician profile to check service_mode / technician_type
+        const { data: techProf } = await (supabase.from('technician_profiles') as any)
+          .select('service_mode, technician_type')
+          .eq('profile_id', roleProfileId)
+          .maybeSingle();
+
+        const isOnsiteTech = techProf?.service_mode === 'OnsiteRepair' || techProf?.technician_type === 'freelancer';
+
         // Check repair's service flow
         const { data: rep } = await (supabase.from('repair_requests') as any)
           .select('service_flow')
           .eq('id', repairId)
           .maybeSingle();
 
-        if (rep && rep.service_flow && rep.service_flow !== 'PendingSelection') {
+        if (isOnsiteTech || rep?.service_flow === 'OnsiteRepair') {
+          // Lock service_flow to OnsiteRepair directly for onsite/freelance technicians
+          await (supabase.from('repair_requests') as any)
+            .update({ accepted_at: new Date().toISOString(), service_flow: 'OnsiteRepair' })
+            .eq('id', repairId);
+
+          toast.success('Repair request accepted! Opening your workbench.');
+          navigate('/technician/dashboard/workbench');
+        } else if (rep && rep.service_flow && rep.service_flow !== 'PendingSelection') {
+          await (supabase.from('repair_requests') as any)
+            .update({ accepted_at: new Date().toISOString() })
+            .eq('id', repairId);
+
           toast.success('Repair request accepted! Opening your workbench.');
           navigate('/technician/dashboard/workbench');
         } else {
