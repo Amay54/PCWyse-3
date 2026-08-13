@@ -7,21 +7,23 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies and Build Output
 node_modules
 dist
 dist-ssr
 *.local
 
-# Environment variables
+# Environment variables (NEVER COMMIT REAL CREDENTIALS)
 .env
 .env.*
 !.env.example
 
-# Editor directories and files
+# Editor directories and local settings
 .vscode/*
 !.vscode/extensions.json
 .idea
 .DS_Store
+Thumbs.db
 *.suo
 *.ntvs*
 *.njsproj
