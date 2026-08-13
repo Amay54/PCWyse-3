@@ -232,6 +232,13 @@ export interface Database {
           repair_status: 'Submitted' | 'Accepted' | 'Travelling' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
           payment_status: 'Pending' | 'Paid' | 'Failed' | 'Refunded'
           delivery_required: boolean
+          diagnostic_notes?: string | null
+          part_cost?: number
+          labor_cost?: number
+          diagnostic_completed_at?: string | null
+          repair_started_at?: string | null
+          repair_completed_at?: string | null
+          service_completed_at?: string | null
           deleted_at: string | null
           deleted_by: string | null
           created_at: string
@@ -255,6 +262,13 @@ export interface Database {
           repair_status?: 'Submitted' | 'Accepted' | 'Travelling' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
           payment_status?: 'Pending' | 'Paid' | 'Failed' | 'Refunded'
           delivery_required?: boolean
+          diagnostic_notes?: string | null
+          part_cost?: number
+          labor_cost?: number
+          diagnostic_completed_at?: string | null
+          repair_started_at?: string | null
+          repair_completed_at?: string | null
+          service_completed_at?: string | null
           deleted_at?: string | null
           deleted_by?: string | null
           created_at?: string
@@ -278,6 +292,13 @@ export interface Database {
           repair_status?: 'Submitted' | 'Accepted' | 'Travelling' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
           payment_status?: 'Pending' | 'Paid' | 'Failed' | 'Refunded'
           delivery_required?: boolean
+          diagnostic_notes?: string | null
+          part_cost?: number
+          labor_cost?: number
+          diagnostic_completed_at?: string | null
+          repair_started_at?: string | null
+          repair_completed_at?: string | null
+          service_completed_at?: string | null
           deleted_at?: string | null
           deleted_by?: string | null
           created_at?: string
