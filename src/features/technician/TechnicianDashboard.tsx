@@ -1159,6 +1159,9 @@ export const TechnicianDashboard: React.FC = () => {
     
     let parentStatus: any = repair.repair_status;
     let remarks = `Repair progressed to ${nextSubStatus} stage by technician.`;
+    const updatePayload: any = {
+      updated_at: new Date().toISOString(),
+    };
 
     if (nextSubStatus === 'Travelling') {
       parentStatus = 'Travelling';
@@ -1178,6 +1181,7 @@ export const TechnicianDashboard: React.FC = () => {
         return;
       }
       parentStatus = 'Accepted';
+      updatePayload.freelance_arrival_otp_verified = true;
       remarks = 'Technician verified Customer Arrival OTP and arrived at location.';
     } else if (nextSubStatus === 'Diagnosis Started') {
       parentStatus = 'Diagnosis';
@@ -1216,16 +1220,18 @@ export const TechnicianDashboard: React.FC = () => {
         return;
       }
       parentStatus = 'Delivered';
+      if (repair.service_flow === 'OnsiteRepair') {
+        updatePayload.freelance_completion_otp_verified = true;
+      }
       remarks = 'Service completed and verified via Customer Completion OTP. Technician departed.';
     }
+
+    updatePayload.repair_status = parentStatus;
 
     try {
       const { data: updatedData, error: updateErr } = await (supabase
         .from('repair_requests') as any)
-        .update({
-          repair_status: parentStatus,
-          updated_at: new Date().toISOString(),
-        })
+        .update(updatePayload)
         .eq('id', repair.id)
         .select(`
           *,
@@ -1323,22 +1329,157 @@ export const TechnicianDashboard: React.FC = () => {
   };
 
   /**
+   * Resolves actual customer service location coordinates.
+   * Checks repair.pickup_lat/pickup_lng -> repair.pickup_address -> DB customer_addresses.
+   * Backports resolved coordinates to repair_requests to ensure instant future access.
+   */
+  const resolveCustomerCoordinates = async (repair: any): Promise<{ lat: number; lng: number } | null> => {
+    if (!repair) return null;
+
+    // 1. Direct coordinates on repair_requests
+    if (repair.pickup_lat != null && repair.pickup_lng != null && !isNaN(Number(repair.pickup_lat))) {
+      return { lat: Number(repair.pickup_lat), lng: Number(repair.pickup_lng) };
+    }
+
+    // 2. Coordinates on joined pickup_address
+    if (repair.pickup_address?.latitude != null && repair.pickup_address?.longitude != null) {
+      const lat = Number(repair.pickup_address.latitude);
+      const lng = Number(repair.pickup_address.longitude);
+      (supabase.from('repair_requests') as any)
+        .update({ pickup_lat: lat, pickup_lng: lng })
+        .eq('id', repair.id)
+        .then();
+      return { lat, lng };
+    }
+
+    // 3. Query customer_addresses table directly
+    if (repair.pickup_address_id) {
+      const { data: addr } = await (supabase.from('customer_addresses') as any)
+        .select('latitude, longitude')
+        .eq('id', repair.pickup_address_id)
+        .maybeSingle();
+
+      if (addr && addr.latitude != null && addr.longitude != null) {
+        const lat = Number(addr.latitude);
+        const lng = Number(addr.longitude);
+        (supabase.from('repair_requests') as any)
+          .update({ pickup_lat: lat, pickup_lng: lng })
+          .eq('id', repair.id)
+          .then();
+        return { lat, lng };
+      }
+    }
+
+    return null;
+  };
+
+  /**
    * Helper to initiate Onsite Technician Journey to Customer.
-   * Opens Google Maps navigation and updates repair status to Travelling in DB.
+   * Execution Order:
+   * 1. Validate repair state = Accepted
+   * 2. Resolve customer coordinates
+   * 3. Persist Travelling state transition in Supabase DB
+   * 4. Insert repair_status_history record
+   * 5. Generate freelance arrival OTP
+   * 6. Re-fetch and update local state
+   * 7. ONLY THEN open Google Maps navigation
    */
   const handleBeginJourney = async (repair: any) => {
-    if (!repair) return;
-    if (repair.repair_status === 'Travelling') {
-      toast.info('Already on the way to customer location.');
+    if (!repair || !techProfile) return;
+
+    if (repair.repair_status !== 'Accepted') {
+      if (repair.repair_status === 'Travelling') {
+        toast.info('Already travelling to customer location.');
+      } else {
+        toast.error(`Cannot begin journey from state "${repair.repair_status}".`);
+      }
       return;
     }
 
-    if (repair.pickup_address?.latitude && repair.pickup_address?.longitude) {
-      const dest = `${repair.pickup_address.latitude},${repair.pickup_address.longitude}`;
-      window.open(`https://www.google.com/maps/dir/?api=1&destination=${dest}`, '_blank');
+    // 2. Resolve customer coordinates
+    const custCoords = await resolveCustomerCoordinates(repair);
+    if (!custCoords) {
+      toast.error('Live location required to start onsite navigation. Customer service location coordinates unavailable.');
+      return;
     }
 
-    await handleProgressRepair(repair, 'Travelling');
+    console.log('[NAVIGATION DEBUG]', {
+      repairId: repair.id,
+      customerLat: custCoords.lat,
+      customerLng: custCoords.lng,
+      techLat: techProfile.latitude,
+      techLng: techProfile.longitude,
+      location_updated_at: techProfile.location_updated_at,
+      service_flow: repair.service_flow,
+      pickup_address_id: repair.pickup_address_id,
+    });
+
+    // 3. Persist Travelling state transition in Supabase DB first
+    try {
+      const { data: updatedData, error: updateErr } = await (supabase
+        .from('repair_requests') as any)
+        .update({
+          repair_status: 'Travelling',
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', repair.id)
+        .select(`
+          *,
+          customer:customer_id(full_name, email, phone_number),
+          pickup_address:pickup_address_id(*),
+          delivery:delivery_partner_id(id, full_name, phone_number),
+          delivery_assignment:delivery_assignments(*)
+        `)
+        .single();
+
+      if (updateErr) throw updateErr;
+
+      // 4. Insert repair_status_history
+      await (supabase.from('repair_status_history') as any).insert({
+        repair_request_id: repair.id,
+        status: 'Travelling',
+        remarks: 'Technician started journey to customer location.',
+        changed_by: user!.id,
+      });
+
+      // 5. Generate Arrival OTP
+      try {
+        await otpEngine.getOrGenerateOtp(repair.id, 'freelance_arrival');
+      } catch (otpErr) {
+        console.warn('Arrival OTP generation warning:', otpErr);
+      }
+
+      // Notification
+      await (supabase.from('notifications') as any).insert({
+        user_id: repair.customer_id,
+        title: 'Technician On The Way',
+        message: 'Technician has started travelling to your service address.',
+        notification_type: 'Repair',
+        is_read: false,
+      });
+
+      // 6. Update local state from DB response
+      setSelectedRepair(updatedData);
+      setActiveRepairs(prev => prev.map(r => r.id === repair.id ? updatedData : r));
+      toast.success('Job progressed to: Travelling');
+      fetchDashboardJobs(techProfile.id);
+
+      // 7. ONLY THEN open Google Maps navigation
+      const origin = (techProfile.latitude && techProfile.longitude)
+        ? `&origin=${techProfile.latitude},${techProfile.longitude}`
+        : '';
+      const mapsUrl = `https://www.google.com/maps/dir/?api=1${origin}&destination=${custCoords.lat},${custCoords.lng}`;
+
+      try {
+        window.open(mapsUrl, '_blank');
+      } catch (winErr) {
+        console.warn('Pop-up window open error:', winErr);
+        toast.info('Navigation link created. Click "Google Maps" to view map.');
+      }
+    } catch (err: any) {
+      console.error('Begin Journey transition failed:', err);
+      toast.error(err.message || 'Failed to update job status to Travelling.');
+    }
   };
 
   // Payout splits: 80% technician share, 20% platform share
