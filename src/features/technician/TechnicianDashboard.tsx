@@ -257,6 +257,7 @@ export const TechnicianDashboard: React.FC = () => {
   const [laborCost, setLaborCost] = useState(0);
   const [submittingQuote, setSubmittingQuote] = useState(false);
   const [acceptingJobId, setAcceptingJobId] = useState<string | null>(null);
+  const [isBeginningJourney, setIsBeginningJourney] = useState(false);
 
   // Cancellation variables
   const [showCancelModal, setShowCancelModal] = useState(false);
@@ -1385,7 +1386,7 @@ export const TechnicianDashboard: React.FC = () => {
    * 7. ONLY THEN update React state and show success toast
    */
   const handleBeginJourney = async (repair: any) => {
-    if (!repair || !techProfile) return;
+    if (!repair || !techProfile || isBeginningJourney) return;
 
     if (repair.repair_status !== 'Accepted') {
       if (repair.repair_status === 'Travelling') {
@@ -1396,6 +1397,7 @@ export const TechnicianDashboard: React.FC = () => {
       return;
     }
 
+    setIsBeginningJourney(true);
     try {
       console.log('[ONSITE SYNC DEBUG] Initiating Begin Journey for repair ID:', repair.id);
 
@@ -1470,7 +1472,7 @@ export const TechnicianDashboard: React.FC = () => {
 
       // 6. Verify that returned row actually contains Travelling status
       if (freshRepair.repair_status !== 'Travelling') {
-        throw new Error(`Database state mismatch: Expected "Travelling", but persisted status is "${freshRepair.repair_status}".`);
+        throw new Error(`Database state mismatch: Expected "Travelling", but persisted status is "${freshRepair.repair_status}". Please execute database migration 20260813000009_update_repair_status_check_constraint.sql in Supabase SQL Editor.`);
       }
 
       // 7. Update React state ONLY after verification succeeds
@@ -1481,6 +1483,8 @@ export const TechnicianDashboard: React.FC = () => {
     } catch (err: any) {
       console.error('Begin Journey transition failed:', err);
       toast.error(err.message || 'Failed to update job status to Travelling.');
+    } finally {
+      setIsBeginningJourney(false);
     }
   };
 
@@ -2470,10 +2474,11 @@ export const TechnicianDashboard: React.FC = () => {
                           {rState === 'Accepted' && !activeSelected.freelance_arrival_otp_verified && (
                             <Button
                               size="sm"
+                              disabled={isBeginningJourney}
                               className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
                               onClick={() => handleBeginJourney(activeSelected)}
                             >
-                              🚗 Begin Journey
+                              {isBeginningJourney ? '🚗 Beginning Journey...' : '🚗 Begin Journey'}
                             </Button>
                           )}
 
