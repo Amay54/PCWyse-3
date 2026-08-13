@@ -1161,7 +1161,7 @@ export const TechnicianDashboard: React.FC = () => {
     let remarks = `Repair progressed to ${nextSubStatus} stage by technician.`;
 
     if (nextSubStatus === 'Travelling') {
-      parentStatus = 'Accepted';
+      parentStatus = 'Travelling';
       remarks = 'Technician is en route to the customer location.';
       if (repair.service_flow === 'OnsiteRepair') {
         try {
@@ -1320,6 +1320,25 @@ export const TechnicianDashboard: React.FC = () => {
       console.error(err);
       toast.error(err.message || 'Failed to update repair progress.');
     }
+  };
+
+  /**
+   * Helper to initiate Onsite Technician Journey to Customer.
+   * Opens Google Maps navigation and updates repair status to Travelling in DB.
+   */
+  const handleBeginJourney = async (repair: any) => {
+    if (!repair) return;
+    if (repair.repair_status === 'Travelling') {
+      toast.info('Already on the way to customer location.');
+      return;
+    }
+
+    if (repair.pickup_address?.latitude && repair.pickup_address?.longitude) {
+      const dest = `${repair.pickup_address.latitude},${repair.pickup_address.longitude}`;
+      window.open(`https://www.google.com/maps/dir/?api=1&destination=${dest}`, '_blank');
+    }
+
+    await handleProgressRepair(repair, 'Travelling');
   };
 
   // Payout splits: 80% technician share, 20% platform share
@@ -1924,8 +1943,8 @@ export const TechnicianDashboard: React.FC = () => {
                 </div>
               )}
 
-              {/* Courier Logistics Contact Details Card (BUG 1) */}
-              {activeSelected && (activeSelected.delivery_partner_id || activeSelected.delivery || activeSelected.delivery_assignment) && (() => {
+              {/* Courier Logistics Contact Details Card (ONLY for Workshop / PickupRequired Jobs) */}
+              {activeSelected && activeSelected.service_flow !== 'OnsiteRepair' && (activeSelected.delivery_partner_id || activeSelected.delivery || activeSelected.delivery_assignment) && (() => {
                 const courierObj = activeSelected.delivery || {};
                 const courierName = courierObj.full_name || 'Assigned Courier';
                 const courierPhone = courierObj.phone_number || 'N/A';
@@ -2102,20 +2121,20 @@ export const TechnicianDashboard: React.FC = () => {
                 </div>
               )}
 
-              {/* Grid detail sections: Phase 3 Company vs Freelancer privacy */}
+              {/* Grid detail sections: Service Flow based Customer Details */}
               <div className="grid gap-6 sm:grid-cols-2 text-xs">
                 {/* Customer Details */}
                 <div className="space-y-2 border-r pr-4">
                   <div className="flex items-center justify-between">
                     <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Customer Details</h4>
                     <span className="text-[9px] font-extrabold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 uppercase">
-                      {techProfile?.technician_type === 'freelancer' ? '🏡 Onsite Freelancer Flow' : '🏢 Workshop Flow'}
+                      {activeSelected.service_flow === 'OnsiteRepair' ? '🏡 Onsite Service Flow' : '🏢 Workshop Flow'}
                     </span>
                   </div>
 
                   <p className="font-semibold text-slate-600"><strong>Name:</strong> {activeSelected.customer?.full_name || 'PCWyse Customer'}</p>
 
-                  {techProfile?.technician_type === 'freelancer' ? (
+                  {activeSelected.service_flow === 'OnsiteRepair' ? (
                     <>
                       <p className="font-semibold text-slate-600">
                         <strong>Phone:</strong> {activeSelected.customer?.phone_number || 'N/A'}
@@ -2138,7 +2157,7 @@ export const TechnicianDashboard: React.FC = () => {
                           rel="noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition shadow-sm"
                         >
-                          🗺️ Navigate (Google Maps)
+                          📍 Navigate to Customer (Google Maps)
                         </a>
                       </div>
                     </>
@@ -2182,8 +2201,8 @@ export const TechnicianDashboard: React.FC = () => {
                 </div>
               )}
 
-              {/* Live Courier Tracking Map */}
-              {activeAssignment && (
+              {/* Live Courier Tracking Map (ONLY for Workshop / PickupRequired Jobs) */}
+              {activeAssignment && activeSelected.service_flow !== 'OnsiteRepair' && (
                 <div className="space-y-2">
                   <h4 className="font-extrabold text-slate-700 uppercase tracking-wider text-[10px]">Courier Live Tracking</h4>
                   <TechnicianLiveTrackingMap repair={activeSelected} />
@@ -2278,13 +2297,31 @@ export const TechnicianDashboard: React.FC = () => {
                       {/* Onsite Travelling / Reached / Freelance controls */}
                       {activeSelected.service_flow === 'OnsiteRepair' && (
                         <div className="flex flex-wrap gap-2 items-center">
-                          {/* 1. Accepted -> Travelling / Arrival OTP */}
-                          {rState === 'Accepted' && (
+                          {/* 1. Accepted / Travelling -> Arrival OTP */}
+                          {(rState === 'Accepted' || rState === 'Travelling') && (
                             !activeSelected.freelance_arrival_otp_verified ? (
                               <>
-                                <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Travelling')}>
-                                  🚗 Begin Journey (Navigate to Customer)
-                                </Button>
+                                {rState === 'Accepted' && (
+                                  <Button size="sm" onClick={() => handleBeginJourney(activeSelected)}>
+                                    🚗 Begin Journey (Navigate to Customer)
+                                  </Button>
+                                )}
+                                {rState === 'Travelling' && (
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs font-bold text-amber-700 bg-amber-50 px-3 py-1.5 rounded-lg border border-amber-200 flex items-center gap-1.5">
+                                      <span className="h-2 w-2 rounded-full bg-amber-500 animate-ping"></span>
+                                      🚗 On The Way / Travelling to Customer
+                                    </span>
+                                    <a
+                                      href={`https://www.google.com/maps/dir/?api=1&destination=${activeSelected.pickup_address?.latitude || 28.6139},${activeSelected.pickup_address?.longitude || 77.2090}`}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      className="inline-flex items-center gap-1 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg text-xs transition shadow-sm"
+                                    >
+                                      🗺️ Google Maps
+                                    </a>
+                                  </div>
+                                )}
                                 <Button
                                   size="sm"
                                   className="bg-sky-600 hover:bg-sky-700 text-white font-bold"

@@ -103,7 +103,7 @@ export const trackingEngine = {
     let currentIdx = 0;
     if (repairStatus === 'Submitted') {
       currentIdx = 0;
-    } else if (repairStatus === 'Accepted') {
+    } else if (repairStatus === 'Accepted' || repairStatus === 'Travelling' || repairStatus === 'TravellingToCustomer') {
       currentIdx = 1;
     } else if (repairStatus === 'Pickup Assigned') {
       currentIdx = 2;
