@@ -299,7 +299,30 @@ export const TechnicianDashboard: React.FC = () => {
   // Geolocation tracking state
   const [gpsTrackingActive, setGpsTrackingActive] = useState(false);
   const [goOnlineLoading, setGoOnlineLoading] = useState(false);
+  const [locationPermissionDenied, setLocationPermissionDenied] = useState(false);
+  const [gpsActionLoading, setGpsActionLoading] = useState(false);
+  const [nowTimestamp, setNowTimestamp] = useState<number>(Date.now());
   const watchIdRef = useRef<number | null>(null);
+
+  // Dynamic ticker for GPS freshness formatting
+  useEffect(() => {
+    const ticker = setInterval(() => {
+      setNowTimestamp(Date.now());
+    }, 10000);
+    return () => clearInterval(ticker);
+  }, []);
+
+  const formatTimeAgo = (isoString?: string | null): string => {
+    if (!isoString) return 'Never';
+    const diffMs = nowTimestamp - new Date(isoString).getTime();
+    if (isNaN(diffMs) || diffMs < 0) return 'Just now';
+    const secs = Math.floor(diffMs / 1000);
+    if (secs < 60) return `${Math.max(1, secs)} seconds ago`;
+    const mins = Math.floor(secs / 60);
+    if (mins < 60) return `${mins} minute${mins > 1 ? 's' : ''} ago`;
+    const hours = Math.floor(mins / 60);
+    return `${hours} hour${hours > 1 ? 's' : ''} ago`;
+  };
 
   // Instrumentation log for route pathname and state lifecycle tracking
   useEffect(() => {
@@ -362,20 +385,25 @@ export const TechnicianDashboard: React.FC = () => {
 
   // GPS geolocation automatic tracking effect
   useEffect(() => {
+    const isAvailableForOnsite =
+      techProfile?.availability_status === 'Available' &&
+      (techProfile?.service_mode === 'OnsiteRepair' || techProfile?.service_mode === 'Both') &&
+      techProfile?.location_sharing_enabled === true;
+
     const hasTrackableRepair = activeRepairs.some((r) =>
       ['Accepted', 'Travelling', 'Reached'].includes(r.repair_status)
     );
 
-    if (hasTrackableRepair && !watchIdRef.current) {
+    if ((isAvailableForOnsite || hasTrackableRepair) && !watchIdRef.current) {
       startGpsTracking();
-    } else if (!hasTrackableRepair && watchIdRef.current) {
+    } else if (!isAvailableForOnsite && !hasTrackableRepair && watchIdRef.current) {
       stopGpsTracking();
     }
 
     return () => {
       stopGpsTracking();
     };
-  }, [activeRepairs, techProfile]);
+  }, [activeRepairs, techProfile?.availability_status, techProfile?.location_sharing_enabled, techProfile?.service_mode]);
 
   // Real-time offer ticker (for notification reminders and travel time updates)
   useEffect(() => {
@@ -415,6 +443,14 @@ export const TechnicianDashboard: React.FC = () => {
               updated_at: now,
             })
             .eq('id', techProfile.id);
+
+          setTechProfile((prev: any) => (prev ? {
+            ...prev,
+            latitude,
+            longitude,
+            location_sharing_enabled: true,
+            location_updated_at: now,
+          } : prev));
         }
 
         // Log coordinate ping to delivery_tracking db
@@ -436,6 +472,9 @@ export const TechnicianDashboard: React.FC = () => {
       },
       (error) => {
         console.error('watchPosition error:', error);
+        if (error.code === 1) {
+          setLocationPermissionDenied(true);
+        }
       },
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
     );
@@ -452,6 +491,100 @@ export const TechnicianDashboard: React.FC = () => {
       (supabase.from('technician_profiles') as any)
         .update({ location_sharing_enabled: false, updated_at: new Date().toISOString() })
         .eq('id', techProfile.id);
+    }
+  };
+
+  /**
+   * Explicitly activates GPS Location Sharing for Onsite / Freelance Repair.
+   */
+  const handleTurnOnLocation = async () => {
+    if (!techProfile) return;
+    setGpsActionLoading(true);
+    setLocationPermissionDenied(false);
+
+    if (!navigator.geolocation) {
+      toast.error('Geolocation is not supported by your browser.');
+      setGpsActionLoading(false);
+      return;
+    }
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        navigator.geolocation.getCurrentPosition(
+          async (position) => {
+            const { latitude, longitude } = position.coords;
+            const now = new Date().toISOString();
+
+            const { error } = await (supabase
+              .from('technician_profiles') as any)
+              .update({
+                latitude,
+                longitude,
+                location_sharing_enabled: true,
+                location_updated_at: now,
+                updated_at: now,
+              })
+              .eq('id', techProfile.id);
+
+            if (error) {
+              reject(error);
+              return;
+            }
+
+            setTechProfile((prev: any) => (prev ? {
+              ...prev,
+              latitude,
+              longitude,
+              location_sharing_enabled: true,
+              location_updated_at: now,
+            } : prev));
+            setLocationPermissionDenied(false);
+            resolve();
+          },
+          (geoErr) => {
+            reject(geoErr);
+          },
+          { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+        );
+      });
+
+      startGpsTracking();
+      toast.success('Location sharing turned ON. Eligible for onsite job assignment.');
+    } catch (err: any) {
+      if (err?.code === 1 /* PERMISSION_DENIED */) {
+        setLocationPermissionDenied(true);
+        await (supabase.from('technician_profiles') as any)
+          .update({ location_sharing_enabled: false, updated_at: new Date().toISOString() })
+          .eq('id', techProfile.id);
+        setTechProfile((prev: any) => ({ ...prev, location_sharing_enabled: false }));
+        toast.error('Location access denied. Please allow location access in your browser settings.');
+      } else {
+        toast.error(err?.message || 'Failed to acquire location.');
+      }
+    } finally {
+      setGpsActionLoading(false);
+    }
+  };
+
+  /**
+   * Explicitly deactivates GPS Location Sharing for Onsite Repair.
+   */
+  const handleTurnOffLocation = async () => {
+    if (!techProfile) return;
+    setGpsActionLoading(true);
+    try {
+      stopGpsTracking();
+      const nowStr = new Date().toISOString();
+      await (supabase.from('technician_profiles') as any)
+        .update({ location_sharing_enabled: false, updated_at: nowStr })
+        .eq('id', techProfile.id);
+
+      setTechProfile((prev: any) => ({ ...prev, location_sharing_enabled: false }));
+      toast.info('Location sharing turned OFF. Onsite job assignment paused.');
+    } catch (err: any) {
+      toast.error(err?.message || 'Failed to turn off location sharing.');
+    } finally {
+      setGpsActionLoading(false);
     }
   };
 
@@ -474,45 +607,11 @@ export const TechnicianDashboard: React.FC = () => {
       const needsGps = mode === 'OnsiteRepair' || mode === 'Both';
 
       if (needsGps) {
-        if (!navigator.geolocation) {
-          toast.error('Your browser does not support GPS. Please switch to Workshop mode to go online.');
-          return;
-        }
-
-        // Request a one-shot position before setting Available
-        await new Promise<void>((resolve, reject) => {
-          navigator.geolocation.getCurrentPosition(
-            async (position) => {
-              const { latitude, longitude } = position.coords;
-              const now = new Date().toISOString();
-              const { error } = await (supabase
-                .from('technician_profiles') as any)
-                .update({
-                  latitude,
-                  longitude,
-                  location_sharing_enabled: true,
-                  location_updated_at: now,
-                  availability_status: 'Available',
-                  updated_at: now,
-                })
-                .eq('id', techProfile.id);
-              if (error) reject(error); else resolve();
-            },
-            (geoErr) => {
-              reject(geoErr);
-            },
-            { enableHighAccuracy: true, timeout: 10000 }
-          );
-        });
-
-        // Start the continuous watch loop
-        startGpsTracking();
-        setTechProfile((prev: any) => ({
-          ...prev,
-          availability_status: 'Available',
-          location_sharing_enabled: true,
-        }));
-        toast.success('GPS location confirmed. You are now Online (Onsite mode).');
+        await handleTurnOnLocation();
+        await (supabase.from('technician_profiles') as any)
+          .update({ availability_status: 'Available', updated_at: new Date().toISOString() })
+          .eq('id', techProfile.id);
+        setTechProfile((prev: any) => ({ ...prev, availability_status: 'Available' }));
       } else {
         // Workshop mode — no GPS required
         await (supabase.from('technician_profiles') as any)
@@ -1365,6 +1464,120 @@ export const TechnicianDashboard: React.FC = () => {
     );
   };
 
+  const renderOnsiteLocationControlCard = () => {
+    const mode = techProfile?.service_mode;
+    if (mode !== 'OnsiteRepair' && mode !== 'Both') {
+      return null;
+    }
+
+    const isLocationOn = !!techProfile?.location_sharing_enabled;
+    const updatedAt = techProfile?.location_updated_at;
+    const lastUpdatedMs = updatedAt ? new Date(updatedAt).getTime() : 0;
+    const isStale = isLocationOn && (nowTimestamp - lastUpdatedMs > 5 * 60 * 1000);
+    const timeAgoStr = formatTimeAgo(updatedAt);
+
+    return (
+      <Card className="p-5 border-slate-200 shadow-sm bg-white mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <span className="text-base">📍</span>
+              <h3 className="text-base font-bold text-slate-800">
+                {locationPermissionDenied ? 'Location Required' : 'Onsite Location'}
+              </h3>
+            </div>
+
+            {locationPermissionDenied ? (
+              <p className="text-xs text-rose-600 font-semibold">
+                Location access is required to receive onsite service jobs.
+              </p>
+            ) : isLocationOn && !isStale ? (
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-emerald-600 flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  Status: 🟢 GPS Active
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Last updated: <span className="font-semibold text-slate-700">{timeAgoStr}</span>
+                </p>
+              </div>
+            ) : isLocationOn && isStale ? (
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-amber-600 flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-amber-500"></span>
+                  Status: 🟡 Location Stale
+                </p>
+                <p className="text-[11px] text-amber-700 font-medium">
+                  Update your location to receive onsite jobs. (Last updated: {timeAgoStr})
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-slate-500 flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-rose-500"></span>
+                  Status: 🔴 GPS Off
+                </p>
+                <p className="text-[11px] text-slate-500 font-medium">
+                  Turn on location to receive onsite jobs.
+                </p>
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {locationPermissionDenied ? (
+              <Button
+                size="sm"
+                variant="primary"
+                loading={gpsActionLoading}
+                onClick={handleTurnOnLocation}
+              >
+                Enable Location
+              </Button>
+            ) : isLocationOn && !isStale ? (
+              <Button
+                size="sm"
+                variant="outline"
+                loading={gpsActionLoading}
+                onClick={handleTurnOffLocation}
+              >
+                Turn Off Location
+              </Button>
+            ) : isLocationOn && isStale ? (
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  loading={gpsActionLoading}
+                  onClick={handleTurnOnLocation}
+                >
+                  Update Location
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  loading={gpsActionLoading}
+                  onClick={handleTurnOffLocation}
+                >
+                  Turn Off Location
+                </Button>
+              </div>
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                loading={gpsActionLoading}
+                onClick={handleTurnOnLocation}
+              >
+                Turn On Location
+              </Button>
+            )}
+          </div>
+        </div>
+      </Card>
+    );
+  };
+
   const renderJobsTab = () => {
     console.log('=== JSX RENDER renderJobsTab incomingJobs.length:', availableJobs.length);
     return (
@@ -1420,6 +1633,9 @@ export const TechnicianDashboard: React.FC = () => {
             <span className="p-2.5 rounded-full bg-indigo-50 text-indigo-600 text-sm font-bold">⏱️</span>
           </Card>
         </div>
+
+        {/* Dedicated Location Control Card for Onsite / Freelance Technicians */}
+        {renderOnsiteLocationControlCard()}
 
         {/* Available Jobs list */}
         <div>
