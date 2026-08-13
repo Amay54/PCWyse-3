@@ -229,7 +229,7 @@ export interface Database {
           pickup_address_id: string
           preferred_date: string
           preferred_time: string
-          repair_status: 'Submitted' | 'Accepted' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
+          repair_status: 'Submitted' | 'Accepted' | 'Travelling' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
           payment_status: 'Pending' | 'Paid' | 'Failed' | 'Refunded'
           delivery_required: boolean
           deleted_at: string | null
@@ -252,7 +252,7 @@ export interface Database {
           pickup_address_id: string
           preferred_date: string
           preferred_time: string
-          repair_status?: 'Submitted' | 'Accepted' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
+          repair_status?: 'Submitted' | 'Accepted' | 'Travelling' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
           payment_status?: 'Pending' | 'Paid' | 'Failed' | 'Refunded'
           delivery_required?: boolean
           deleted_at?: string | null
@@ -275,7 +275,7 @@ export interface Database {
           pickup_address_id?: string
           preferred_date?: string
           preferred_time?: string
-          repair_status?: 'Submitted' | 'Accepted' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
+          repair_status?: 'Submitted' | 'Accepted' | 'Travelling' | 'Pickup Assigned' | 'Laptop Picked' | 'Diagnosis' | 'Repairing' | 'Testing' | 'Completed' | 'Returning' | 'Delivered' | 'Cancelled'
           payment_status?: 'Pending' | 'Paid' | 'Failed' | 'Refunded'
           delivery_required?: boolean
           deleted_at?: string | null
