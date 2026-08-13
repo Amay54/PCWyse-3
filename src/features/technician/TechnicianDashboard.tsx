@@ -398,13 +398,47 @@ export const TechnicianDashboard: React.FC = () => {
     if ((isAvailableForOnsite || hasTrackableRepair) && !watchIdRef.current) {
       startGpsTracking();
     } else if (!isAvailableForOnsite && !hasTrackableRepair && watchIdRef.current) {
-      stopGpsTracking();
+      stopGpsTracking(false);
     }
 
     return () => {
-      stopGpsTracking();
+      // Clear watch timer locally without wiping location_sharing_enabled in DB on unmount/re-render
+      if (watchIdRef.current !== null) {
+        navigator.geolocation.clearWatch(watchIdRef.current);
+        watchIdRef.current = null;
+      }
+      setGpsTrackingActive(false);
     };
   }, [activeRepairs, techProfile?.availability_status, techProfile?.location_sharing_enabled, techProfile?.service_mode]);
+
+  // Heartbeat pulse to keep location_updated_at <= 5 minutes while location sharing is enabled
+  useEffect(() => {
+    if (!techProfile || !techProfile.location_sharing_enabled) return;
+
+    const heartbeatInterval = setInterval(async () => {
+      if (navigator.geolocation) {
+        navigator.geolocation.getCurrentPosition(
+          async (pos) => {
+            const { latitude, longitude } = pos.coords;
+            const now = new Date().toISOString();
+            await (supabase.from('technician_profiles') as any)
+              .update({
+                latitude,
+                longitude,
+                location_sharing_enabled: true,
+                location_updated_at: now,
+                updated_at: now,
+              })
+              .eq('id', techProfile.id);
+          },
+          () => {},
+          { enableHighAccuracy: false, timeout: 8000, maximumAge: 30000 }
+        );
+      }
+    }, 60000);
+
+    return () => clearInterval(heartbeatInterval);
+  }, [techProfile?.id, techProfile?.location_sharing_enabled]);
 
   // Real-time offer ticker (for notification reminders and travel time updates)
   useEffect(() => {
@@ -481,14 +515,14 @@ export const TechnicianDashboard: React.FC = () => {
     );
   };
 
-  const stopGpsTracking = () => {
+  const stopGpsTracking = (explicitDisable: boolean = false) => {
     if (watchIdRef.current !== null) {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
     setGpsTrackingActive(false);
-    // Mark location as no longer being actively shared
-    if (techProfile) {
+    // Mark location as no longer being actively shared ONLY if explicitly requested by user toggle or offline
+    if (explicitDisable && techProfile) {
       (supabase.from('technician_profiles') as any)
         .update({ location_sharing_enabled: false, updated_at: new Date().toISOString() })
         .eq('id', techProfile.id);
