@@ -28,6 +28,7 @@ export const TechnicianProfile: React.FC = () => {
   const [averageRating, setAverageRating] = useState<number>(0.0);
   const [totalReviews, setTotalReviews] = useState<number>(0);
   const [freelancer, setFreelancer] = useState(true);
+  const [serviceMode, setServiceMode] = useState<'OnsiteRepair' | 'WorkshopRepair' | 'Both'>('WorkshopRepair');
   const [shopName, setShopName] = useState('');
   const [shopAddress, setShopAddress] = useState('');
   const [experienceYears, setExperienceYears] = useState(0);
@@ -114,6 +115,7 @@ export const TechnicianProfile: React.FC = () => {
     setIfscCode(d.ifscCode || '');
     setGstNumber(d.gstNumber || '');
     setAvailabilityStatus(d.availabilityStatus || 'Offline');
+    setServiceMode(d.serviceMode || (d.freelancer ? 'OnsiteRepair' : 'WorkshopRepair'));
   };
 
   async function fetchTechProfile() {
@@ -158,6 +160,7 @@ export const TechnicianProfile: React.FC = () => {
         ifscCode: data?.ifsc_code || '',
         gstNumber: data?.gst_number || '',
         availabilityStatus: data?.availability_status || 'Offline',
+        serviceMode: data?.service_mode || (data?.freelancer ? 'OnsiteRepair' : 'WorkshopRepair'),
       };
 
       if (data) {
@@ -233,7 +236,8 @@ export const TechnicianProfile: React.FC = () => {
       (accountNumber || '').trim() !== (savedSnapshot.accountNumber || '') ||
       (ifscCode || '').trim() !== (savedSnapshot.ifscCode || '') ||
       (gstNumber || '').trim() !== (savedSnapshot.gstNumber || '') ||
-      availabilityStatus !== savedSnapshot.availabilityStatus
+      availabilityStatus !== savedSnapshot.availabilityStatus ||
+      serviceMode !== savedSnapshot.serviceMode
     ) : false
   );
 
@@ -393,6 +397,7 @@ export const TechnicianProfile: React.FC = () => {
         ifsc_code: ifscCode || null,
         gst_number: gstNumber || null,
         availability_status: availabilityStatus,
+        service_mode: serviceMode,
         updated_at: new Date().toISOString(),
       };
 
@@ -459,6 +464,7 @@ export const TechnicianProfile: React.FC = () => {
         ifscCode,
         gstNumber,
         availabilityStatus,
+        serviceMode,
       };
 
       setAvatarUrl(currentPhotoUrl);
@@ -796,34 +802,45 @@ export const TechnicianProfile: React.FC = () => {
                 </div>
               </div>
 
-              {/* Freelancer vs Shop selection */}
+              {/* Service Mode Selection */}
               <div className="space-y-4 border-b pb-6">
                 <h3 className="text-lg font-bold text-slate-800">2. Operating Setup</h3>
-                <div className="grid grid-cols-2 gap-4">
-                  <button
-                    type="button"
-                    disabled={!isEditing}
-                    onClick={() => setFreelancer(true)}
-                    className={`p-4 border rounded-lg text-center font-bold transition-all disabled:cursor-not-allowed ${
-                      freelancer
-                        ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
-                        : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    Freelancer / On-site Tech
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!isEditing}
-                    onClick={() => setFreelancer(false)}
-                    className={`p-4 border rounded-lg text-center font-bold transition-all disabled:cursor-not-allowed ${
-                      !freelancer
-                        ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
-                        : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    Shop Owner / Service Hub
-                  </button>
+                <div>
+                  <label className="text-xs font-bold text-slate-700 block mb-2">Service Mode</label>
+                  <p className="text-[11px] text-slate-500 mb-3">
+                    This determines how the dispatch system routes jobs to you. Choose accurately.
+                  </p>
+                  <div className="grid grid-cols-3 gap-3">
+                    {([
+                      { key: 'OnsiteRepair', label: '🏠 Onsite / Freelance', sub: 'I visit customer location' },
+                      { key: 'Both', label: '↔ Both Modes', sub: 'Onsite + Workshop' },
+                      { key: 'WorkshopRepair', label: '🏪 Workshop / Lab', sub: 'Customers send devices' },
+                    ] as const).map(({ key, label, sub }) => (
+                      <button
+                        key={key}
+                        type="button"
+                        disabled={!isEditing}
+                        onClick={() => {
+                          setServiceMode(key);
+                          // Keep freelancer field in sync for backward-compat
+                          setFreelancer(key === 'OnsiteRepair' || key === 'Both');
+                        }}
+                        className={`p-3 border rounded-lg text-center transition-all disabled:cursor-not-allowed ${
+                          serviceMode === key
+                            ? 'border-primary bg-primary/5 text-primary shadow-sm shadow-primary/10'
+                            : 'border-slate-200 text-slate-700 bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="font-bold text-sm">{label}</div>
+                        <div className="text-[10px] text-slate-500 mt-0.5">{sub}</div>
+                      </button>
+                    ))}
+                  </div>
+                  {serviceMode === 'OnsiteRepair' && isEditing && (
+                    <p className="text-[11px] text-amber-600 font-semibold mt-2">
+                      ⚡ Onsite mode: your GPS location must be shared and fresh (within 5 minutes) to receive onsite job offers.
+                    </p>
+                  )}
                 </div>
 
                 {!freelancer && (

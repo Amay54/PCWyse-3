@@ -298,6 +298,7 @@ export const TechnicianDashboard: React.FC = () => {
 
   // Geolocation tracking state
   const [gpsTrackingActive, setGpsTrackingActive] = useState(false);
+  const [goOnlineLoading, setGoOnlineLoading] = useState(false);
   const watchIdRef = useRef<number | null>(null);
 
   // Instrumentation log for route pathname and state lifecycle tracking
@@ -400,15 +401,18 @@ export const TechnicianDashboard: React.FC = () => {
     watchIdRef.current = navigator.geolocation.watchPosition(
       async (position) => {
         const { latitude, longitude, speed, heading } = position.coords;
-        
-        // Update technician's profile coords
+        const now = new Date().toISOString();
+
+        // Update technician profile coords + freshness timestamp + location_sharing_enabled
         if (techProfile) {
           await (supabase
             .from('technician_profiles') as any)
             .update({
               latitude,
               longitude,
-              updated_at: new Date().toISOString(),
+              location_sharing_enabled: true,
+              location_updated_at: now,
+              updated_at: now,
             })
             .eq('id', techProfile.id);
         }
@@ -426,7 +430,7 @@ export const TechnicianDashboard: React.FC = () => {
             heading: heading || 0,
             repair_request_id: trackableRepair.id,
             delivery_partner_id: user?.id,
-            timestamp: new Date().toISOString(),
+            timestamp: now,
           });
         }
       },
@@ -443,6 +447,94 @@ export const TechnicianDashboard: React.FC = () => {
       watchIdRef.current = null;
     }
     setGpsTrackingActive(false);
+    // Mark location as no longer being actively shared
+    if (techProfile) {
+      (supabase.from('technician_profiles') as any)
+        .update({ location_sharing_enabled: false, updated_at: new Date().toISOString() })
+        .eq('id', techProfile.id);
+    }
+  };
+
+  /**
+   * Handles the technician going online.
+   *
+   * For OnsiteRepair/Both service modes:
+   *   1. Requests browser GPS permission first.
+   *   2. Writes initial coordinates + location_sharing_enabled = true.
+   *   3. Only then sets availability_status = 'Available'.
+   *   If GPS is denied: shows a warning and blocks going online (no invisible dispatch).
+   *
+   * For WorkshopRepair mode: sets Available directly (no GPS required).
+   */
+  const handleGoOnline = async () => {
+    if (!techProfile) return;
+    setGoOnlineLoading(true);
+    try {
+      const mode: string = techProfile.service_mode ?? 'WorkshopRepair';
+      const needsGps = mode === 'OnsiteRepair' || mode === 'Both';
+
+      if (needsGps) {
+        if (!navigator.geolocation) {
+          toast.error('Your browser does not support GPS. Please switch to Workshop mode to go online.');
+          return;
+        }
+
+        // Request a one-shot position before setting Available
+        await new Promise<void>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(
+            async (position) => {
+              const { latitude, longitude } = position.coords;
+              const now = new Date().toISOString();
+              const { error } = await (supabase
+                .from('technician_profiles') as any)
+                .update({
+                  latitude,
+                  longitude,
+                  location_sharing_enabled: true,
+                  location_updated_at: now,
+                  availability_status: 'Available',
+                  updated_at: now,
+                })
+                .eq('id', techProfile.id);
+              if (error) reject(error); else resolve();
+            },
+            (geoErr) => {
+              reject(geoErr);
+            },
+            { enableHighAccuracy: true, timeout: 10000 }
+          );
+        });
+
+        // Start the continuous watch loop
+        startGpsTracking();
+        setTechProfile((prev: any) => ({
+          ...prev,
+          availability_status: 'Available',
+          location_sharing_enabled: true,
+        }));
+        toast.success('GPS location confirmed. You are now Online (Onsite mode).');
+      } else {
+        // Workshop mode — no GPS required
+        await (supabase.from('technician_profiles') as any)
+          .update({
+            availability_status: 'Available',
+            location_sharing_enabled: false,
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', techProfile.id);
+
+        setTechProfile((prev: any) => ({ ...prev, availability_status: 'Available' }));
+        toast.success('You are now Online (Workshop mode).');
+      }
+    } catch (err: any) {
+      if (err?.code === 1 /* PERMISSION_DENIED */) {
+        toast.error('Location permission denied. Enable GPS to receive Onsite jobs, or switch to Workshop mode in your Profile.');
+      } else {
+        toast.error(err?.message || 'Failed to go online.');
+      }
+    } finally {
+      setGoOnlineLoading(false);
+    }
   };
 
   async function loadTechnicianData() {
@@ -1331,7 +1423,54 @@ export const TechnicianDashboard: React.FC = () => {
 
         {/* Available Jobs list */}
         <div>
-          <h2 className="text-lg font-bold text-slate-800 mb-4">Incoming Pool Jobs ({availableJobs.length})</h2>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="text-lg font-bold text-slate-800">Incoming Pool Jobs ({availableJobs.length})</h2>
+            <div className="flex items-center gap-3">
+              {/* Location freshness badge for onsite techs */}
+              {techProfile?.service_mode === 'OnsiteRepair' || techProfile?.service_mode === 'Both' ? (
+                <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${
+                  gpsTrackingActive
+                    ? 'bg-green-100 text-green-700'
+                    : techProfile?.location_updated_at &&
+                      (Date.now() - new Date(techProfile.location_updated_at).getTime()) < 5 * 60 * 1000
+                    ? 'bg-yellow-100 text-yellow-700'
+                    : 'bg-red-100 text-red-600'
+                }`}>
+                  {gpsTrackingActive ? '🟢 GPS Live'
+                    : techProfile?.location_updated_at &&
+                      (Date.now() - new Date(techProfile.location_updated_at).getTime()) < 5 * 60 * 1000
+                    ? '🟡 GPS Stale'
+                    : '🔴 GPS Off'}
+                </span>
+              ) : null}
+              {/* Availability quick toggle */}
+              {techProfile?.availability_status !== 'Available' ? (
+                <Button
+                  size="sm"
+                  variant="success"
+                  loading={goOnlineLoading}
+                  onClick={handleGoOnline}
+                >
+                  Go Online
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={async () => {
+                    await (supabase.from('technician_profiles') as any)
+                      .update({ availability_status: 'Offline', updated_at: new Date().toISOString() })
+                      .eq('id', techProfile.id);
+                    stopGpsTracking();
+                    setTechProfile((prev: any) => ({ ...prev, availability_status: 'Offline' }));
+                    toast.info('You are now Offline.');
+                  }}
+                >
+                  Go Offline
+                </Button>
+              )}
+            </div>
+          </div>
           {availableJobs.length === 0 ? (
             <NoJobs />
           ) : (
