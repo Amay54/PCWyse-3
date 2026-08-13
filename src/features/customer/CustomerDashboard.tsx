@@ -136,12 +136,14 @@ export const CustomerDashboard: React.FC = () => {
       ? [
           { key: 'Booked', label: 'Booked' },
           { key: 'Technician Assigned', label: 'Tech Assigned' },
-          { key: 'Travelling', label: 'On The Way' },
-          { key: 'Reached', label: 'Tech Reached' },
+          { key: 'Technician Accepted', label: 'Accepted' },
+          { key: 'Travelling', label: 'Travelling' },
+          { key: 'Arrived at Address', label: 'Arrived' },
+          { key: 'Arrival Verified', label: 'Arrival Verified' },
           { key: 'Diagnosis', label: 'Diagnosis' },
-          { key: 'Repairing', label: 'Repair Started' },
-          { key: 'Testing', label: 'Repair Completed' },
-          { key: 'Completed', label: 'Service Completed' }
+          { key: 'Repair Started', label: 'Repair Started' },
+          { key: 'Repair Finished', label: 'Repair Finished' },
+          { key: 'Service Completed', label: 'Service Completed' }
         ]
       : [
           { key: 'Booked', label: 'Booked' },
@@ -159,7 +161,6 @@ export const CustomerDashboard: React.FC = () => {
     let currentIdx = 0;
     const historyList = repair.history || [];
     const hasTravelling = historyList.some((h: any) => h.status === 'Travelling');
-    const hasReached = historyList.some((h: any) => h.status === 'Reached') || repair.freelance_arrival_otp_verified;
 
     const lifecycle = getCurrentLifecycleState(repair);
     const rState = lifecycle.state;
@@ -168,23 +169,23 @@ export const CustomerDashboard: React.FC = () => {
       if (rState === 'Submitted') {
         currentIdx = 0;
       } else if (rState === 'Accepted') {
-        if (hasReached) {
-          currentIdx = 3;
+        if (repair.freelance_arrival_otp_verified) {
+          currentIdx = 5;
         } else if (hasTravelling) {
-          currentIdx = 2;
+          currentIdx = 3;
         } else {
-          currentIdx = 1;
+          currentIdx = 2;
         }
       } else if (rState === 'Travelling') {
-        currentIdx = hasReached ? 3 : 2;
+        currentIdx = repair.freelance_arrival_otp_verified ? 5 : 3;
       } else if (rState === 'Diagnosis') {
-        currentIdx = 4;
-      } else if (rState === 'Repairing') {
-        currentIdx = 5;
-      } else if (rState === 'Testing') {
         currentIdx = 6;
-      } else if (rState === 'Completed' || rState === 'Delivered') {
+      } else if (rState === 'Repairing') {
         currentIdx = 7;
+      } else if (rState === 'Testing') {
+        currentIdx = 8;
+      } else if (rState === 'Completed' || rState === 'Delivered') {
+        currentIdx = 9;
       }
     } else {
       if (rState === 'Submitted') {

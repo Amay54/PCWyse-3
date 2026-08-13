@@ -2044,7 +2044,14 @@ export const TechnicianDashboard: React.FC = () => {
       : null;
 
     const timelineSteps = activeSelected
-      ? trackingEngine.generateTimeline(activeSelected.repair_status, activeAssignment?.status, activeSelected.updated_at)
+      ? trackingEngine.generateTimeline(
+          activeSelected.repair_status,
+          activeAssignment?.status,
+          activeSelected.updated_at,
+          activeSelected.service_flow,
+          activeSelected.freelance_arrival_otp_verified,
+          activeSelected.freelance_completion_otp_verified
+        )
       : [];
 
     return (

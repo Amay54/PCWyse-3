@@ -83,9 +83,75 @@ export const trackingEngine = {
   /**
    * Generates a structural delivery tracking checklist timeline.
    */
-  generateTimeline(repairStatus: string, deliveryStatus?: string, updatedAt?: string): DeliveryTimelineStep[] {
+  generateTimeline(
+    repairStatus: string,
+    deliveryStatus?: string,
+    updatedAt?: string,
+    serviceFlow?: string,
+    arrivalOtpVerified?: boolean,
+    completionOtpVerified?: boolean
+  ): DeliveryTimelineStep[] {
     const formattedTime = updatedAt ? new Date(updatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : undefined;
-    
+
+    // 1. ONSITEREPAIR TIMELINE (Zero Courier / Delivery steps)
+    if (serviceFlow === 'OnsiteRepair') {
+      const steps: DeliveryTimelineStep[] = [
+        { title: 'BOOKED', description: 'Repair request submitted by customer.', status: 'pending' },
+        { title: 'TECHNICIAN ASSIGNED', description: 'Technician assigned to the request.', status: 'pending' },
+        { title: 'TECHNICIAN ACCEPTED', description: 'Technician accepted the request.', status: 'pending' },
+        { title: 'TRAVELLING', description: 'Technician is travelling to the customer.', status: 'pending' },
+        { title: 'ARRIVED AT ADDRESS', description: 'Technician reached the customer\'s address.', status: 'pending' },
+        { title: 'ARRIVAL VERIFIED', description: 'Customer arrival OTP verified.', status: 'pending' },
+        { title: 'DIAGNOSIS', description: 'Technician is diagnosing the issue.', status: 'pending' },
+        { title: 'REPAIR STARTED', description: 'Technician started repairing the device.', status: 'pending' },
+        { title: 'REPAIR FINISHED', description: 'Repair completed and device passed testing/QA.', status: 'pending' },
+        { title: 'SERVICE COMPLETED', description: 'Completion OTP verified and service completed.', status: 'pending' },
+      ];
+
+      let currentIdx = 0;
+      if (repairStatus === 'Submitted') {
+        currentIdx = 0;
+      } else if (repairStatus === 'Accepted') {
+        if (arrivalOtpVerified) {
+          currentIdx = 5; // ARRIVAL VERIFIED
+        } else {
+          currentIdx = 2; // TECHNICIAN ACCEPTED
+        }
+      } else if (repairStatus === 'Travelling' || repairStatus === 'Traveling' || repairStatus === 'TravellingToCustomer') {
+        currentIdx = 3; // TRAVELLING
+      } else if (repairStatus === 'ArrivalPendingVerification') {
+        currentIdx = 4; // ARRIVED AT ADDRESS
+      } else if (repairStatus === 'ArrivalVerified') {
+        currentIdx = 5; // ARRIVAL VERIFIED
+      } else if (repairStatus === 'Diagnosis') {
+        currentIdx = 6; // DIAGNOSIS
+      } else if (repairStatus === 'Repairing' || repairStatus === 'RepairStarted') {
+        currentIdx = 7; // REPAIR STARTED
+      } else if (repairStatus === 'Testing' || repairStatus === 'RepairCompleted') {
+        currentIdx = 8; // REPAIR FINISHED
+      } else if (repairStatus === 'Completed' || repairStatus === 'Delivered' || repairStatus === 'ServiceCompleted') {
+        currentIdx = 9; // SERVICE COMPLETED
+      }
+
+      if (completionOtpVerified) {
+        currentIdx = 9;
+      }
+
+      for (let i = 0; i < steps.length; i++) {
+        if (i < currentIdx) {
+          steps[i].status = 'completed';
+        } else if (i === currentIdx) {
+          steps[i].status = 'current';
+          steps[i].timestamp = formattedTime;
+        } else {
+          steps[i].status = 'pending';
+        }
+      }
+
+      return steps;
+    }
+
+    // 2. WORKSHOPREPAIR / PICKUPREQUIRED TIMELINE (Original Courier Flow)
     const steps: DeliveryTimelineStep[] = [
       { title: 'Booked', description: 'Repair request submitted by customer.', status: 'pending' },
       { title: 'Technician Assigned', description: 'Technician has accepted the request.', status: 'pending' },
@@ -105,9 +171,9 @@ export const trackingEngine = {
       currentIdx = 0;
     } else if (repairStatus === 'Accepted' || repairStatus === 'Travelling' || repairStatus === 'TravellingToCustomer') {
       currentIdx = 1;
-    } else if (repairStatus === 'Pickup Assigned') {
+    } else if (repairStatus === 'Pickup Assigned' || repairStatus === 'PickupAssigned') {
       currentIdx = 2;
-    } else if (repairStatus === 'Laptop Picked') {
+    } else if (repairStatus === 'Laptop Picked' || repairStatus === 'LaptopPicked') {
       currentIdx = 3;
     } else if (repairStatus === 'Diagnosis') {
       currentIdx = 5;
@@ -115,7 +181,7 @@ export const trackingEngine = {
       currentIdx = 6;
     } else if (repairStatus === 'Testing') {
       currentIdx = 7;
-    } else if (repairStatus === 'Returning') {
+    } else if (repairStatus === 'Returning' || repairStatus === 'Out For Delivery') {
       currentIdx = 8;
     } else if (repairStatus === 'Completed' || repairStatus === 'Delivered') {
       currentIdx = 9;
