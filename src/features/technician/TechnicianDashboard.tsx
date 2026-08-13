@@ -2440,8 +2440,11 @@ export const TechnicianDashboard: React.FC = () => {
                         </Button>
                       )}
 
-                      {/* Service Flow Selector: Technician Choice */}
-                      {rState === 'Accepted' && activeSelected.service_flow === 'PendingSelection' && (
+                      {/* Service Flow Selector: ONLY for Workshop Technicians on PendingSelection jobs */}
+                      {rState === 'Accepted' &&
+                       activeSelected.service_flow === 'PendingSelection' &&
+                       techProfile?.service_mode !== 'OnsiteRepair' &&
+                       techProfile?.technician_type !== 'freelancer' && (
                         <div className="bg-primary/5 border border-primary/20 rounded-xl p-4 w-full space-y-3">
                           <div>
                             <h4 className="font-bold text-slate-800 text-xs">Determine Service Delivery Model</h4>
@@ -2498,13 +2501,13 @@ export const TechnicianDashboard: React.FC = () => {
                               </Button>
                               <Button
                                 size="sm"
-                                className="bg-sky-600 hover:bg-sky-700 text-white font-bold"
+                                className="bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
                                 onClick={() => {
                                   setArrivalOtpInput('');
                                   setShowArrivalOtpModal(true);
                                 }}
                               >
-                                🔐 Enter Customer Arrival OTP
+                                📍 Arrived at Address (Enter Arrival OTP)
                               </Button>
                             </>
                           )}
