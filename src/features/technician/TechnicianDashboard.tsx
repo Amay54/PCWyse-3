@@ -2554,20 +2554,28 @@ export const TechnicianDashboard: React.FC = () => {
                           )}
 
                           {/* State 3: Arrival Verified -> Show "Start Diagnostics" */}
-                          {activeSelected.freelance_arrival_otp_verified && rState === 'Accepted' && (
+                          {activeSelected.freelance_arrival_otp_verified && ['Accepted', 'Travelling'].includes(rState) && (
                             <div className="flex flex-col gap-2">
                               <span className="text-xs font-bold text-sky-700 bg-sky-50 px-3 py-1.5 rounded-lg border border-sky-200">
                                 ✓ Customer Arrival OTP Verified (Technician Reached Customer)
                               </span>
-                              <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}>
+                              <Button
+                                size="sm"
+                                className="bg-indigo-600 hover:bg-indigo-700 text-white font-bold"
+                                onClick={() => handleProgressRepair(activeSelected, 'Diagnosis Started')}
+                              >
                                 🔍 Start Diagnostics
                               </Button>
                             </div>
                           )}
 
                           {/* 2. Diagnosis -> Start Servicing */}
-                          {rState === 'Diagnosis' && activeSelected.diagnostic_notes && (
-                            <Button size="sm" onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}>
+                          {rState === 'Diagnosis' && (
+                            <Button
+                              size="sm"
+                              className="bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                              onClick={() => handleProgressRepair(activeSelected, 'Repair In Progress')}
+                            >
                               🛠️ Start Servicing (Repair In Progress)
                             </Button>
                           )}
